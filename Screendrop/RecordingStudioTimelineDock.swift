@@ -820,7 +820,7 @@ struct StudioTimelineDock: View {
     }
 
     /// The ruler scrubs; ⇧-drag marks a range instead (as I and O do), and
-    /// a plain click lets go of the range.
+    /// a plain click lets go of the range. Scrubbing preserves playback.
     private func rulerGesture(scale: StudioTimelineScale, scrollX offset: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -835,7 +835,6 @@ struct StudioTimelineDock: View {
                 }
                 if !isScrubbing {
                     isScrubbing = true
-                    model.pause()
                     model.clearRange()
                 }
                 model.seek(to: time)
@@ -863,7 +862,6 @@ struct StudioTimelineDock: View {
             .onChanged { value in
                 if !isScrubbing {
                     isScrubbing = true
-                    model.pause()
                     if deselects { deselectAll() }
                 }
                 model.seek(to: scale.time(forX: value.location.x + offset))
@@ -1052,7 +1050,6 @@ struct StudioTimelineDock: View {
             thumbnails: model.timelineThumbnails,
             onSelect: { model.selectClip(id: $0) },
             onSeek: { time in
-                model.pause()
                 model.seek(to: time)
             },
             onHover: { time in
@@ -1475,7 +1472,6 @@ private struct StudioPlayheadLayer: View {
             showsSkim: !model.isPlaying && skims && !model.isDraggingTimelineBlock && !model.isTrimmingClip,
             isScrubbing: isScrubbing
         ) { time in
-            model.pause()
             model.seek(to: time)
         }
         .transaction { $0.animation = nil }

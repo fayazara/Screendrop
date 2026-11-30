@@ -12,6 +12,7 @@
 import AppKit
 import AVFoundation
 import CoreGraphics
+import CoreMedia
 import Foundation
 import Observation
 
@@ -301,6 +302,12 @@ final class RecordingStudioModel {
     let timelineThumbnails = RecordingTimelineThumbnailStore()
 
     private(set) var isPlaying = false
+    /// Keep stale playback ticks from undoing a seek while AVPlayer decodes
+    /// the destination. Only the newest seek may hand the clock back.
+    private var pendingScreenSeekID: UUID?
+    /// Coalesce pointer events instead of issuing overlapping AVPlayer seeks.
+    private var queuedScreenSeekTime: TimeInterval?
+    private var pendingCameraSeekID: UUID?
     var currentTime: TimeInterval = 0 {
         didSet {
             if currentTime != oldValue { refreshPlayheadMarks() }
@@ -812,14 +819,16 @@ final class RecordingStudioModel {
             hoverPreviewTime = nil
         }
         guard duration >= RecordingClipSegment.minimumDuration else { return }
+        let target: TimeInterval
         if shuttleRate > 0, currentTime < 0 || currentTime >= duration - 0.05 {
-            seek(to: 0)
+            target = 0
         } else if shuttleRate < 0, currentTime <= 0.05 {
-            seek(to: duration)
+            target = duration
+        } else {
+            target = currentTime
         }
         isPlaying = true
-        screenPlayer.rate = shuttleRate
-        syncCameraPlayback()
+        seek(to: target)
     }
 
     func pause() {
@@ -988,9 +997,6 @@ final class RecordingStudioModel {
         currentTime = clamped
         updateActiveTranscriptWord()
         movePlayers(to: clamped)
-        if isPlaying {
-            syncCameraPlayback()
-        }
     }
 
     /// Moves both players to a source time without touching `currentTime`,
@@ -998,16 +1004,64 @@ final class RecordingStudioModel {
     /// real playhead position afterward.
     private func movePlayers(to time: TimeInterval) {
         let editorTime = min(max(time, 0), max(duration, 0))
-        let sourceTime = clipTimeline.sourceTime(at: editorTime)
-        let target = CMTime(seconds: editorTime, preferredTimescale: 600)
-        screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        if hasCameraVideo {
-            if sourceTime >= cameraOffset {
-                let cameraTime = CMTime(seconds: max(0, sourceTime - cameraOffset), preferredTimescale: 600)
-                cameraPlayer.seek(to: cameraTime, toleranceBefore: .zero, toleranceAfter: .zero)
-            } else {
-                cameraPlayer.pause()
-                cameraPlayer.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        if pendingScreenSeekID != nil {
+            queuedScreenSeekTime = editorTime
+            return
+        }
+        let seekID = UUID()
+        pendingScreenSeekID = seekID
+        screenPlayer.pause()
+        cameraPlayer.pause()
+        pendingCameraSeekID = nil
+        cameraPlayer.currentItem?.cancelPendingSeeks()
+        Task { [weak self] in
+            guard let self else { return }
+            let target = CMTime(seconds: editorTime, preferredTimescale: 600)
+            let sourceTime = self.clipTimeline.sourceTime(at: editorTime)
+            let cameraTime = CMTime(seconds: max(0, sourceTime - self.cameraOffset), preferredTimescale: 600)
+            let finished = await self.screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            if self.hasCameraVideo {
+                _ = await self.cameraPlayer.seek(to: cameraTime, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            guard self.pendingScreenSeekID == seekID else { return }
+            let cameraRate = Float(self.speed(atEditorTime: editorTime)) * self.shuttleRate
+            let playsCamera = self.hasCameraVideo && sourceTime >= self.cameraOffset
+            if finished, self.isPlaying, self.queuedScreenSeekTime == nil {
+                // A completed seek only guarantees the destination frame,
+                // not that the audio/video playback pipelines are primed.
+                // Starting the camera immediately lets it run ahead while
+                // the screen's audio renderer warms up, then drift correction
+                // visibly rewinds it. Prime both before sharing a start time.
+                _ = await self.preroll(self.screenPlayer, rate: self.shuttleRate)
+                if playsCamera {
+                    _ = await self.preroll(self.cameraPlayer, rate: cameraRate)
+                }
+            }
+            guard self.pendingScreenSeekID == seekID else { return }
+            self.pendingScreenSeekID = nil
+            if let nextTime = self.queuedScreenSeekTime {
+                self.queuedScreenSeekTime = nil
+                self.movePlayers(to: nextTime)
+                return
+            }
+            guard finished, self.isPlaying else { return }
+            let hostTime = CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(seconds: 0.05, preferredTimescale: 600))
+            // setRate(time:atHostTime:) requires automatic waiting disabled;
+            // readiness is handled explicitly by the prerolls above.
+            self.screenPlayer.automaticallyWaitsToMinimizeStalling = false
+            self.screenPlayer.setRate(self.shuttleRate, time: target, atHostTime: hostTime)
+            if playsCamera {
+                self.cameraPlayer.automaticallyWaitsToMinimizeStalling = false
+                self.cameraPlayer.setRate(cameraRate, time: cameraTime, atHostTime: hostTime)
+            }
+        }
+    }
+
+    private func preroll(_ player: AVPlayer, rate: Float) async -> Bool {
+        guard player.status == .readyToPlay else { return false }
+        return await withCheckedContinuation { continuation in
+            player.preroll(atRate: rate) { finished in
+                continuation.resume(returning: finished)
             }
         }
     }
@@ -1015,6 +1069,7 @@ final class RecordingStudioModel {
     /// Time the preview canvas should render right now.
     var displayTime: TimeInterval {
         if isPlaying {
+            if pendingScreenSeekID != nil { return currentTime }
             let time = screenPlayer.currentTime().seconds
             return time.isFinite ? time : currentTime
         }
@@ -1025,11 +1080,14 @@ final class RecordingStudioModel {
         timeObserver = screenPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.02, preferredTimescale: 600),
             queue: .main
-        ) { [weak self] time in
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.pendingScreenSeekID == nil else { return }
                 if self.isPlaying {
-                    let seconds = time.seconds
+                    // A queued callback can carry a pre-seek timestamp even
+                    // after completion. Read the player's live clock instead.
+                    let seconds = self.screenPlayer.currentTime().seconds
+                    guard seconds.isFinite else { return }
                     if self.shuttleRate < 0, seconds <= 0.001 {
                         self.pause()
                         self.seek(to: 0)
@@ -1065,7 +1123,7 @@ final class RecordingStudioModel {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.pendingScreenSeekID == nil else { return }
                 self.isPlaying = false
                 self.shuttleRate = 1
                 self.cameraPlayer.pause()
@@ -1645,7 +1703,7 @@ final class RecordingStudioModel {
     }
 
     private func syncCameraPlayback() {
-        guard hasCameraVideo else { return }
+        guard hasCameraVideo, pendingScreenSeekID == nil, pendingCameraSeekID == nil else { return }
         let sourceTime = clipTimeline.sourceTime(at: currentTime)
         guard sourceTime >= cameraOffset else {
             cameraPlayer.pause()
@@ -1655,18 +1713,25 @@ final class RecordingStudioModel {
         // The camera master is a separate, unedited recording - it has no
         // composition to bake speed into, so a sped-up clip must also play
         // the camera bubble at that rate or the two drift apart immediately.
-        let rate = Float(speed(atEditorTime: currentTime)) * shuttleRate
         let cameraTime = CMTime(seconds: max(0, sourceTime - cameraOffset), preferredTimescale: 600)
-        cameraPlayer.seek(to: cameraTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        let seekID = UUID()
+        pendingCameraSeekID = seekID
+        cameraPlayer.pause()
+        cameraPlayer.seek(to: cameraTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
-                guard let self, self.isPlaying else { return }
-                self.cameraPlayer.rate = rate
+                guard let self, self.pendingCameraSeekID == seekID else { return }
+                self.pendingCameraSeekID = nil
+                guard finished, self.isPlaying, self.pendingScreenSeekID == nil else { return }
+                self.cameraPlayer.playImmediately(
+                    atRate: Float(self.speed(atEditorTime: self.currentTime)) * self.shuttleRate
+                )
             }
         }
     }
 
     private func correctCameraDriftIfNeeded() {
-        guard hasCameraVideo, isPlaying else { return }
+        guard hasCameraVideo, isPlaying,
+              pendingScreenSeekID == nil, pendingCameraSeekID == nil else { return }
         let sourceTime = clipTimeline.sourceTime(at: currentTime)
         guard sourceTime >= cameraOffset else {
             cameraPlayer.pause()
@@ -1684,11 +1749,10 @@ final class RecordingStudioModel {
         let actual = cameraPlayer.currentTime().seconds
         guard expected.isFinite, actual.isFinite else { return }
         if abs(expected - actual) > 0.12 * Double(max(1, abs(shuttleRate))) {
-            cameraPlayer.seek(
-                to: CMTime(seconds: max(0, expected), preferredTimescale: 600),
-                toleranceBefore: .zero,
-                toleranceAfter: .zero
-            )
+            // Share the seek gate with explicit synchronization. A raw
+            // seek here could rewind a camera that had just been aligned,
+            // or be restarted every 20 ms while its rate was still zero.
+            syncCameraPlayback()
         }
     }
 

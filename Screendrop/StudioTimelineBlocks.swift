@@ -660,9 +660,9 @@ where Item.ID == UUID {
     }
 
     private func begin(at x: CGFloat, frames: [UUID: StudioBlockFrame]) {
-        model.pause()
         let target = hitTester(frames).target(atX: x)
         if let id = target.blockID, let block = blocks.first(where: { $0.id == id }) {
+            model.pause()
             // Selecting on mouse-down shows the handles before any drag.
             pressTuck = (id, tuck(for: id, frames: frames))
             actions.select(block.item)
@@ -676,7 +676,7 @@ where Item.ID == UUID {
         }
 
         // Empty track lets go of the selection, like clicking empty canvas,
-        // and scrubs.
+        // and scrubs without interrupting playback.
         model.clearTimelineSelection()
         let time = scale.time(forX: x)
         model.seek(to: time)
@@ -710,6 +710,7 @@ where Item.ID == UUID {
                 model.seek(to: time)
                 return
             }
+            model.pause()
             onScrubbing?(false)
             press = .creating(startTime: startTime)
             draft = draftRange(from: startTime, to: time)
