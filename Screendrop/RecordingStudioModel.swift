@@ -283,6 +283,9 @@ final class RecordingStudioModel {
     /// recording's own audio and the soundtrack replacing it under
     /// `recordingPeaksKey` and `soundtrackPeaksKey`.
     private(set) var audioPeaks: [String: [Float]] = [:]
+    /// Outlines being read, so reopening the same project state (a discard,
+    /// an agent's document) doesn't decode a file twice at once.
+    @ObservationIgnored private var peaksInFlight: [String: URL] = [:]
     static let recordingPeaksKey = "\u{1}recording"
     static let soundtrackPeaksKey = "\u{1}soundtrack"
     /// Why the last media import was turned down, if it was.
@@ -402,6 +405,12 @@ final class RecordingStudioModel {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var exportTask: Task<Void, Never>?
+    /// Which render each state belongs to. A cancelled render finishes
+    /// unwinding after a new one may have started, and must not write its
+    /// state over the new one's.
+    private var exportRun = UUID()
+    private var audioExportRun = UUID()
+    private var shareRun = UUID()
     private var audioExportTask: Task<Void, Never>?
     private var replacementAudioTask: Task<Void, Never>?
     /// The screen movie's video track, kept from load so the player item
@@ -1019,6 +1028,7 @@ final class RecordingStudioModel {
     }
 
     func seek(to time: TimeInterval) {
+        guard time.isFinite else { return }
         let clamped = min(max(time, 0), max(duration, 0))
         currentTime = clamped
         updateActiveTranscriptWord()
@@ -2534,10 +2544,13 @@ final class RecordingStudioModel {
     }
 
     private func loadPeaks(for fileName: String, url: URL) {
-        guard audioPeaks[fileName] == nil else { return }
+        guard audioPeaks[fileName] == nil, peaksInFlight[fileName] != url, !isTornDown else { return }
+        peaksInFlight[fileName] = url
         Task { [weak self] in
             let peaks = await Task.detached(priority: .utility) { await RecordingAudioPeaks.load(url: url) }.value
             guard let self else { return }
+            if self.peaksInFlight[fileName] == url { self.peaksInFlight[fileName] = nil }
+            guard !self.isTornDown else { return }
             // A soundtrack replaced while this one was being read must not
             // have its outline taken over by the old file's.
             if fileName == Self.soundtrackPeaksKey, self.replacementAudio?.url != url { return }
@@ -3505,6 +3518,10 @@ final class RecordingStudioModel {
     }
 
     func removeTranscription() {
+        // A transcription still running would otherwise land afterwards and
+        // bring the captions back.
+        transcriptionTask?.cancel()
+        transcriptionTask = nil
         subtitleCues = []
         subtitleTimeline = .empty
         transcriptWords = []
@@ -4157,6 +4174,8 @@ final class RecordingStudioModel {
         // A fresh deliverable (e.g. right after a share) is byte-identical
         // to what this render would produce - same configuration builds
         // both - so exporting becomes a plain copy into the save folder.
+        let run = UUID()
+        exportRun = run
         if let cached = freshDeliverableURL {
             let suggestedFileName = exportSuggestedFileName
             exportTask = Task { [weak self] in
@@ -4168,9 +4187,9 @@ final class RecordingStudioModel {
                     RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                     RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
                     CaptureShelf.shared.dismissVideo(for: previewURL)
-                    self?.exportState = .finished(savedURL)
+                    if self?.exportRun == run { self?.exportState = .finished(savedURL) }
                 } catch {
-                    self?.exportState = .failed(error.localizedDescription)
+                    if self?.exportRun == run { self?.exportState = .failed(error.localizedDescription) }
                 }
             }
             return
@@ -4189,7 +4208,7 @@ final class RecordingStudioModel {
                 let temporaryURL = try await exporter.export(configuration) { progress in
                     Task { @MainActor [weak self] in
                         DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                        if self?.exportState.isExporting == true {
+                        if self?.exportRun == run, self?.exportState.isExporting == true {
                             self?.exportState = .exporting(progress: progress)
                         }
                     }
@@ -4203,16 +4222,16 @@ final class RecordingStudioModel {
                 RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                 RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
                 CaptureShelf.shared.dismissVideo(for: previewURL)
-                self?.exportState = .finished(savedURL)
+                if self?.exportRun == run { self?.exportState = .finished(savedURL) }
             } catch is CancellationError {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.exportState = .idle
+                if self?.exportRun == run { self?.exportState = .idle }
             } catch RecordingStudioExporter.ExportError.cancelled {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.exportState = .idle
+                if self?.exportRun == run { self?.exportState = .idle }
             } catch {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.exportState = .failed(error.localizedDescription)
+                if self?.exportRun == run { self?.exportState = .failed(error.localizedDescription) }
             }
         }
     }
@@ -4220,6 +4239,7 @@ final class RecordingStudioModel {
     func cancelExport() {
         exportTask?.cancel()
         exportTask = nil
+        exportRun = UUID()
         if exportState.isExporting {
             exportState = .idle
         }
@@ -4258,6 +4278,8 @@ final class RecordingStudioModel {
         pause()
 
         audioExportState = .exporting(progress: 0)
+        let run = UUID()
+        audioExportRun = run
 
         let configuration = RecordingAudioExporter.Configuration(
             screenURL: screenURL,
@@ -4277,7 +4299,7 @@ final class RecordingStudioModel {
                 let temporaryURL = try await RecordingAudioExporter().export(configuration) { progress in
                     Task { @MainActor [weak self] in
                         DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                        if self?.audioExportState.isExporting == true {
+                        if self?.audioExportRun == run, self?.audioExportState.isExporting == true {
                             self?.audioExportState = .exporting(progress: progress)
                         }
                     }
@@ -4290,13 +4312,13 @@ final class RecordingStudioModel {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
                 RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                 RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
-                self?.audioExportState = .finished(savedURL)
+                if self?.audioExportRun == run { self?.audioExportState = .finished(savedURL) }
             } catch is CancellationError {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.audioExportState = .idle
+                if self?.audioExportRun == run { self?.audioExportState = .idle }
             } catch {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.audioExportState = .failed(error.localizedDescription)
+                if self?.audioExportRun == run { self?.audioExportState = .failed(error.localizedDescription) }
             }
         }
     }
@@ -4304,6 +4326,7 @@ final class RecordingStudioModel {
     func cancelAudioExport() {
         audioExportTask?.cancel()
         audioExportTask = nil
+        audioExportRun = UUID()
         if audioExportState.isExporting {
             audioExportState = .idle
         }
@@ -4517,6 +4540,8 @@ final class RecordingStudioModel {
         let session = session
         let renderedDocument = session == nil ? nil : currentDocument()
         shareState = cachedDeliverable == nil ? .rendering(progress: 0) : .uploading
+        let run = UUID()
+        shareRun = run
 
         shareTask = Task { [weak self] in
             // Bare (session-less) videos upload straight from the render's
@@ -4541,7 +4566,7 @@ final class RecordingStudioModel {
                         temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
                             Task { @MainActor [weak self] in
                                 DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                                if case .rendering = self?.shareState {
+                                if self?.shareRun == run, case .rendering = self?.shareState {
                                     self?.shareState = .rendering(progress: progress)
                                 }
                             }
@@ -4571,7 +4596,7 @@ final class RecordingStudioModel {
                     return
                 }
 
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.shareRun == run else { return }
                 self.shareState = .uploading
                 let itemID = self.historyItemID(for: session) ?? UUID()
                 self.shareItemID = itemID
@@ -4588,13 +4613,13 @@ final class RecordingStudioModel {
                     ScreenshotHistoryStore.shared.setCloudURL(for: uploadURL, cloudURL: result.url)
                 }
                 CaptureShelf.shared.dismissVideo(for: self.sessionURL)
-                self.shareState = .finished(result.url)
+                if self.shareRun == run { self.shareState = .finished(result.url) }
             } catch is CancellationError {
-                self?.shareState = .idle
+                if self?.shareRun == run { self?.shareState = .idle }
             } catch RecordingStudioExporter.ExportError.cancelled {
-                self?.shareState = .idle
+                if self?.shareRun == run { self?.shareState = .idle }
             } catch {
-                self?.shareState = .failed(error.localizedDescription)
+                if self?.shareRun == run { self?.shareState = .failed(error.localizedDescription) }
             }
         }
     }
@@ -4602,6 +4627,7 @@ final class RecordingStudioModel {
     func cancelShare() {
         shareTask?.cancel()
         shareTask = nil
+        shareRun = UUID()
         if let shareItemID {
             CloudUploader.shared.cancelUpload(for: shareItemID)
         }
