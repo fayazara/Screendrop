@@ -517,17 +517,18 @@ private struct StudioCanvasComposition: View {
     /// works on the bare screen.
     private func targetFrame(
         _ resolver: RecordingCameraLayoutResolver,
-        timeline: RecordingCameraLayoutTimeline
+        timeline: RecordingCameraLayoutTimeline,
+        at time: TimeInterval
     ) -> RecordingCameraLayoutFrame {
         if !isEditingVideoCrop, timeline == model.cameraLayoutTimeline,
-           let frame = model.motionTimeline.layoutFrame(at: model.displayTime, canvasSize: canvasSize) {
+           let frame = model.motionTimeline.layoutFrame(at: time, canvasSize: canvasSize) {
             return frame
         }
         return isEditingVideoCrop
             ? resolver.frame(for: .screenOnly)
             : resolver.frame(
-                for: timeline.state(at: model.displayTime),
-                zoomProgress: model.zoomProgress(at: model.displayTime)
+                for: timeline.state(at: time),
+                zoomProgress: model.zoomProgress(at: time)
             )
     }
 
@@ -535,7 +536,10 @@ private struct StudioCanvasComposition: View {
         let resolver = resolver
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !model.isPlaying && layoutMorph == nil)) { context in
-            let target = targetFrame(resolver, timeline: shownTimeline ?? model.cameraLayoutTimeline)
+            // One read per frame: while playing, the time comes from the
+            // player, and every layer should draw the same moment.
+            let time = model.displayTime
+            let target = targetFrame(resolver, timeline: shownTimeline ?? model.cameraLayoutTimeline, at: time)
             let progress = layoutMorph.map { morph in
                 CGFloat(RecordingCameraLayoutTimeline.ease(
                     context.date.timeIntervalSince(morph.start) / Self.editMorphDuration
@@ -550,7 +554,7 @@ private struct StudioCanvasComposition: View {
             // the target reads against the whole picture.
             let viewport = isEditingVideoCrop || zoomTarget != nil
                 ? ViewportFrame.identity
-                : model.previewViewportFrame(at: model.displayTime)
+                : model.previewViewportFrame(at: time)
             // The viewport follows an edit as soon as the model has it: a
             // split's side-aligned crop in a card still the old width would
             // slide the screen off one side. It holds until the morph
@@ -562,16 +566,21 @@ private struct StudioCanvasComposition: View {
                     : layoutMorph.map { $0.fromViewport.blended(to: viewport, progress) } ?? viewport
             )
 
+            // What the text and image overlays show at this moment, found
+            // once for both the picture layer and the editing layer.
+            let timedTexts = isEditingVideoCrop ? [] : model.texts(atEditorTime: time)
+            let timedImages = isEditingVideoCrop ? [] : model.images(atEditorTime: time)
+
             ZStack {
                 StudioBackgroundView(style: model.previewBackground ?? model.style.background)
                     .frame(width: canvasSize.width, height: canvasSize.height)
                     .clipped()
 
-                screenCard(layout: layout, state: state)
+                screenCard(layout: layout, state: state, time: time)
                     .opacity(layout.screenOpacity)
 
                 if model.showsCameraLayer, layout.bubbleRect.width > 0, layout.cameraOpacity > 0.001 {
-                    let settled = model.cameraLayoutTimeline.state(at: model.displayTime).settledLayout
+                    let settled = model.cameraLayoutTimeline.state(at: time).settledLayout
                     StudioCameraBubble(
                         model: model,
                         layout: layout,
@@ -596,22 +605,21 @@ private struct StudioCanvasComposition: View {
                 // Images and text sit on the canvas above the camera and
                 // under the subtitles, as in the export.
                 if !isEditingVideoCrop {
-                    let texts = model.texts(atEditorTime: model.displayTime)
-                    let images = overlayImages
-                    if !texts.isEmpty || !images.isEmpty {
+                    let images = overlayImages(from: timedImages)
+                    if !timedTexts.isEmpty || !images.isEmpty {
                         StudioCanvasOverlayLayer(
                             images: images,
-                            texts: texts,
-                            sourceTime: model.sourceTime(atEditorTime: model.displayTime),
+                            texts: timedTexts,
+                            sourceTime: model.sourceTime(atEditorTime: time),
                             canvasSize: canvasSize
                         )
                     }
                 }
 
-                if let subtitle = model.subtitleText(at: model.displayTime) {
+                if let subtitle = model.subtitleText(at: time) {
                     StudioSubtitleBarView(
                         text: subtitle,
-                        karaokeLine: model.subtitleKaraokeLine(at: model.displayTime),
+                        karaokeLine: model.subtitleKaraokeLine(at: time),
                         style: model.subtitleStyle,
                         canvasSize: canvasSize
                     )
@@ -630,7 +638,7 @@ private struct StudioCanvasComposition: View {
                 // playing, a click on the picture still means pause.
                 if !isEditingVideoCrop, !model.isPlaying {
                     if layout.screenOpacity > 0.5 {
-                        let regions = model.redactions(atEditorTime: model.displayTime)
+                        let regions = model.redactions(atEditorTime: time)
                         if !regions.isEmpty {
                             StudioRedactionEditingLayer(
                                 model: model,
@@ -640,13 +648,11 @@ private struct StudioCanvasComposition: View {
                             )
                         }
                     }
-                    let images = model.images(atEditorTime: model.displayTime)
-                    if !images.isEmpty {
-                        StudioImageEditingLayer(model: model, images: images, canvasSize: canvasSize)
+                    if !timedImages.isEmpty {
+                        StudioImageEditingLayer(model: model, images: timedImages, canvasSize: canvasSize)
                     }
-                    let texts = model.texts(atEditorTime: model.displayTime)
-                    if !texts.isEmpty {
-                        StudioTextEditingLayer(model: model, texts: texts, canvasSize: canvasSize)
+                    if !timedTexts.isEmpty {
+                        StudioTextEditingLayer(model: model, texts: timedTexts, canvasSize: canvasSize)
                     }
                 }
             }
@@ -660,13 +666,16 @@ private struct StudioCanvasComposition: View {
         .onAppear { shownTimeline = model.cameraLayoutTimeline }
         .onChange(of: model.cameraLayoutTimeline) { old, new in
             shownTimeline = new
-            morphFromEdit(previous: targetFrame(resolver, timeline: old), resolver: resolver)
+            morphFromEdit(previous: targetFrame(resolver, timeline: old, at: model.displayTime), resolver: resolver)
         }
         .onChange(of: model.showsCameraLayer) { old, _ in
             let previous = RecordingCameraLayoutResolver(
                 base: resolver.base, style: model.style, showsCamera: old, cameraAspect: model.cameraVideoAspect
             )
-            morphFromEdit(previous: targetFrame(previous, timeline: model.cameraLayoutTimeline), resolver: resolver)
+            morphFromEdit(
+                previous: targetFrame(previous, timeline: model.cameraLayoutTimeline, at: model.displayTime),
+                resolver: resolver
+            )
         }
     }
 
@@ -706,11 +715,11 @@ private struct StudioCanvasComposition: View {
                 ))
             )
         } ?? previous
-        guard from != targetFrame(resolver, timeline: model.cameraLayoutTimeline) else { return }
+        guard from != targetFrame(resolver, timeline: model.cameraLayoutTimeline, at: model.displayTime) else { return }
         startMorph(from: from)
     }
 
-    private func screenCard(layout: RecordingStudioLayout, state: ViewportFrame) -> some View {
+    private func screenCard(layout: RecordingStudioLayout, state: ViewportFrame, time: TimeInterval) -> some View {
         StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
             .frame(
                 width: layout.contentFillSize.width,
@@ -723,7 +732,7 @@ private struct StudioCanvasComposition: View {
             )
             .frame(width: layout.cardRect.width, height: layout.cardRect.height)
             .overlay {
-                if let pointer = model.pointerFrame(at: model.displayTime) {
+                if let pointer = model.pointerFrame(at: time) {
                     StudioCursorOverlay(
                         pointer: pointer,
                         artwork: model.artwork(id: pointer.artworkID),
@@ -737,7 +746,7 @@ private struct StudioCanvasComposition: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius, style: .continuous))
             .overlay {
-                if let caption = model.keystrokeCaption(at: model.displayTime) {
+                if let caption = model.keystrokeCaption(at: time) {
                     StudioKeystrokeCaptionView(
                         caption: caption,
                         placement: model.keystrokePlacement,
@@ -746,7 +755,7 @@ private struct StudioCanvasComposition: View {
                 }
             }
             .overlay {
-                if let badge = model.speedBadge(at: model.displayTime) {
+                if let badge = model.speedBadge(at: time) {
                     StudioSpeedBadgeView(
                         badge: badge,
                         placement: model.speedBadgePlacement,
@@ -764,9 +773,11 @@ private struct StudioCanvasComposition: View {
 
     /// The showing images whose files have been decoded. Reading the
     /// revision redraws the canvas as decoding finishes.
-    private var overlayImages: [(overlay: RecordingImageOverlay, image: RecordingOverlayImage)] {
+    private func overlayImages(
+        from showing: [RecordingImageOverlay]
+    ) -> [(overlay: RecordingImageOverlay, image: RecordingOverlayImage)] {
         _ = model.overlayImageRevision
-        return model.images(atEditorTime: model.displayTime).compactMap { overlay in
+        return showing.compactMap { overlay in
             guard let url = model.overlayImageURL(for: overlay),
                   let image = model.overlayImages.cachedImage(at: url) else { return nil }
             return (overlay, image)
