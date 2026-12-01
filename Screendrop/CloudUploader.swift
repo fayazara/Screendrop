@@ -83,7 +83,7 @@ final class CloudUploader: NSObject {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
                 uploadingItems.remove(itemID)
                 uploadProgress.removeValue(forKey: itemID)
-                failedItemIDs.insert(itemID)
+                if !(error is CancellationError) { failedItemIDs.insert(itemID) }
                 throw error
             }
         }
@@ -408,7 +408,6 @@ private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, Se
 enum CloudUploadError: LocalizedError {
     case notConfigured
     case invalidURL
-    case networkError(Error)
     case serverError(Int, String)
     case invalidResponse
 
@@ -418,8 +417,6 @@ enum CloudUploadError: LocalizedError {
             "Cloud upload is not configured. Set your worker URL and upload token in Settings."
         case .invalidURL:
             "Invalid worker URL."
-        case .networkError(let error):
-            "Network error: \(error.localizedDescription)"
         case .serverError(let code, let body):
             "Server error (\(code)): \(body)"
         case .invalidResponse:
