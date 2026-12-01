@@ -178,6 +178,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
     private final class CancelFlag: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
+        private var firstFailure: Error?
 
         func cancel() {
             lock.withLock { cancelled = true }
@@ -185,6 +186,38 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
 
         var isCancelled: Bool {
             lock.withLock { cancelled }
+        }
+
+        /// The first real failure either pump hit, if any. The sibling pump
+        /// then stops with `.cancelled`, which callers read as the person
+        /// cancelling, so the cause has to outrank it.
+        var failure: Error? {
+            lock.withLock { firstFailure }
+        }
+
+        /// Runs one pump; if it fails, records why and stops the other.
+        func recordingFailure(_ body: () async throws -> Void) async throws {
+            do {
+                try await body()
+            } catch {
+                lock.withLock {
+                    cancelled = true
+                    if firstFailure == nil, !(error is CancellationError) {
+                        if case ExportError.cancelled = error {} else { firstFailure = error }
+                    }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Stops a pump when the export was cancelled or the writer has failed
+    /// (a full disk, say), where `isReadyForMoreMediaData` may never turn
+    /// true again.
+    private static func checkCanContinue(cancelFlag: CancelFlag, writer: AVAssetWriter) throws {
+        if cancelFlag.isCancelled || Task.isCancelled { throw ExportError.cancelled }
+        if writer.status == .failed || writer.status == .cancelled {
+            throw ExportError.writerFailed(writer.error)
         }
     }
 
@@ -358,15 +391,30 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             audioInput = input
         }
 
-        guard screenReader.startReading() else {
-            throw screenReader.error ?? ExportError.writerFailed(nil)
+        var cutoutMattes: StudioCameraMatteTrack?
+        /// Stops everything started so far and leaves no partial file.
+        func abortExport() {
+            if screenReader.status == .reading { screenReader.cancelReading() }
+            if let audioReader, audioReader.status == .reading { audioReader.cancelReading() }
+            cameraFeed?.cancel()
+            cutoutMattes?.cancel()
+            if writer.status != .unknown { writer.cancelWriting() }
+            try? FileManager.default.removeItem(at: outputURL)
         }
-        if let audioReader, !audioReader.startReading() {
-            screenReader.cancelReading()
-            throw audioReader.error ?? ExportError.writerFailed(nil)
-        }
-        guard writer.startWriting() else {
-            throw ExportError.writerFailed(writer.error)
+
+        do {
+            guard screenReader.startReading() else {
+                throw screenReader.error ?? ExportError.writerFailed(nil)
+            }
+            if let audioReader, !audioReader.startReading() {
+                throw audioReader.error ?? ExportError.writerFailed(nil)
+            }
+            guard writer.startWriting() else {
+                throw ExportError.writerFailed(writer.error)
+            }
+        } catch {
+            abortExport()
+            throw error
         }
         writer.startSession(atSourceTime: exportStartTime)
 
@@ -399,7 +447,6 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
 
         // A cutout's mattes are made ahead of the frames that show them, on
         // their own decode of the camera, for exactly those frames.
-        var cutoutMattes: StudioCameraMatteTrack?
         if cameraFeed != nil, configuration.cameraLayoutTimeline.usesCutout, let cameraURL = configuration.cameraURL {
             let frameCount = timing.frameCount(for: clipTimeline.duration)
             let neededTimes = (0..<frameCount).compactMap { frame -> TimeInterval? in
@@ -419,32 +466,35 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         let writerAudioInput = audioInput
 
         do {
-            async let videoDone: Void = pumpVideo(
-                output: videoOutput,
-                input: videoInput,
-                adaptor: adaptor,
-                compositor: compositor,
-                cameraFeed: cameraFeed,
-                redactionFilter: RecordingRedactionFrameFilter(redactions: configuration.redactions),
-                clipTimeline: clipTimeline,
-                timing: timing,
-                cancelFlag: cancelFlag,
-                progress: progress
-            )
-            async let audioDone: Void = pumpAudio(
-                output: screenAudioOutput,
-                input: writerAudioInput,
-                cancelFlag: cancelFlag
-            )
+            async let videoDone: Void = cancelFlag.recordingFailure {
+                try await pumpVideo(
+                    reader: screenReader,
+                    output: videoOutput,
+                    input: videoInput,
+                    adaptor: adaptor,
+                    writer: writer,
+                    compositor: compositor,
+                    cameraFeed: cameraFeed,
+                    redactionFilter: RecordingRedactionFrameFilter(redactions: configuration.redactions),
+                    clipTimeline: clipTimeline,
+                    timing: timing,
+                    cancelFlag: cancelFlag,
+                    progress: progress
+                )
+            }
+            async let audioDone: Void = cancelFlag.recordingFailure {
+                try await pumpAudio(
+                    reader: audioReader,
+                    output: screenAudioOutput,
+                    input: writerAudioInput,
+                    writer: writer,
+                    cancelFlag: cancelFlag
+                )
+            }
             _ = try await (videoDone, audioDone)
         } catch {
-            screenReader.cancelReading()
-            audioReader?.cancelReading()
-            cameraFeed?.cancel()
-            cutoutMattes?.cancel()
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: outputURL)
-            throw error
+            abortExport()
+            throw cancelFlag.failure ?? error
         }
 
         cameraFeed?.cancel()
@@ -465,9 +515,11 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
     }
 
     private func pumpVideo(
+        reader: AVAssetReader,
         output: AVAssetReaderTrackOutput,
         input: AVAssetWriterInput,
         adaptor: AVAssetWriterInputPixelBufferAdaptor,
+        writer: AVAssetWriter,
         compositor: StudioFrameCompositor,
         cameraFeed: CameraFrameFeed?,
         redactionFilter: RecordingRedactionFrameFilter?,
@@ -525,13 +577,13 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
 
             let waitStart = CFAbsoluteTimeGetCurrent()
             while !input.isReadyForMoreMediaData {
-                if cancelFlag.isCancelled { throw ExportError.cancelled }
+                try Self.checkCanContinue(cancelFlag: cancelFlag, writer: writer)
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
             writerWaitSeconds += CFAbsoluteTimeGetCurrent() - waitStart
 
             if !adaptor.append(begun.destination, withPresentationTime: timing.presentationTime(forFrame: index)) {
-                throw ExportError.writerFailed(nil)
+                throw ExportError.writerFailed(writer.error)
             }
             if index % 10 == 0 {
                 progress(min(0.98, Double(index) / Double(frameCount)))
@@ -539,7 +591,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         }
 
         for frame in 0..<frameCount {
-            if cancelFlag.isCancelled { throw ExportError.cancelled }
+            try Self.checkCanContinue(cancelFlag: cancelFlag, writer: writer)
             let editorTime = timing.time(forFrame: frame)
             guard let location = clipTimeline.location(at: editorTime) else { break }
             let sourceTime = location.sourceTime
@@ -600,25 +652,35 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         if let previous = inFlight {
             try await finishAndAppend(previous.frame, at: previous.index)
         }
+        // A reader that failed mid-read just stops returning frames; without
+        // this the last good frame would be held to the end of the movie.
+        if reader.status == .failed {
+            throw reader.error ?? ExportError.writerFailed(nil)
+        }
         input.markAsFinished()
     }
 
     private func pumpAudio(
+        reader: AVAssetReader?,
         output: AVAssetReaderAudioMixOutput?,
         input: AVAssetWriterInput?,
+        writer: AVAssetWriter,
         cancelFlag: CancelFlag
     ) async throws {
         guard let output, let input else { return }
 
         while let sampleBuffer = output.copyNextSampleBuffer() {
-            if cancelFlag.isCancelled { throw ExportError.cancelled }
+            try Self.checkCanContinue(cancelFlag: cancelFlag, writer: writer)
             while !input.isReadyForMoreMediaData {
-                if cancelFlag.isCancelled { throw ExportError.cancelled }
+                try Self.checkCanContinue(cancelFlag: cancelFlag, writer: writer)
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
             if !input.append(sampleBuffer) {
-                throw ExportError.writerFailed(nil)
+                throw ExportError.writerFailed(writer.error)
             }
+        }
+        if let reader, reader.status == .failed {
+            throw reader.error ?? ExportError.writerFailed(nil)
         }
         input.markAsFinished()
     }
