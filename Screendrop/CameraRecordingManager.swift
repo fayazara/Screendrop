@@ -535,6 +535,21 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                     return
                 }
 
+                guard self.isSessionStarted, assetWriter.status == .writing else {
+                    // No frame was ever written (or the writer already
+                    // failed): there is no session to close, so drop the
+                    // empty movie instead of finishing it.
+                    if assetWriter.status == .writing {
+                        assetWriter.cancelWriting()
+                    }
+                    if let outputURL = self.outputURL {
+                        try? FileManager.default.removeItem(at: outputURL)
+                    }
+                    self.reset()
+                    continuation.resume(returning: nil)
+                    return
+                }
+
                 let result: CameraRecordingResult? = self.sessionStartTime.map {
                     CameraRecordingResult(
                         firstFrameUptime: $0.seconds,
