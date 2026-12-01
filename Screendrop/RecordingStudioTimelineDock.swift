@@ -1256,6 +1256,14 @@ private enum StudioTimelineMetrics {
     static let rowSpacing: CGFloat = 1
 }
 
+private extension ClosedRange where Bound == TimeInterval {
+    /// Whether a block from `start` to `end` is on screen, touching the
+    /// edges of the span included.
+    func reaches(start: TimeInterval, end: TimeInterval) -> Bool {
+        end >= lowerBound && start <= upperBound
+    }
+}
+
 /// The last rows packed for the text and effects tracks, and what they
 /// were packed from. A plain object, so updating it never redraws.
 private final class StudioRowCache {
@@ -2198,7 +2206,7 @@ private struct StudioZoomLane: View {
 
     private func visibleBlocks(of blocks: [RecordingZoomTimelineBlock]) -> [StudioLaneBlock<ZoomCue>] {
         blocks
-            .filter { $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound }
+            .filter { visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd) }
             .map { StudioLaneBlock(item: $0.cue, editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
     }
 }
@@ -2345,7 +2353,7 @@ private struct StudioLayoutLane: View {
 
     private func visibleBlocks(of blocks: [RecordingCameraLayoutTimelineBlock]) -> [StudioLaneBlock<RecordingCameraLayoutCue>] {
         blocks
-            .filter { $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound }
+            .filter { visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd) }
             .map { StudioLaneBlock(item: $0.cue, editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
     }
 }
@@ -2455,7 +2463,7 @@ private struct StudioTextLane: View {
             ? rows.stacks.map { StudioLaneBlock(item: StudioTextItem.stack($0), editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
             : []
         return (texts + stacks).filter {
-            $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound
+            visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd)
         }
     }
 }
@@ -2675,7 +2683,7 @@ private struct StudioRedactionLane: View {
             )
         } : []
         return (blocks + stacks).filter {
-            $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound
+            visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd)
         }
     }
 
@@ -3035,7 +3043,7 @@ private struct StudioAudioLane: View {
         return model.audioClips
             .filter {
                 $0.lane == lane && $0.start < end - 0.01
-                    && $0.end >= visibleRange.lowerBound && $0.start <= visibleRange.upperBound
+                    && visibleRange.reaches(start: $0.start, end: $0.end)
             }
             // What runs past the last frame is drawn up to it.
             .map { StudioLaneBlock(item: $0, editorStart: $0.start, editorEnd: min($0.end, end)) }
