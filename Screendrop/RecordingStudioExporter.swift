@@ -468,7 +468,6 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         do {
             async let videoDone: Void = cancelFlag.recordingFailure {
                 try await pumpVideo(
-                    reader: screenReader,
                     output: videoOutput,
                     input: videoInput,
                     adaptor: adaptor,
@@ -484,7 +483,6 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             }
             async let audioDone: Void = cancelFlag.recordingFailure {
                 try await pumpAudio(
-                    reader: audioReader,
                     output: screenAudioOutput,
                     input: writerAudioInput,
                     writer: writer,
@@ -515,7 +513,6 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
     }
 
     private func pumpVideo(
-        reader: AVAssetReader,
         output: AVAssetReaderTrackOutput,
         input: AVAssetWriterInput,
         adaptor: AVAssetWriterInputPixelBufferAdaptor,
@@ -652,16 +649,13 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         if let previous = inFlight {
             try await finishAndAppend(previous.frame, at: previous.index)
         }
-        // A reader that failed mid-read just stops returning frames; without
-        // this the last good frame would be held to the end of the movie.
-        if reader.status == .failed {
-            throw reader.error ?? ExportError.writerFailed(nil)
-        }
+        // A reader that fails mid-read (a crash-recovered recording with a
+        // damaged tail) just stops returning frames; the last good frame is
+        // held so the footage before the damage still exports.
         input.markAsFinished()
     }
 
     private func pumpAudio(
-        reader: AVAssetReader?,
         output: AVAssetReaderAudioMixOutput?,
         input: AVAssetWriterInput?,
         writer: AVAssetWriter,
@@ -678,9 +672,6 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             if !input.append(sampleBuffer) {
                 throw ExportError.writerFailed(writer.error)
             }
-        }
-        if let reader, reader.status == .failed {
-            throw reader.error ?? ExportError.writerFailed(nil)
         }
         input.markAsFinished()
     }
