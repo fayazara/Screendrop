@@ -65,6 +65,15 @@ final class CameraRecordingManager {
     /// opposed to just warming the sensor for the floating preview.
     private(set) var isWriting = false
     private var activeDeviceID: String?
+    /// The one in-flight session start. Overlapping `startPreview` calls wait
+    /// for it instead of adding a second input to the same capture session.
+    private var startTask: Task<Bool, Never>?
+    /// Bumped whenever a stop or cancel must outrun an in-flight start; a
+    /// start that finds it changed tears down whatever it brought up.
+    private var generation = 0
+    /// True while `start(outputURL:...)` is bringing the camera up for a
+    /// recording, as opposed to a picker-owned warm preview.
+    private var isStartingRecording = false
 
     private init() {}
 
@@ -77,23 +86,54 @@ final class CameraRecordingManager {
     /// the start of the recorded footage.
     @discardableResult
     func startPreview(deviceID: String, displayID: CGDirectDisplayID?) async -> Bool {
-        guard !isWriting else { return true }
-        if isRunning {
+        while true {
+            while let inflight = startTask {
+                _ = await inflight.value
+            }
+            guard !isWriting else { return true }
+            guard isRunning else { break }
             if activeDeviceID == deviceID {
                 showPreview(displayID: displayID)
                 return true
             }
-            await stopPreview()
+            await teardownPreview()
         }
         guard let device = RecordingDeviceCatalog.camera(withID: deviceID) else { return false }
 
+        let startGeneration = generation
+        let task = Task { [self] () -> Bool in
+            let started = await bringUpSession(
+                device: device,
+                deviceID: deviceID,
+                displayID: displayID,
+                generation: startGeneration
+            )
+            startTask = nil
+            return started
+        }
+        startTask = task
+        return await task.value
+    }
+
+    private func bringUpSession(
+        device: AVCaptureDevice,
+        deviceID: String,
+        displayID: CGDirectDisplayID?,
+        generation startGeneration: Int
+    ) async -> Bool {
         let authorized = await AVCaptureDevice.requestAccess(for: .video)
-        guard authorized else { return false }
+        guard authorized, startGeneration == generation else { return false }
 
         do {
             try await engine.startSession(device: device)
         } catch {
             print("Camera preview failed to start: \(error)")
+            return false
+        }
+
+        guard startGeneration == generation else {
+            // Stopped or cancelled while the session was coming up.
+            await engine.stopSessionOnly()
             return false
         }
 
@@ -107,7 +147,15 @@ final class CameraRecordingManager {
     /// camera was toggled off, or the pre-record picker was dismissed
     /// without starting. No-op while an actual recording is using the camera.
     func stopPreview() async {
+        if let inflight = startTask, !isWriting {
+            generation += 1
+            _ = await inflight.value
+        }
         guard isRunning, !isWriting else { return }
+        await teardownPreview()
+    }
+
+    private func teardownPreview() async {
         isRunning = false
         activeDeviceID = nil
         hidePreview()
@@ -124,20 +172,32 @@ final class CameraRecordingManager {
     func start(outputURL: URL, deviceID: String, displayID: CGDirectDisplayID?) async -> Bool {
         guard !isWriting else { return true }
 
+        isStartingRecording = true
+        defer { isStartingRecording = false }
+        let startGeneration = generation
+
         if !isRunning || activeDeviceID != deviceID {
             guard await startPreview(deviceID: deviceID, displayID: displayID) else { return false }
         } else {
             showPreview(displayID: displayID)
         }
+        // A stop or cancel that landed meanwhile has already torn the camera down.
+        guard startGeneration == generation else { return false }
 
         do {
             try await engine.beginWriting(outputURL: outputURL)
         } catch {
             print("Camera recording failed to start: \(error)")
-            isRunning = false
-            activeDeviceID = nil
-            hidePreview()
-            await engine.stopSessionOnly()
+            await teardownPreview()
+            return false
+        }
+
+        guard startGeneration == generation else {
+            // Stopped while the writer was being set up; discard it unless a
+            // newer owner has taken the engine over.
+            if !isRunning, !isWriting, startTask == nil {
+                await engine.cancel()
+            }
             return false
         }
 
@@ -156,7 +216,15 @@ final class CameraRecordingManager {
     }
 
     func stop() async -> CameraRecordingResult? {
-        guard isWriting else { return nil }
+        guard isWriting else {
+            // A stop that lands while the recording is still bringing the
+            // camera up must not leave it running. A picker's warm preview
+            // (no recording involved) is left alone.
+            if isStartingRecording {
+                await cancel()
+            }
+            return nil
+        }
         isRunning = false
         isWriting = false
         activeDeviceID = nil
@@ -165,6 +233,12 @@ final class CameraRecordingManager {
     }
 
     func cancel() async {
+        if isStartingRecording {
+            generation += 1
+            if let inflight = startTask {
+                _ = await inflight.value
+            }
+        }
         guard isRunning else { return }
         isRunning = false
         isWriting = false
