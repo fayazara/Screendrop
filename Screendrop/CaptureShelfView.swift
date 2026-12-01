@@ -50,6 +50,8 @@ struct CaptureShelfView: View {
                     ) {
                         shelf.open()
                     }
+                    .offset(x: shelf.isAway ? 60 * outward : 0)
+                    .animation(CaptureShelf.screenChange(leaving: shelf.isAway, index: 0), value: shelf.isAway)
                     .transition(.offset(x: 60 * outward))
                 }
             }
@@ -84,8 +86,10 @@ struct CaptureShelfView: View {
                 .transition(.rise)
             }
 
-            ForEach(shelf.items) { item in
+            ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, item in
                 CaptureShelfCard(item: item, shelf: shelf)
+                    .offset(x: shelf.isAway ? CaptureShelfMetrics.panelWidth * outward : 0)
+                    .animation(CaptureShelf.screenChange(leaving: shelf.isAway, index: index), value: shelf.isAway)
                     .transition(cardTransition)
             }
         }

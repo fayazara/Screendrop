@@ -77,6 +77,10 @@ final class CaptureShelf {
     /// their hover state until it settles: a card sliding under a resting
     /// pointer would otherwise flash its controls on and off.
     private(set) var isMoving = false
+    /// True while the cards are out through the edge on their way to the
+    /// screen the pointer moved to. Each card slides on its own, a beat
+    /// after the one above it.
+    var isAway = false
 
     /// The most cards the screen fits, set by the view as it lays out.
     @ObservationIgnored var capacity = 6 {
@@ -535,14 +539,32 @@ final class CaptureShelf {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : slide
     }
 
+    /// Leaving a screen for another: accelerates out through the edge, so
+    /// the cards are gone quickly without snapping.
+    static let leaveScreen = Animation.timingCurve(0.45, 0, 0.8, 0.35, duration: 0.24)
+    /// Arriving on the new screen: the shelf's usual slide, which settles.
+    static let enterScreen = Animation.smooth(duration: 0.34)
+    /// Delay between one card and the next when the shelf changes screens.
+    static let screenStagger = 0.035
+    /// Cards past this many all start together, so a full column doesn't drag.
+    static let screenStaggerSteps = 4
+
+    /// The animation for the card at `index` (0 is the top one) when the
+    /// shelf leaves or arrives on a screen.
+    static func screenChange(leaving: Bool, index: Int) -> Animation? {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+        let delay = Double(min(index, screenStaggerSteps)) * screenStagger
+        return (leaving ? leaveScreen : enterScreen).delay(delay)
+    }
+
     @ObservationIgnored private var motionEndTask: Task<Void, Never>?
 
     /// Marks the shelf as moving until the slide has had time to finish.
-    func noteMotion() {
+    func noteMotion(for duration: Duration = .milliseconds(420)) {
         isMoving = true
         motionEndTask?.cancel()
         motionEndTask = Task {
-            try? await Task.sleep(for: .milliseconds(420))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             isMoving = false
         }

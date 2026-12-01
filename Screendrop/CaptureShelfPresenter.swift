@@ -25,6 +25,12 @@ final class CaptureShelfPresenter {
     private var keyMonitor: Any?
     private var globalKeyMonitor: Any?
     private var screenObserver: NSObjectProtocol?
+    private var pointerMonitor: Any?
+    private var localPointerMonitor: Any?
+    /// Waits for the pointer to settle on another screen before following.
+    private var followTask: Task<Void, Never>?
+    /// Slides the cards out, moves the panel and slides them back in.
+    private var relocationTask: Task<Void, Never>?
 
     private init() {}
 
@@ -53,6 +59,11 @@ final class CaptureShelfPresenter {
         panel.orderOut(nil)
         panel.contentView = nil
         self.panel = nil
+        followTask?.cancel()
+        relocationTask?.cancel()
+        followTask = nil
+        relocationTask = nil
+        CaptureShelf.shared.isAway = false
         removeMonitors()
     }
 
@@ -65,6 +76,71 @@ final class CaptureShelfPresenter {
         let frame = CGRect(x: x, y: visible.minY, width: width, height: visible.height)
         if panel.frame != frame {
             panel.setFrame(frame, display: panel.isVisible)
+        }
+    }
+
+    // MARK: Following the pointer
+
+    /// How long the pointer must stay on another screen before the shelf
+    /// follows it, so a pass across a screen on the way elsewhere is ignored.
+    private static let followDwell: Duration = .milliseconds(140)
+
+    private func pointerMoved() {
+        guard panel != nil, relocationTask == nil else { return }
+        guard let displayID = pointerDisplayID(), displayID != targetDisplayID else {
+            followTask?.cancel()
+            followTask = nil
+            return
+        }
+        guard followTask == nil else { return }
+        followTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.followDwell)
+            guard let self, !Task.isCancelled else { return }
+            self.followTask = nil
+            self.followPointerIfNeeded()
+        }
+    }
+
+    private func pointerDisplayID() -> CGDirectDisplayID? {
+        let location = NSEvent.mouseLocation
+        return NSScreen.screens
+            .first { NSMouseInRect(location, $0.frame, false) }
+            .flatMap(ActiveDisplayResolver.displayID(for:))
+    }
+
+    private func followPointerIfNeeded() {
+        let shelf = CaptureShelf.shared
+        guard let panel, panel.isVisible, relocationTask == nil,
+              shelf.draggingID == nil, !QuickLookPreviewPresenter.isShown,
+              let displayID = pointerDisplayID(), displayID != targetDisplayID else { return }
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            targetDisplayID = displayID
+            applyPlacement()
+            return
+        }
+
+        // Tucked, only the handle travels, and it has no stagger to wait out.
+        let steps = shelf.isTucked ? 0 : Double(CaptureShelf.screenStaggerSteps) * CaptureShelf.screenStagger
+        relocationTask = Task { @MainActor [weak self] in
+            // Out through the old screen's edge, top card first.
+            shelf.hoveredID = nil
+            shelf.noteMotion(for: .seconds(0.24 + steps + 0.34 + steps + 0.1))
+            shelf.isAway = true
+            try? await Task.sleep(for: .seconds(0.24 + steps + 0.02))
+
+            // Out of sight: jump the panel to wherever the pointer is now.
+            guard let self else { return }
+            self.targetDisplayID = self.pointerDisplayID() ?? displayID
+            self.applyPlacement()
+            await Task.yield()
+
+            // In through the new screen's edge.
+            shelf.isAway = false
+            try? await Task.sleep(for: .seconds(0.34 + steps))
+            self.relocationTask = nil
+            // The pointer may have moved on while the cards were travelling.
+            self.pointerMoved()
         }
     }
 
@@ -118,12 +194,26 @@ final class CaptureShelfPresenter {
         ) { _ in
             MainActor.assumeIsolated { CaptureShelfPresenter.shared.applyPlacement() }
         }
+        // Mouse-moved monitors need no Accessibility permission. The local
+        // one covers the pointer over Screendrop's own windows.
+        let pointerEvents: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents) { _ in
+            MainActor.assumeIsolated { CaptureShelfPresenter.shared.pointerMoved() }
+        }
+        localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: pointerEvents) { event in
+            CaptureShelfPresenter.shared.pointerMoved()
+            return event
+        }
     }
 
     private func removeMonitors() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         if let globalKeyMonitor { NSEvent.removeMonitor(globalKeyMonitor) }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
+        if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor) }
+        pointerMonitor = nil
+        localPointerMonitor = nil
         keyMonitor = nil
         globalKeyMonitor = nil
         screenObserver = nil
