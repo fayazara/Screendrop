@@ -418,7 +418,7 @@ struct StudioLaneRows: Equatable {
         minimumLength: TimeInterval,
         duration: TimeInterval
     ) -> [Stack] {
-        let order = Dictionary(uniqueKeysWithValues: spans.enumerated().map { ($0.element.id, $0.offset) })
+        let order = Dictionary(spans.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let sorted = spans
             .map { (span: $0, drawn: drawnRange(of: $0, minimumLength: minimumLength, duration: duration)) }
             .sorted { $0.drawn.lowerBound < $1.drawn.lowerBound }
@@ -522,9 +522,9 @@ where Item.ID == UUID {
     }
 
     var body: some View {
-        let frames = Dictionary(uniqueKeysWithValues: blocks.map {
+        let frames = Dictionary(blocks.map {
             ($0.id, StudioBlockFrame(editorStart: $0.editorStart, editorEnd: $0.editorEnd, scale: scale))
-        })
+        }, uniquingKeysWith: { first, _ in first })
         let selected = blocks.first { $0.id == selectedID }
 
         ZStack(alignment: .topLeading) {

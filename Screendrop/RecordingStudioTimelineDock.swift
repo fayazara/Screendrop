@@ -1396,12 +1396,12 @@ struct StudioTimelineScale: Equatable {
     }
 
     func x(for time: TimeInterval) -> CGFloat {
-        guard duration > 0 else { return startX }
+        guard duration > 0, !time.isNaN else { return startX }
         return startX + CGFloat(min(max(time, 0), duration)) * pointsPerSecond
     }
 
     func time(forX x: CGFloat) -> TimeInterval {
-        guard pointsPerSecond > 0 else { return 0 }
+        guard pointsPerSecond > 0, !x.isNaN else { return 0 }
         return min(max(Double((x - startX) / pointsPerSecond), 0), duration)
     }
 
