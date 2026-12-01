@@ -258,7 +258,7 @@ nonisolated enum StudioAudioConform {
         var fallback: TimeInterval?
         for segment in timeline.segments {
             if source >= segment.sourceStart - epsilon, source <= segment.sourceEnd + epsilon {
-                let offset = min(max(source - segment.sourceStart, 0), segment.duration) / segment.speed
+                let offset = min(max(source - segment.sourceStart, 0), segment.duration) / segment.rate
                 if segment.id == id { return editorStart + offset }
                 if fallback == nil { fallback = editorStart + offset }
             }
@@ -303,11 +303,11 @@ nonisolated enum StudioAudioConform {
             let low = max(clip.start, oldEditorStart)
             let high = min(clip.end, oldEditorEnd)
             guard high - low > epsilon else { continue }
-            let sourceLow = segment.sourceStart + (low - oldEditorStart) * segment.speed
-            let sourceHigh = segment.sourceStart + (high - oldEditorStart) * segment.speed
+            let sourceLow = segment.sourceStart + (low - oldEditorStart) * segment.rate
+            let sourceHigh = segment.sourceStart + (high - oldEditorStart) * segment.rate
             let fileLow = clip.trimStart + (low - clip.start) * clipSpeed
             // File seconds per recording second, which no retiming changes.
-            let filePerSource = clipSpeed / segment.speed
+            let filePerSource = clipSpeed / segment.rate
 
             for slice in slices(of: new, overlapping: sourceLow, sourceHigh, preferring: segment.id) {
                 let fileStart = fileLow + (slice.sourceStart - sourceLow) * filePerSource
@@ -366,8 +366,8 @@ nonisolated enum StudioAudioConform {
                 result.append(Slice(
                     sourceStart: low,
                     sourceEnd: high,
-                    editorStart: editorStart + (low - segment.sourceStart) / segment.speed,
-                    speed: segment.speed
+                    editorStart: editorStart + (low - segment.sourceStart) / segment.rate,
+                    speed: segment.rate
                 ))
             }
             editorStart += segment.editorDuration
