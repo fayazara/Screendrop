@@ -850,27 +850,6 @@ struct StudioTimelineDock: View {
             }
     }
 
-    /// Press-and-drag that moves the playhead, for the ruler and for tracks
-    /// with nothing under the pointer. `offset` turns the gesture's x into
-    /// timeline x: the viewport's scroll for the ruler, zero inside the
-    /// scrolled tracks.
-    private func scrubGesture(
-        scale: StudioTimelineScale,
-        scrollX offset: CGFloat,
-        deselects: Bool = false
-    ) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if !isScrubbing {
-                    isScrubbing = true
-                    model.pause()
-                    if deselects { deselectAll() }
-                }
-                model.seek(to: scale.time(forX: value.location.x + offset))
-            }
-            .onEnded { _ in isScrubbing = false }
-    }
-
     /// The tracks that carry real edit targets live in a horizontal scroll
     /// view sized to the zoomed timeline. The ruler, playhead and track
     /// grounds stay viewport-sized and redraw against `scrollX` instead - a
@@ -1037,10 +1016,6 @@ struct StudioTimelineDock: View {
         case .clips:
             nil
         }
-    }
-
-    private func deselectAll() {
-        model.clearTimelineSelection()
     }
 
     private var clipLane: some View {

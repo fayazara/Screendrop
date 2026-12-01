@@ -269,12 +269,6 @@ final class RecordingClipTimelineControl: NSView {
         static let minimumTitledWidth: CGFloat = 56
         /// The band along the bottom of a clip that shows its sound.
         static let waveformHeight: CGFloat = 16
-        /// Scroll distance that equals one doubling of the timeline scale
-        /// under ⌘-scroll.
-        static let zoomScrollPointsPerDoubling: CGFloat = 220
-        /// Arrow-key steps: one frame at 30 fps, or a second with Shift.
-        static let frameStep: TimeInterval = 1.0 / 30.0
-        static let coarseStep: TimeInterval = 1
     }
 
     private var timeline = RecordingClipTimeline(segments: [])
