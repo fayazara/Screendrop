@@ -83,7 +83,7 @@ final class CaptureCoordinator {
 
     @discardableResult
     private func performCaptureFullscreen() async -> URL? {
-        let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: false)
+        let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
         CaptureShelfPresenter.shared.setTargetDisplay(displayID)
 
         guard await CaptureCountdownPresenter.shared.runIfNeeded(
