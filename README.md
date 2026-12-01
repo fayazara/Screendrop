@@ -35,16 +35,18 @@ https://github.com/user-attachments/assets/c8d5636a-b03d-4b97-9ef1-e775df75117a
 
 - Capture a display, window, or selected area as a screenshot or recording.
 - Configure global hotkeys, timers, file formats, save behavior, and complete after-capture workflows.
-- Copy, compress, save, pin, preview, annotate, edit, upload, or delete directly from a customizable floating preview stack.
+- Copy, compress, save, pin, preview, annotate, edit, upload, or delete directly from a customizable capture shelf docked to the screen edge.
 - Grab text off the screen with on-device OCR - no screenshot saved, just the text on your clipboard.
 - Open images from Finder with Screendrop and edit imported copies without touching the originals.
+- Find any capture in the Library by the text inside it, its app, or an on-device category, and browse visually similar shots.
 - Annotate non-destructively with drawing tools, crop, smart redaction, backgrounds, wallpaper packs, perspective effects, progressive blur, borders, and watermarks.
 - Record camera, microphone, and system audio as separately editable sources.
 - Use a notch-native teleprompter that follows your narration with on-device speech recognition.
-- Edit recordings with smooth zooms, reconstructed cursors and clicks, keystroke captions, camera layouts, clip cuts, speed changes, social aspect ratios, and reusable style presets.
+- Edit recordings with smooth zooms, reconstructed cursors and clicks, keystroke captions, camera layouts and background removal, text and image overlays, redactions, soundtracks, clip cuts, speed changes, social aspect ratios, and reusable style presets.
 - Transcribe narration on-device, burn in karaoke-style captions, or edit the video by cutting its transcript.
 - Share through your own Cloudflare account with a video player, scrub previews, searchable transcripts, comments, and rich link previews.
-- Automate screenshots and recordings with Apple Shortcuts, Siri, and App Intents.
+- Automate screenshots and recordings with Apple Shortcuts, Siri, App Intents, and a Raycast extension.
+- Let AI agents such as Claude Code and Codex edit and export your recordings through a local MCP server.
 
 ## Install
 
@@ -87,7 +89,7 @@ Screendrop can be controlled from its menu bar item or with global hotkeys.
 | `Option + 4` | Open the screen-recording picker |
 | `Option + 5` | Capture text (OCR) to the clipboard |
 
-All five shortcuts are customizable under **Settings → Screenshots** and **Settings → Screen Recordings**. If a replacement shortcut cannot be registered, Settings explains the failure and keeps your previous working shortcut.
+All five shortcuts are customizable under **Settings → Shortcuts**. If a replacement shortcut cannot be registered, Settings explains the failure and keeps your previous working shortcut.
 
 You can also:
 
@@ -135,9 +137,9 @@ Choose exactly what happens after every screenshot:
 
 Recording automation has its own independent settings for previewing, copying, saving, uploading, and opening Studio. Automatic uploading requires Cloud setup; the action links directly to **Settings → Cloud** when configuration is missing.
 
-### Floating Preview Stack
+### Capture Shelf
 
-New captures appear as floating cards on the active display. From a card you can:
+New captures appear as cards on a shelf docked to the edge of the display under the pointer. From a card you can:
 
 - Copy the capture or drag it into another app.
 - Save it to disk.
@@ -149,17 +151,19 @@ New captures appear as floating cards on the active display. From a card you can
 - Delete the file or dismiss only the preview.
 - Copy recognized text from a screenshot using on-device OCR.
 
-The overlay can appear on the left or right, close automatically after a chosen delay, and dismiss after a drag. Its actions are completely rearrangeable: drag actions between four corner slots, the center buttons, and a hidden-actions tray in **Settings → Overlay**.
+The shelf can dock on the left or right, close automatically after a chosen delay, and dismiss a card after a drag. Card actions are completely rearrangeable: drag actions between four corner slots, the center buttons, and a hidden-actions tray in **Settings → Capture Cards**.
 
 Opening Save keeps a screenshot preview available if you cancel or saving fails. If a screenshot cannot be written to the configured export folder, choose another location or retry from the error dialog.
 
 A recording card is a quick handoff: it closes once Studio has loaded successfully or a manual Save or Upload from the card succeeds. Failed or cancelled actions keep the card available for retry. Exporting or sharing from Studio or Library also clears that recording's card; the recording remains in Library. Studio shows **Saved** with a Finder reveal action, or **Link Copied** with actions to copy or open the share link, without creating another overlay.
 
-When the stack is collapsed, it becomes a small peek tab instead of disappearing. This keeps captures close without covering the workspace.
+Tucking the shelf slides the cards out through the screen edge and leaves a slim handle in the middle of that edge. This keeps captures close without covering the workspace.
 
 ### Library
 
-Library brings screenshots, videos, and complete recording projects into one native macOS window, replacing the History page and separate Recording Projects browser. The sidebar filters All Captures, Screenshots, and Recordings. Switch between thumbnail grid and list views, search by name, or sort by capture date, name, and last modification. The layout, sort order, and inspector visibility are remembered.
+Library brings screenshots, videos, and complete recording projects into one native macOS window, replacing the History page and separate Recording Projects browser. The sidebar filters All Captures, Screenshots, and Recordings, plus smart groups by category and by the app a capture came from. Switch between thumbnail grid and list views, search by name or by the text inside captures, or sort by capture date, name, and last modification.
+
+Every capture is analyzed on-device in the background: Vision reads its text, a feature print powers the **Similar** section of the inspector, and Apple's on-device model suggests a category, title, and keywords. Analysis can be turned off in **Settings → Library**. The layout, sort order, and inspector visibility are remembered.
 
 The browser uses reusable AppKit collection cells, background package discovery, and a bounded thumbnail cache with cancellable loading. The inspector shows dimensions, capture dates, duration, disk usage, editable-project state, file location, and cloud sharing actions. Recording packages and their History entries appear as one capture; existing files and edits stay where they are.
 
@@ -307,7 +311,22 @@ The camera remains a separate video track:
 - Show or hide it at any time.
 - Drag it directly on the canvas.
 - Adjust its size and roundness.
+- Remove the camera background on-device.
+- Switch between camera layouts (screen only, camera only, picture-in-picture, split, or cutout) at any point in the timeline, with smooth morphs between them.
 - Preserve camera edits as part of a reusable Studio preset.
+
+### Overlays, Redaction, and Markers
+
+- Add text and image overlays on their own timeline lanes, with position, timing, and animation controls.
+- Pixelate or blur regions of the recording; redactions follow the footage through cuts.
+- Press **M** to drop a marker at the playhead and jump between moments while editing.
+
+### Audio
+
+- Each clip keeps its own sound, with its own volume and mute, cut exactly where its picture is cut.
+- Import soundtracks and other audio onto separate lanes, with fades and levels.
+- Linked audio is cut, trimmed, and retimed with the video above it; unlinked audio stays whole.
+- Export the edited sound on its own as an audio file.
 
 ### Transcription, Captions, and Text-Based Editing
 
@@ -330,11 +349,21 @@ Export and Share show progress, can be cancelled, and report completion. Renders
 
 Studio uses Metal to accelerate eligible motion-blur frames. Blur-on uses a one-frame shutter at the selected frame rate; blur-off draws the screen once at each frame's camera position. Core Graphics remains available for unsupported frames and devices. See [export performance](docs/export-performance.md) for the rendering policy, benchmarks, and comparison workflow.
 
-Screendrop also includes a lightweight trim-and-compress editor for regular video files. FFmpeg enables its conversion and compression options:
+## AI Agents (MCP)
+
+Screendrop includes a local [MCP](https://modelcontextprotocol.io) server that lets AI agents read and edit your recordings: list recordings, read transcripts and input events, cut, change speed, add zooms, text, and media, look at frames, and export. Every edit lands in Studio as a single undo step, live if the recording is open.
+
+Turn it on in **Settings → MCP**, which also shows the exact command to connect a client, for example:
 
 ```bash
-brew install ffmpeg
+claude mcp add screendrop -- /Applications/Screendrop.app/Contents/MacOS/Screendrop --mcp
 ```
+
+The server only listens on a local Unix socket. If Screendrop isn't running, the agent opens it in the background.
+
+## Raycast
+
+The `raycast/` folder contains a Raycast extension to capture the screen, a window, an area, or text, start and stop recordings, and open the Library or Settings.
 
 ## Cloud Sharing
 
@@ -433,6 +462,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild build \
 ```
 
 There is no test target. A successful Xcode build is the automated verification gate.
+
+To run a development copy alongside an installed release, build the **Screendrop Dev** scheme. It produces `Screendrop Dev.app` with its own bundle ID, permissions, and MCP socket.
 
 The standalone [motion-blur benchmark](docs/export-performance.md#standalone-check) also compares the Metal renderer with Core Graphics and checks encoder interoperability and settled screen reuse without launching Screendrop. [Editor performance](docs/editor-performance.md) documents image budgets, close/cancellation behavior, and standalone resource checks.
 
