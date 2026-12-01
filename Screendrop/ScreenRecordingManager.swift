@@ -28,36 +28,6 @@ enum ScreenRecordingState: Equatable {
     case finishing
 }
 
-enum ScreenRecordingSourceMode: String, CaseIterable, Identifiable {
-    case fullscreen
-    case window
-    case area
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .fullscreen:
-            "Full Screen"
-        case .window:
-            "Window"
-        case .area:
-            "Area"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .fullscreen:
-            "display"
-        case .window:
-            "macwindow"
-        case .area:
-            "rectangle.dashed"
-        }
-    }
-}
-
 struct ScreenRecordingSource {
     enum Kind {
         case fullscreen(SCDisplay)
@@ -181,6 +151,7 @@ final class ScreenRecordingManager {
         }
 
         Task {
+            var startedSession: RecordingSession?
             do {
                 let requestedOptions = ScreenRecordingCaptureOptions.fromPreferences()
                 let (options, inputWarnings) = await Self.resolveCaptureOptions(requestedOptions)
@@ -202,6 +173,7 @@ final class ScreenRecordingManager {
                 // Own the session as soon as it exists. Any failure after this
                 // point must be able to remove or recover the directory.
                 self.session = session
+                startedSession = session
                 let content = try await ScreenRecordingCapture.availableContent()
                 guard isStarting(session: session) else { return }
                 let target = try Self.captureTarget(for: source, content: content, options: options)
@@ -243,7 +215,10 @@ final class ScreenRecordingManager {
                         deviceID: cameraID,
                         displayID: targetDisplayID
                     )
-                    guard isStarting(session: session) else { return }
+                    guard isStarting(session: session) else {
+                        await abandonSupersededStart(camera: cameraStarted)
+                        return
+                    }
                     if !cameraStarted {
                         Self.presentInputWarnings([
                             "The selected camera could not start. The screen and selected audio will still be recorded."
@@ -264,7 +239,10 @@ final class ScreenRecordingManager {
                 // Camera setup and every permission prompt complete before the
                 // screen stream begins, so setup UI is never baked into video.
                 try await capture.startCapture(filter: target.filter, configuration: target.configuration)
-                guard isStarting(session: session) else { return }
+                guard isStarting(session: session) else {
+                    await abandonSupersededStart(camera: cameraStarted)
+                    return
+                }
 
                 manifest = CaptureManifest()
                 manifest.pixelWidth = target.width
@@ -291,8 +269,29 @@ final class ScreenRecordingManager {
                 beginActivity()
                 startTimer()
             } catch {
+                // The user may have cancelled (and a new recording begun)
+                // while this start was still in flight; that recording's
+                // state is not ours to tear down.
+                if let startedSession, !isStarting(session: startedSession) {
+                    await abandonSupersededStart(camera: false)
+                    return
+                }
                 await finishFailedStart(error: error)
             }
+        }
+    }
+
+    /// A stop (Delete, a stream error, termination) can land while a slow
+    /// step of `startRecording` is still awaiting. The stop path has already
+    /// finalized by the time that step returns, so anything it brought up
+    /// afterwards - the stream, the camera - would otherwise stay running
+    /// with nobody owning it.
+    private func abandonSupersededStart(camera: Bool) async {
+        // A newer recording that is already live owns the shared capture.
+        guard state == .idle || state == .finishing else { return }
+        try? await capture.stopCapture()
+        if camera {
+            await CameraRecordingManager.shared.cancel()
         }
     }
 
@@ -868,9 +867,27 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
     private let videoQueue = DispatchQueue(label: "com.screendrop.screen-recording.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "com.screendrop.screen-recording.audio", qos: .userInteractive)
 
-    var onVideoFrame: ((CMSampleBuffer) -> Void)?
-    var onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)?
-    var onError: ((Error) -> Void)?
+    /// The callbacks are installed and cleared from the main actor but read
+    /// on the stream's sample queues, so every access goes through this lock.
+    private let callbackLock = NSLock()
+    private var _onVideoFrame: ((CMSampleBuffer) -> Void)?
+    private var _onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)?
+    private var _onError: ((Error) -> Void)?
+
+    var onVideoFrame: ((CMSampleBuffer) -> Void)? {
+        get { callbackLock.withLock { _onVideoFrame } }
+        set { callbackLock.withLock { _onVideoFrame = newValue } }
+    }
+
+    var onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)? {
+        get { callbackLock.withLock { _onAudioSample } }
+        set { callbackLock.withLock { _onAudioSample = newValue } }
+    }
+
+    var onError: ((Error) -> Void)? {
+        get { callbackLock.withLock { _onError } }
+        set { callbackLock.withLock { _onError = newValue } }
+    }
 
     static func availableContent() async throws -> SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -1029,7 +1046,13 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
     private var failureError: Error?
     private var didReportFailure = false
 
-    var onFailure: ((Error) -> Void)?
+    /// Set and cleared from the main actor, called from the writing queue.
+    private let failureHandlerLock = NSLock()
+    private var _onFailure: ((Error) -> Void)?
+    var onFailure: ((Error) -> Void)? {
+        get { failureHandlerLock.withLock { _onFailure } }
+        set { failureHandlerLock.withLock { _onFailure = newValue } }
+    }
 
     func setupWriter(
         outputURL: URL,
@@ -1252,6 +1275,20 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
                         error: priorError ?? assetWriter.error,
                         sessionStartUptime: sessionStartUptime,
                         duration: duration
+                    ))
+                    return
+                }
+
+                guard self.isSessionStarted else {
+                    // No frame ever arrived, so there is no session to close
+                    // and nothing worth keeping.
+                    assetWriter.cancelWriting()
+                    self.cleanup()
+                    continuation.resume(returning: ScreenRecordingWriterResult(
+                        url: url,
+                        error: priorError,
+                        sessionStartUptime: nil,
+                        duration: 0
                     ))
                     return
                 }
