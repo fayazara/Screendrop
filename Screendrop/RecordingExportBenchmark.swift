@@ -41,6 +41,10 @@ enum RecordingExportBenchmark {
             }
             return true
         }
+        if let path = UserDefaults.standard.string(forKey: "studioPlaybackCheck") {
+            Task { await runPlaybackCheck(projectPath: path) }
+            return true
+        }
         if let path = UserDefaults.standard.string(forKey: "studioEngineCheck") {
             Task { await runEngineCheck(projectPath: path) }
             return true
@@ -165,6 +169,46 @@ enum RecordingExportBenchmark {
         print("redo restores the edit: \(model.editDocument == edited)")
         print("player item duration: \(String(format: "%.2f", model.screenPlayer.currentItem?.asset.duration.seconds ?? -1))")
         model.flushDraft()
+        exit(0)
+    }
+
+    /// Read-only playback diagnostic. Use a project copy, as model loading
+    /// may migrate its draft. Samples decoded presentation timestamps as well
+    /// as the clocks, so a visual rewind cannot hide behind a correct playhead.
+    private static func runPlaybackCheck(projectPath: String) async {
+        let model = RecordingStudioModel(url: URL(fileURLWithPath: projectPath).standardizedFileURL)
+        model.isAgentSession = true
+        await model.load()
+        guard model.isLoaded else { print("playbackCheck: load failed"); exit(1) }
+        let screen = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+        let camera = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+        model.screenPlayer.currentItem?.add(screen)
+        model.cameraPlayer.currentItem?.add(camera)
+        model.screenPlayer.isMuted = true
+        model.cameraPlayer.isMuted = true
+        let jumps: [(Double, Double)] = [(0, 749.4), (1, 648.1), (2.4, 666.7), (3.8, 684.2), (5.2, 699.6)]
+        var nextJump = 0
+        let start = ProcessInfo.processInfo.systemUptime
+        print("wall,screenClock,cameraClock,screenPTS,cameraPTS,source,playing")
+        while ProcessInfo.processInfo.systemUptime - start < 7 {
+            let wall = ProcessInfo.processInfo.systemUptime - start
+            if nextJump < jumps.count, wall >= jumps[nextJump].0 {
+                print("SEEK \(jumps[nextJump].1)")
+                model.seek(to: jumps[nextJump].1)
+                if !model.isPlaying { model.play() }
+                nextJump += 1
+            }
+            let s = model.screenPlayer.currentTime()
+            let c = model.cameraPlayer.currentTime()
+            var sp = CMTime.invalid
+            var cp = CMTime.invalid
+            _ = screen.copyPixelBuffer(forItemTime: s, itemTimeForDisplay: &sp)
+            _ = camera.copyPixelBuffer(forItemTime: c, itemTimeForDisplay: &cp)
+            print(String(format: "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d", wall, s.seconds, c.seconds,
+                         sp.seconds, cp.seconds, model.sourceTime(atEditorTime: s.seconds), model.isPlaying ? 1 : 0))
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        model.pause()
         exit(0)
     }
 
