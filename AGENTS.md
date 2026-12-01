@@ -29,6 +29,10 @@ There are two shared schemes, both building the same target:
 
 No test target exists. Build success is the only automated verification.
 
+When Xcode has the project open on the default DerivedData, `xcodebuild` can report `BUILD SUCCEEDED` without compiling your changes. Pass `-derivedDataPath` with a scratch folder to get a real build, and use a separate folder per parallel worktree.
+
+Standalone checks and benchmarks live in `scripts/` (run them from the repo root); `docs/export-performance.md` and `docs/editor-performance.md` explain them.
+
 ## Swift concurrency settings
 
 The project uses **strict concurrency** settings that are easy to violate:
@@ -41,15 +45,15 @@ When adding new types, assume `@MainActor` isolation by default. If a type must 
 
 ## Architecture
 
-All source is in `Screendrop/` (flat, no subdirectories). Key flow:
+All source is in `Screendrop/`, flat except for the annotation engine in `Screendrop/Engine/`. The project uses a synchronized folder group, so new files are picked up without editing the `.pbxproj`, and so is any loose file left in that folder: it ends up in the app bundle. Key flow:
 
-1. **App entry** - `ScreendropApp.swift`: `@main` App struct. Creates a `MenuBarExtra`, a Settings window, and an annotation editor `WindowGroup`.
-2. **Hotkeys** - `HotkeyManager.swift`: Registers global Carbon hotkeys (Option+1/2/3) at launch via `AppDelegate`.
+1. **App entry** - `ScreendropApp.swift`: the App struct. It creates the `MenuBarExtra`, the Library `Window`, and `WindowGroup`s for the annotation editor (`ANNOTATION_EDITOR`) and Recording Studio (`VIDEO_EDITOR`), both keyed by file URL. `ScreendropMain` is the real entry point: it handles `--mcp` before SwiftUI starts. Settings is an AppKit window (`SettingsWindowController.swift` + `SettingsView.swift`, one `Settings*Pane.swift` per sidebar item).
+2. **Hotkeys** - `HotkeyManager.swift` + `CaptureHotkeys.swift`: global Carbon hotkeys for the five `CaptureHotkeyAction`s (full screen, window, area, recording picker, text capture). They default to Option+1…5 and can be rebound in Settings → Shortcuts.
 3. **Capture** - `CaptureCoordinator.swift` → `ScreenshotManager.swift`: Fullscreen uses `ScreenCaptureKit`; window/area use `/usr/sbin/screencapture` CLI.
 4. **Capture shelf** - `CaptureShelfPresenter.swift` + `CaptureShelfView.swift` + `CaptureShelfCard.swift`: a borderless, card-wide `NSPanel` against the docked screen edge showing recent captures. `CaptureShelf` (an `@Observable` model) owns the cards and their actions; tucking slides them out through the edge and leaves a handle.
-5. **Annotation** - `AnnotationEditorWindow.swift` + `AnnotationEditorModel.swift` + `AnnotationCanvas.swift`: Full annotation editor with tools (rectangle, ellipse, arrow, freehand, text, numbered circles, pixelate, blur). All coordinates are normalized (0..1) relative to the image.
-6. **Rendering** - `AnnotationRenderer.swift`: Composites annotations onto the source image at full pixel resolution using Core Graphics.
-7. **Preferences** - `ScreendropPreferences.swift` + `SettingsView.swift`: `UserDefaults`-backed settings (auto-save, auto-copy, auto-compress, export directory).
+5. **Annotation** - `AnnotationEditorWindow.swift` + `AnnotationEditorModel.swift` + `AnnotationCanvas.swift` host the editor. Shapes, hit-testing, arrows, strokes and drawing come from `Screendrop/Engine/`, a Swift port of tldraw's engine (`AnnoEditor`, `AnnoDocument`, `Shape`, `StrokePipeline`, ...). `AnnotationEditorModel.engine` is the live `AnnoEditor`. Edits persist as an `AnnotationDocument` (version 2: engine shapes) in a `<image>.screendrop` sidecar next to an untouched base image. Version-1 sidecars (the old normalized items) are ignored. Backgrounds, mockup effects, crop and progressive blur live in the other `Annotation*` files.
+6. **Rendering** - `AnnotationRenderer.swift` composites the background, the image and the engine's shapes at full pixel resolution. It uses the same draw routine as the canvas, so the screen and the export can't disagree.
+7. **Preferences** - `ScreendropPreferences.swift`: `UserDefaults` keys and accessors, with `@AppStorage` in the settings panes. Don't remove a key's persisted raw values; old installs still have them.
 8. **Library** - `CaptureLibraryView.swift` + `CaptureLibraryModel.swift`: Single native sidebar/detail/inspector scene. `CaptureLibraryCollection.swift` reuses AppKit cells for grid/list layouts; `CaptureLibraryThumbnails.swift` bounds decoded image memory and concurrency. The model merges History metadata with recording packages by standardized package path. Existing capture storage and editable sidecars remain authoritative. `CaptureLibraryActions.swift` handles batch operations and prevents trashing captures while their editors are open.
 9. **Library index** - `CaptureLibraryIndex.swift` + `CaptureLibraryAnalyzer.swift`: background, on-device analysis of every capture (Vision OCR with line boxes, a feature print for Similar, and a Foundation Models category/title/keywords, falling back to `CaptureCategoryRules`). One JSON file per capture lives in `Application Support/Screendrop/Library Index`, keyed by a hash of the item ID and invalidated by `thumbnailKey`; bump `CaptureAnalysis.currentVersion` to re-index. Similar compares feature prints in `Feature Prints.pack`, a memory-mapped, append-only copy of the per-capture `.print` archives (which stay authoritative). Work runs in two passes: `read` (OCR, feature print, rules category) for every capture, then `sort` (the model) for captures made after `ScreendropPreferences.libraryAutoSortSince`, or for all of them once the user opts in (`librarySortExisting`). `libraryAnalyzeCaptures` is the master switch. `CaptureLibrarySearch.swift` folds and matches the search text. `CaptureSource.swift` records the app a capture came from (stored in history.json and the recording manifest).
 
@@ -57,13 +61,27 @@ All source is in `Screendrop/` (flat, no subdirectories). Key flow:
 
 11. **Studio sound** - `StudioAudioEngine.swift` + `StudioAudioComposer.swift` + `RecordingAudioClip.swift`: the video is a list of clips (`RecordingClipTimeline`); each clip's own sound (the recording's audio, or an imported soundtrack tied to the recording's clock by `RecordingAudioSync`) is cut exactly where its picture is, and has its own volume and mute. Audio clips sit on lanes on the edited clock; `StudioAudioConform` carries them through every change to the video's clips (linked clips are cut, trimmed and retimed with the video above them, unlinked ones stay whole and keep their starting moment). Every clip edit goes through `RecordingStudioModel.applyClipTimeline`, which changes video and audio in one undo step. `StudioAudioComposer` builds the sound for playback, the video export and the audio-only export, so they cannot disagree; levels and fades are applied by a sample-accurate tap (`RecordingAudioGain.makeEnvelopeTap`) because AVAudioMix volume ramps smear across cuts. Clips can be reordered; `RecordingClipTimeline.hardCuts` marks cuts that jump back in the recording, where zoom and pointer motion snap instead of easing, and `editorSpan` draws a source-clock item as its longest touching run. Bare-letter editor keys live in `StudioKeyCommands.swift`; anything with ⌘ or ⌥ is a menu item in `StudioCommands.swift` (Clip and Playback menus, fed by the `studioModel` focused value). Soundtrack and media files are never deleted while editing; `saveProject` removes the ones nothing refers to. Headless checks (Debug): `-benchmarkExport <project>` renders, `-studioEngineCheck <project copy>` drives the model through split/delete/link/detach/undo/redo.
 
+12. **Screen recording** - `ScreenRecordingManager.swift` drives a recording: an SCStream (`ScreenRecordingCapture`) and a fragmented `AVAssetWriter` (`ScreenRecordingWriter`), plus `CameraRecordingManager` (its own session and `CameraMovieWriter`), pointer/click capture (`RecordingPointerCapture`), keystrokes and the teleprompter. Each recording is a session package (`RecordingSession`): screen and camera masters, input timelines and a `CaptureManifest`. A package with no manifest means the recording was interrupted, and `RecordingRecoveryCoordinator` imports it at launch. Sample callbacks run on capture queues while state lives on the main actor (see *Robustness patterns*).
+13. **Recording Studio** - `RecordingStudioWindow.swift` (window, preview canvas) + `RecordingStudioModel.swift` (the single `@Observable` source of truth: clips, cues, overlays, transcript, undo, autosaved draft) + `RecordingStudioTimelineDock.swift` / `StudioTimelineBlocks.swift` / `RecordingClipTimelineView.swift` (timeline) + `RecordingStudioInspector.swift` and the other `*Inspector.swift` (sidebar). Rendering for export happens in `RecordingStudioExporter.swift`: an `AVAssetReader` feeds a fixed-clock frame loop through `StudioFrameCompositor` (Core Graphics, with Metal for motion blur and camera effects) into an `AVAssetWriter`. Zooms, text, redactions, layouts and captions are stored on the **source** clock and follow their footage through cuts; audio clips are on the **edited** clock.
+
 ### Singletons
 
 Most managers are `static let shared` singletons: `ScreenshotManager`, `CaptureCoordinator`, `HotkeyManager`, `CaptureShelfPresenter`, `CaptureShelf`, `PreviewWindowCaptureExclusion`. Follow this pattern for new services.
 
 ### Annotation coordinate system
 
-All annotation positions/sizes are normalized to `[0, 1]` relative to the source image dimensions. Pixel conversion happens only in `AnnotationRenderer` at export time and in the canvas view for display. Do not use pixel coordinates in the model layer.
+The engine's page space is the source image's pixel space. Shapes store page coordinates with their own transforms. The canvas maps page to screen through its viewport (`AnnotationCanvasViewport.swift`), and the renderer draws page space directly at full resolution. Don't add a second coordinate space in the model layer.
+
+### Robustness patterns
+
+These patterns are already used throughout the codebase. Follow them in new code:
+
+- **Playhead-driven views.** Observation tracks reads per property, so any view body that reads `RecordingStudioModel.currentTime` re-runs on every playback tick. Keep such bodies tiny: split the playhead-reading part into its own small view, and never sort, filter or scan clips/words/cues inside one. Derived values that scan the transcript or presses against every clip (`markerEditorTimes`, `visibleRecordedPressTimes`, `removableFillerWordCount`, ...) are memoized in the model's `DerivedMemo` and cleared in the `didSet` of each input. When you add a derived value, clear it the same way.
+- **Async results.** Work that finishes later (export, share, transcription, waveforms, history reloads) checks a generation or run ID before writing back, so a stale result can't overwrite newer state. Check that ID in progress callbacks too, not only in the final result.
+- **Drags.** A drag the system cancels (a context menu, a view disappearing) never fires `onEnded`. Hold drag state in `@GestureState`, or end the drag when it resets, so a flag or an undo group can't stay open.
+- **Cross-queue callbacks.** A callback set on the main actor and called from a capture or writer queue is stored behind a lock. Slow `async` start steps check that they are still the current start after every `await`, and tear down whatever they brought up if they aren't.
+- **Clip math.** Divide by `RecordingClipSegment.rate`, not `speed`: `rate` is floored and always finite. Guard non-finite times before they reach `CMTime`, `CGRect` or `Int(...)`, since those trap or misbehave on NaN.
+- **Persisted data.** history.json rows decode one at a time, and an unreadable file is copied to `history.json.corrupt` before it is rewritten. Never make a Codable change that would make old files fail to decode.
 
 ### Memory
 
@@ -71,10 +89,11 @@ Activity Monitor's figure is the heap's high-water mark: malloc keeps the pages 
 
 ## Conventions
 
-- **No SPM packages or external dependencies.** The project uses only Apple frameworks (SwiftUI, AppKit, ScreenCaptureKit, CoreGraphics, CoreImage, ImageIO, Carbon).
+- **Dependencies:** the only Swift packages are Sparkle (updates) and DockProgress. Don't add more; everything else is Apple frameworks.
 - **`@Observable` macro** (Observation framework) is used for state - not `ObservableObject`/`@Published`.
 - **App sandbox is disabled** (`ENABLE_APP_SANDBOX = NO`) - the app needs screen capture permissions and direct filesystem access.
-- Screenshots are saved as lossless PNG to `NSTemporaryDirectory()` first, then optionally compressed to JPEG on export.
+- Screenshots are captured as lossless PNG into `NSTemporaryDirectory()`, then imported into the History directory (`ScreenshotHistoryStore.importScreenshot`) before any after-capture action runs. JPEG happens only on export.
+- Video encoding is all AVFoundation; ffmpeg is no longer used.
 
 ## Commits
 
