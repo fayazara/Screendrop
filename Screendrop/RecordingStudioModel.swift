@@ -1795,12 +1795,12 @@ final class RecordingStudioModel {
     /// that can be in the way are the ones on either side.
     private func neighborBounds(
         forCueAt index: Int,
-        in cues: [ZoomCue]
+        among spans: [(start: TimeInterval, end: TimeInterval)]
     ) -> (lower: TimeInterval, upper: TimeInterval) {
         (
-            lower: index > 0 ? max(0, cues[index - 1].end) : 0,
-            upper: index + 1 < cues.count
-                ? min(cues[index + 1].start, sourceDuration)
+            lower: index > 0 ? max(0, spans[index - 1].end) : 0,
+            upper: index + 1 < spans.count
+                ? min(spans[index + 1].start, sourceDuration)
                 : sourceDuration
         )
     }
@@ -1810,21 +1810,23 @@ final class RecordingStudioModel {
     /// the next cue; nil when no gap from here on is long enough to use.
     private func freeSpan(
         from start: TimeInterval,
-        preferredEnd: TimeInterval
+        preferredEnd: TimeInterval,
+        among occupied: [(start: TimeInterval, end: TimeInterval)],
+        minimum: TimeInterval
     ) -> ClosedRange<TimeInterval>? {
         guard sourceDuration > 0 else { return nil }
-        let length = max(preferredEnd - start, ZoomCue.minimumDuration)
+        let length = max(preferredEnd - start, minimum)
         var lower = min(max(start, 0), sourceDuration)
         // Walks chains of touching cues, so "add at playhead" inside a run of
         // zooms lands in the first real gap after them.
-        while let covering = zoomCues.first(where: { $0.start <= lower && $0.end > lower }) {
+        while let covering = occupied.first(where: { $0.start <= lower && $0.end > lower }) {
             lower = covering.end
         }
-        let upper = zoomCues
+        let upper = occupied
             .filter { $0.start > lower }
             .map(\.start)
             .min() ?? sourceDuration
-        guard upper - lower >= ZoomCue.minimumDuration else { return nil }
+        guard upper - lower >= minimum else { return nil }
         return lower...min(lower + length, upper)
     }
 
@@ -1842,7 +1844,12 @@ final class RecordingStudioModel {
     }
 
     private func insertZoomCue(start: TimeInterval, end: TimeInterval) {
-        guard let span = freeSpan(from: start, preferredEnd: end) else { return }
+        guard let span = freeSpan(
+            from: start,
+            preferredEnd: end,
+            among: zoomCues.map { ($0.start, $0.end) },
+            minimum: ZoomCue.minimumDuration
+        ) else { return }
         appendZoomCue(span)
     }
 
@@ -1877,7 +1884,7 @@ final class RecordingStudioModel {
     func updateZoomCue(_ cue: ZoomCue) {
         var cues = zoomCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = neighborBounds(forCueAt: index, in: cues)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         var updated = sanitized(cue)
         updated.start = min(
             max(updated.start, bounds.lower),
@@ -1896,7 +1903,7 @@ final class RecordingStudioModel {
     func moveZoomCue(_ cue: ZoomCue) {
         var cues = zoomCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = neighborBounds(forCueAt: index, in: cues)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         let room = max(bounds.upper - bounds.lower, ZoomCue.minimumDuration)
         let length = min(max(cue.duration, ZoomCue.minimumDuration), room)
         var moved = sanitized(cue)
@@ -2049,7 +2056,12 @@ final class RecordingStudioModel {
     }
 
     private func insertLayoutCue(start: TimeInterval, end: TimeInterval, layout: RecordingCameraLayout?) {
-        guard let span = freeLayoutSpan(from: start, preferredEnd: end) else { return }
+        guard let span = freeSpan(
+            from: start,
+            preferredEnd: end,
+            among: cameraLayoutCues.map { ($0.start, $0.end) },
+            minimum: RecordingCameraLayoutCue.minimumDuration
+        ) else { return }
         appendLayoutCue(span, layout: layout)
     }
 
@@ -2063,32 +2075,6 @@ final class RecordingStudioModel {
         cues.append(cue)
         applyLayoutCues(cues, actionName: "Add Layout")
         selectLayoutCue(id: cue.id)
-    }
-
-    /// Mirrors zoom cue placement: a request inside a cue is pushed past it,
-    /// and the span stops at the next cue.
-    private func freeLayoutSpan(from start: TimeInterval, preferredEnd: TimeInterval) -> ClosedRange<TimeInterval>? {
-        guard sourceDuration > 0 else { return nil }
-        let minimum = RecordingCameraLayoutCue.minimumDuration
-        let length = max(preferredEnd - start, minimum)
-        var lower = min(max(start, 0), sourceDuration)
-        while let covering = cameraLayoutCues.first(where: { $0.start <= lower && $0.end > lower }) {
-            lower = covering.end
-        }
-        let upper = cameraLayoutCues
-            .filter { $0.start > lower }
-            .map(\.start)
-            .min() ?? sourceDuration
-        guard upper - lower >= minimum else { return nil }
-        return lower...min(lower + length, upper)
-    }
-
-    private func layoutNeighborBounds(forCueAt index: Int) -> (lower: TimeInterval, upper: TimeInterval) {
-        let cues = cameraLayoutCues
-        return (
-            lower: index > 0 ? max(0, cues[index - 1].end) : 0,
-            upper: index + 1 < cues.count ? min(cues[index + 1].start, sourceDuration) : sourceDuration
-        )
     }
 
     func removeLayoutCue(id: UUID) {
@@ -2110,7 +2096,7 @@ final class RecordingStudioModel {
     func resizeLayoutCue(_ cue: RecordingCameraLayoutCue) {
         var cues = cameraLayoutCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = layoutNeighborBounds(forCueAt: index)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         let minimum = RecordingCameraLayoutCue.minimumDuration
         var updated = cue
         updated.start = min(max(updated.start, bounds.lower), max(bounds.lower, bounds.upper - minimum))
@@ -2124,7 +2110,7 @@ final class RecordingStudioModel {
     func moveLayoutCue(_ cue: RecordingCameraLayoutCue) {
         var cues = cameraLayoutCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = layoutNeighborBounds(forCueAt: index)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         let minimum = RecordingCameraLayoutCue.minimumDuration
         let room = max(bounds.upper - bounds.lower, minimum)
         let length = min(max(cue.duration, minimum), room)
@@ -3762,7 +3748,6 @@ final class RecordingStudioModel {
         return sourceTime <= words[index].end + 0.25 ? index : nil
     }
 
-    /// Caption to draw over the card right now; nil when hidden or silent.
     /// Whether any clip plays faster than recorded.
     var hasSpedUpClips: Bool {
         !speedBadgeTimeline.isEmpty
@@ -4171,11 +4156,12 @@ final class RecordingStudioModel {
         pause()
         let previewURL = sessionURL
 
+        let run = UUID()
+        exportRun = run
+
         // A fresh deliverable (e.g. right after a share) is byte-identical
         // to what this render would produce - same configuration builds
         // both - so exporting becomes a plain copy into the save folder.
-        let run = UUID()
-        exportRun = run
         if let cached = freshDeliverableURL {
             let suggestedFileName = exportSuggestedFileName
             exportTask = Task { [weak self] in
