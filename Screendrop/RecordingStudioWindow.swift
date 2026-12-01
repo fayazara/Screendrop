@@ -1266,15 +1266,17 @@ private struct StudioChromeMaterial: NSViewRepresentable {
 
 @MainActor
 private enum StudioCursorImageCache {
-    private static var capturedImages: [String: NSImage] = [:]
+    private static var capturedImages: [String: (data: Data, image: NSImage)] = [:]
 
+    /// Runs every frame while the pointer is on screen, so the lookup
+    /// compares the bytes (a memcmp) rather than hashing them each time.
     static func image(for artwork: PointerArtwork) -> NSImage? {
-        let cacheKey = "\(artwork.artworkID)-\(artwork.imageData.hashValue)"
-        if let cached = capturedImages[cacheKey] {
-            return cached
+        let key = "\(artwork.artworkID)-\(artwork.imageData.count)"
+        if let cached = capturedImages[key], cached.data == artwork.imageData {
+            return cached.image
         }
         guard let image = NSImage(data: artwork.imageData) else { return nil }
-        capturedImages[cacheKey] = image
+        capturedImages[key] = (artwork.imageData, image)
         return image
     }
 }
