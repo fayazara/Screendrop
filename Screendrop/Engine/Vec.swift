@@ -80,6 +80,7 @@ struct Vec: Equatable, Codable {
     static func angleBetween(_ a: Vec, _ b: Vec) -> Double {
         let p = a.x * b.x + a.y * b.y
         let n = ((a.x * a.x + a.y * a.y) * (b.x * b.x + b.y * b.y)).squareRoot()
+        guard n > 0 else { return 0 }
         let sign: Double = a.x * b.y - a.y * b.x < 0 ? -1 : 1
         return sign * acos(clamp(p / n, -1, 1))
     }

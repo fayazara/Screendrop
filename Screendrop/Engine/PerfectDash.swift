@@ -34,7 +34,7 @@ func perfectDashProps(
         return ([], 0)
     }
 
-    guard dashLength > 0 else { return ([], 0) }
+    guard dashLength > 0, totalLength.isFinite else { return ([], 0) }
 
     if !closed {
         switch start {

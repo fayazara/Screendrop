@@ -280,7 +280,9 @@ enum StrokeOutline {
     private static func arcSteps(_ radius: Double, _ sweep: Double, _ tol: Double, _ minSteps: Int, _ maxSteps: Int) -> Int {
         if radius <= tol { return minSteps }
         let maxAngle = 2 * acos(1 - tol / radius)
-        let steps = Int(ceil(sweep / maxAngle))
+        let rawSteps = ceil(sweep / maxAngle)
+        guard rawSteps.isFinite else { return maxSteps }
+        let steps = Int(Swift.min(rawSteps, Double(maxSteps)))
         return Swift.min(Swift.max(steps, minSteps), maxSteps)
     }
 

@@ -38,6 +38,8 @@ struct Mat: Equatable {
 
     var inverse: Mat {
         let denom = a * d - b * c
+        // A singular transform has no inverse; the identity keeps points finite instead of NaN.
+        guard denom != 0, denom.isFinite else { return .identity }
         return Mat(
             d / denom,
             b / -denom,

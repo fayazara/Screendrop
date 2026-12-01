@@ -119,7 +119,8 @@ func getPointInArcT(_ mAB: Double, _ a: Double, _ b: Double, _ p: Double) -> Dou
 
 /// Number of vertices to approximate an arc of the given length with.
 func getVerticesCountForArcLength(_ length: Double, spacing: Double = 20) -> Int {
-    Swift.max(8, Int(ceil(length / spacing)))
+    let count = ceil(length / spacing)
+    return count.isFinite ? Swift.max(8, Int(Swift.min(count, 1_000_000))) : 8
 }
 
 /// A seeded xorshift PRNG driven by the seed string's UTF-16 code units, using 32-bit integer
