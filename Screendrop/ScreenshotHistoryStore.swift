@@ -10,7 +10,7 @@ import AVFoundation
 @preconcurrency import CoreMedia
 import Observation
 
-struct ScreenshotHistoryItem: Identifiable, Codable, Equatable {
+nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var createdAt: Date
     var updatedAt: Date
@@ -104,17 +104,17 @@ struct ScreenshotHistoryItem: Identifiable, Codable, Equatable {
 final class ScreenshotHistoryStore {
     static let shared = ScreenshotHistoryStore()
 
-    static var applicationSupportDirectory: URL {
+    nonisolated static var applicationSupportDirectory: URL {
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return baseURL.appendingPathComponent("Screendrop", isDirectory: true)
     }
 
-    static var historyDirectory: URL {
+    nonisolated static var historyDirectory: URL {
         applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
     }
 
-    private static var metadataURL: URL {
+    private nonisolated static var metadataURL: URL {
         applicationSupportDirectory.appendingPathComponent("history.json")
     }
 
@@ -154,8 +154,14 @@ final class ScreenshotHistoryStore {
         Array(items.prefix(5))
     }
 
+    /// Bumped by every mutation (each one ends in `saveMetadata`). A background
+    /// reload that began before a mutation must not overwrite it.
+    private var mutationGeneration = 0
+    private var reloadTask: Task<Void, Never>?
+
     private init() {
-        load()
+        // Callers expect the history to be ready as soon as the store exists.
+        items = Self.readItems()
     }
 
     @discardableResult
@@ -387,8 +393,19 @@ final class ScreenshotHistoryStore {
             ?? mediaURL
     }
 
+    /// Re-reads history.json and prunes rows whose files are gone. The disk work
+    /// runs off the main actor; `items` keeps showing the current rows until the
+    /// result is ready, and a result computed before a later mutation is dropped.
     func reload() {
-        load()
+        reloadTask?.cancel()
+        let generation = mutationGeneration
+        reloadTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Self.readItems()
+            }.value
+            guard let self, !Task.isCancelled, generation == mutationGeneration else { return }
+            if loaded != items { items = loaded }
+        }
     }
 
     func rename(id: UUID, to name: String) {
@@ -414,40 +431,39 @@ final class ScreenshotHistoryStore {
     }
 
     /// Decodes one history row without letting a damaged row fail the rest.
-    private struct LossyItem: Decodable {
+    private nonisolated struct LossyItem: Decodable {
         let item: ScreenshotHistoryItem?
         init(from decoder: any Decoder) throws {
             item = try? ScreenshotHistoryItem(from: decoder)
         }
     }
 
-    private func load() {
+    private nonisolated static func readItems() -> [ScreenshotHistoryItem] {
         guard let data = try? Data(contentsOf: Self.metadataURL) else {
-            items = []
-            return
+            return []
         }
         guard let rows = try? JSONDecoder().decode([LossyItem].self, from: data) else {
             keepUnreadableMetadata()
-            items = []
-            return
+            return []
         }
         let decoded = rows.compactMap(\.item)
         if decoded.count != rows.count { keepUnreadableMetadata() }
 
-        items = decoded
+        return decoded
             .filter { FileManager.default.fileExists(atPath: $0.url.path) }
             .sorted { $0.createdAt > $1.createdAt }
     }
 
     /// The next save rewrites history.json, so a file that could not be read
     /// (fully or in part) is copied aside first rather than lost.
-    private func keepUnreadableMetadata() {
+    private nonisolated static func keepUnreadableMetadata() {
         let backupURL = Self.metadataURL.appendingPathExtension("corrupt")
         try? FileManager.default.removeItem(at: backupURL)
         try? FileManager.default.copyItem(at: Self.metadataURL, to: backupURL)
     }
 
     private func saveMetadata() {
+        mutationGeneration += 1
         do {
             try FileManager.default.createDirectory(at: Self.applicationSupportDirectory, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(items)
