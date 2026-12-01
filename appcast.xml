@@ -27,6 +27,27 @@
     -->
 
     <item>
+      <title>Version 0.40.3</title>
+      <sparkle:version>46</sparkle:version>
+      <sparkle:shortVersionString>0.40.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Tue, 01 Dec 2026 16:01:34 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.40.3</h2>
+        <ul>
+          <li>Fullscreen screenshots (Option+1) now capture the display under the pointer, not the laptop screen</li>
+          <li>The capture cards follow the pointer to whichever monitor it moves to</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.40.3/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="AC+tsUugCJsnGVCLDm8a5xEkKhJXM7MNGhDbaZ0Re5/OzeMNUTxtuOJSvw+vgRN09iaztpyuoae9Y+cfFaHWDQ=="
+        length="10257651"
+      />
+    </item>
+
+    <item>
       <title>Version 0.40.2</title>
       <sparkle:version>45</sparkle:version>
       <sparkle:shortVersionString>0.40.2</sparkle:shortVersionString>
