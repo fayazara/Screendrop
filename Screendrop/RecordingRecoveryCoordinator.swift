@@ -22,6 +22,12 @@ enum RecordingRecoveryCoordinator {
 
             var recoveredCount = 0
             for session in candidates {
+                // A recording that started after launch has no manifest until
+                // it finishes; it is live, not interrupted.
+                guard session.directoryURL != ScreenRecordingManager.shared.activeSessionDirectoryURL,
+                      session.loadCaptureManifest() == nil else {
+                    continue
+                }
                 guard let metadata = await playableMetadata(for: session.screenURL) else {
                     // Never delete uncertain footage. It remains in Recordings
                     // for manual inspection even when AVFoundation cannot open it.
