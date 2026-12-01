@@ -84,14 +84,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
         return title
     }
 
-    var isFilledShape: Bool {
-        self == .filledRectangle
-    }
-
-    var usesEndpoints: Bool {
-        self == .line || self == .arrow
-    }
-
     var isRedactionTool: Bool {
         self == .pixelate || self == .blur
     }
@@ -116,15 +108,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
 
     var supportsRedactionDensityStyle: Bool {
         isRedactionTool
-    }
-
-    var supportsAspectLock: Bool {
-        switch self {
-        case .rectangle, .filledRectangle, .ellipse, .highlight:
-            true
-        case .select, .line, .arrow, .freehand, .numberedCircle, .pixelate, .blur, .text:
-            false
-        }
     }
 
     var createsAnnotation: Bool {

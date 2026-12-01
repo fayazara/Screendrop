@@ -31,7 +31,6 @@ nonisolated final class BoundedCGImageCache: @unchecked Sendable {
     }
 
     var generation: UInt64 { lock.withLock { epoch } }
-    var retainedBytes: Int { lock.withLock { bytes } }
 
     func beginUse() -> Lease {
         lock.withLock { users += 1 }
