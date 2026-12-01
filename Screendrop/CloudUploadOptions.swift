@@ -83,25 +83,3 @@ struct CloudUploadOptionsPopover: View {
         }
     }
 }
-
-/// Wraps any trigger content in a button that opens `CloudUploadOptionsPopover`
-/// before firing `onUpload`. Drop-in replacement for a plain
-/// `Button(action: onUpload) { ... }` at a manual upload/share call site.
-struct CloudUploadButton<Label: View>: View {
-    let suggestedTitle: String
-    let onUpload: (CloudUploadOptions) -> Void
-    @ViewBuilder let label: () -> Label
-
-    @State private var showingOptions = false
-
-    var body: some View {
-        Button {
-            showingOptions = true
-        } label: {
-            label()
-        }
-        .popover(isPresented: $showingOptions, arrowEdge: .bottom) {
-            CloudUploadOptionsPopover(suggestedTitle: suggestedTitle, onConfirm: onUpload)
-        }
-    }
-}

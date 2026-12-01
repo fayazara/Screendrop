@@ -285,20 +285,6 @@ enum ScreendropPreferences {
         return UserDefaults.standard.bool(forKey: trimFullscreenMenuBarKey)
     }
 
-    // MARK: - Cloud
-    
-    static var cloudWorkerURL: String {
-        CloudCredentialStore.shared.workerURL
-    }
-    
-    static var cloudUploadToken: String {
-        CloudCredentialStore.shared.uploadToken
-    }
-    
-    /// Cloud upload is available when the worker URL and upload token are configured.
-    static var isCloudConfigured: Bool {
-        CloudCredentialStore.shared.isConfigured
-    }
 }
 
 enum PreviewOverlayPosition: String, CaseIterable, Identifiable {

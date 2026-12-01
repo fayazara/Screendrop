@@ -89,13 +89,6 @@ extension View {
 }
 
 extension AnyTransition {
-    /// Pops in from a slightly smaller size, for controls revealed by an
-    /// action. Nothing in the app grows from far below its size: a control
-    /// arriving from 60% reads as a jump, not an arrival.
-    static var pop: AnyTransition {
-        .scale(scale: 0.9).combined(with: .opacity)
-    }
-
     /// A glyph or chip focusing in from a blur as it grows, the way a new
     /// control emerges out of the one that was there before.
     static var blurPop: AnyTransition {
