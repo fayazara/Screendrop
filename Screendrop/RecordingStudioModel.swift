@@ -958,10 +958,6 @@ final class RecordingStudioModel {
         }
     }
 
-    func removeMarker(id: UUID) {
-        applyMarkers(markers.filter { $0.id != id }, actionName: "Remove Marker")
-    }
-
     private func applyMarkers(_ next: [RecordingMarker], actionName: String) {
         let sorted = next.sorted { $0.sourceTime < $1.sourceTime }
         guard sorted != markers else { return }
@@ -1173,11 +1169,6 @@ final class RecordingStudioModel {
             playheadTime: min(max(editorTime, 0), duration),
             actionName: "Split Clip"
         )
-    }
-
-    func splitClipAtHover() {
-        guard let timelineHoverTime else { return }
-        splitClip(at: timelineHoverTime)
     }
 
     func deleteSelectedClip() {
@@ -2184,13 +2175,6 @@ final class RecordingStudioModel {
             guard !Task.isCancelled else { return }
             self?.endTextEdit(actionName: actionName)
         }
-    }
-
-    /// Applies an edited text as its own undo step.
-    func updateText(_ overlay: RecordingTextOverlay, actionName: String) {
-        beginTextEdit()
-        setText(overlay)
-        endTextEdit(actionName: actionName)
     }
 
     private func replaceTexts(_ texts: [RecordingTextOverlay]) {
@@ -3495,12 +3479,6 @@ final class RecordingStudioModel {
         guard let target else { return }
         pause()
         seek(to: target)
-    }
-
-    /// Cue under the playhead right now, for highlighting the list row.
-    var activeSubtitleCue: RecordingSubtitleCue? {
-        guard hasSubtitles else { return nil }
-        return subtitleTimeline.cue(at: clipTimeline.sourceTime(at: currentTime))
     }
 
     // MARK: - Transcript editing
