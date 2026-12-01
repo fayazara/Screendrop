@@ -61,7 +61,7 @@ struct CaptureLibraryCollection: NSViewRepresentable {
         defer { coordinator.updating = false }
         if old.revision != revision || old.layout != layout || coordinator.initialLoad {
             coordinator.initialLoad = false
-            coordinator.indices = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) })
+            coordinator.indices = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             if let flow = collection.collectionViewLayout as? LibraryCollectionLayout {
                 flow.displayLayout = layout
                 flow.aspects = items.map { item in
