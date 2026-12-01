@@ -512,6 +512,10 @@ where Item.ID == UUID {
     @State private var hover: StudioBlockTarget = .empty
     /// The pressed block's folded handles, held until the release.
     @State private var pressTuck: (id: UUID, tuck: StudioHandleTuck)?
+    /// True while the pointer is down on the track. Unlike `press`, it lets
+    /// go by itself when the system cancels the drag (a context menu
+    /// opening, say) and the drag never ends.
+    @GestureState private var isPointerDown = false
 
     private var blockHeight: CGFloat {
         height - StudioBlockMetrics.inset * 2
@@ -569,6 +573,13 @@ where Item.ID == UUID {
             }
         }
         .pointerStyle(pointerStyle)
+        // A drag that was cancelled, or whose track went away, still has to
+        // close its edit: the model is left holding an open undo step and a
+        // "dragging" flag otherwise, and the next press resumes the old one.
+        .onChange(of: isPointerDown) { _, isDown in
+            if !isDown { finish(commitsDraft: false) }
+        }
+        .onDisappear { finish(commitsDraft: false) }
     }
 
     @ViewBuilder
@@ -645,6 +656,7 @@ where Item.ID == UUID {
 
     private func dragGesture(frames: [UUID: StudioBlockFrame]) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isPointerDown) { _, isDown, _ in isDown = true }
             .onChanged { value in
                 guard scale.pointsPerSecond > 0 else { return }
                 if press == nil {
@@ -656,7 +668,7 @@ where Item.ID == UUID {
                     x: value.location.x
                 )
             }
-            .onEnded { _ in finish() }
+            .onEnded { _ in finish(commitsDraft: true) }
     }
 
     private func begin(at x: CGFloat, frames: [UUID: StudioBlockFrame]) {
@@ -752,13 +764,15 @@ where Item.ID == UUID {
         return floor...max(floor, ceiling)
     }
 
-    private func finish() {
+    /// Ends the press. A cancelled one keeps what an edit has done so far,
+    /// like a release, but adds nothing from a draft.
+    private func finish(commitsDraft: Bool) {
         switch press {
         case .editing(_, let kind):
             model.isDraggingTimelineBlock = false
             actions.end(kind)
         case .creating:
-            if let draft, case .create(_, _, let commit) = empty {
+            if commitsDraft, let draft, case .create(_, _, let commit) = empty {
                 commit(draft)
             }
         case .empty, .scrubbing:

@@ -66,6 +66,9 @@ struct StudioTimelineDock: View {
     @State private var soloState: (lane: Int, mutes: [UUID: Bool])?
     /// The range being drawn by ⇧-dragging the ruler, from where it began.
     @State private var rangeAnchor: TimeInterval?
+    /// True while the ruler is pressed. Lets the scrub end by itself when
+    /// the system cancels the drag.
+    @GestureState private var isRulerPressed = false
     /// The rows overlapping text and effects are spread over, held still
     /// while anything on the timeline is dragged.
     @State private var rowCache = StudioRowCache()
@@ -709,6 +712,15 @@ struct StudioTimelineDock: View {
                 }
                 .contentShape(Rectangle())
                 .gesture(rulerGesture(scale: scale, scrollX: scrollX))
+                .onChange(of: isRulerPressed) { _, isPressed in
+                    // A cancelled drag never reaches `onEnded`, which would
+                    // leave the playhead's readout open and the next
+                    // press continuing a range.
+                    if !isPressed {
+                        rangeAnchor = nil
+                        isScrubbing = false
+                    }
+                }
 
                 // The ruler stays put while the tracks scroll under it when
                 // the dock is shorter than they are.
@@ -828,6 +840,7 @@ struct StudioTimelineDock: View {
     /// a plain click lets go of the range.
     private func rulerGesture(scale: StudioTimelineScale, scrollX offset: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isRulerPressed) { _, isPressed, _ in isPressed = true }
             .onChanged { value in
                 let time = scale.time(forX: value.location.x + offset)
                 if rangeAnchor == nil, !isScrubbing, NSEvent.modifierFlags.contains(.shift) {
@@ -1546,7 +1559,8 @@ private struct StudioTimelinePlayhead: View {
     let onScrub: (TimeInterval) -> Void
 
     @State private var isHovering = false
-    @State private var isDragging = false
+    /// A gesture state, so a drag the system cancels still lets go.
+    @GestureState private var isDragging = false
 
     private enum Metrics {
         static let headSize = CGSize(width: 17, height: 12)
@@ -1616,12 +1630,9 @@ private struct StudioTimelinePlayhead: View {
                             minimumDistance: 0,
                             coordinateSpace: .named(Self.coordinateSpace)
                         )
+                        .updating($isDragging) { _, isDragging, _ in isDragging = true }
                         .onChanged { value in
-                            isDragging = true
                             onScrub(scale.time(forX: value.location.x + scrollX))
-                        }
-                        .onEnded { _ in
-                            isDragging = false
                         }
                     )
                     .position(x: headX, y: Metrics.hitSize.height / 2 - 2)
