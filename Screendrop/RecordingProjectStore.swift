@@ -21,7 +21,6 @@ nonisolated struct RecordingProjectSummary: Identifiable, Equatable, Sendable {
     var isSaved: Bool
     /// Autosaved edits sitting on top of the saved state.
     var hasUnsavedDraft: Bool
-    var sizeOnDisk: Int64
     var lastOpenedAt: Date?
 
     var id: URL { session.directoryURL }
@@ -45,10 +44,6 @@ final class RecordingProjectStore {
     /// walks the Recordings folder, which is not worth doing at launch when
     /// most sessions never open the Recordings menu.
     private init() {}
-
-    var totalSizeOnDisk: Int64 {
-        projects.reduce(0) { $0 + $1.sizeOnDisk }
-    }
 
     /// The Recordings menu shows only a handful; the rest live in Library.
     var recentProjects: [RecordingProjectSummary] {
@@ -146,28 +141,8 @@ final class RecordingProjectStore {
             ),
             isSaved: session.hasSavedProject,
             hasUnsavedDraft: session.hasUnsavedDraft,
-            sizeOnDisk: sizeOnDisk(of: session.directoryURL),
             lastOpenedAt: metadata?.lastOpenedAt
         )
-    }
-
-    nonisolated private static func sizeOnDisk(of directoryURL: URL) -> Int64 {
-        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: directoryURL,
-            includingPropertiesForKeys: keys
-        ) else {
-            return 0
-        }
-
-        var total: Int64 = 0
-        for case let url as URL in enumerator {
-            guard !Task.isCancelled else { return total }
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            let size = values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0
-            total += Int64(size)
-        }
-        return total
     }
 }
 
