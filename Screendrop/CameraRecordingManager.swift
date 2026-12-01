@@ -484,6 +484,12 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
     private var latestSampleTime: CMTime?
     private var pixelWidth = 0
     private var pixelHeight = 0
+    /// Set when the asset writer enters the failed state (disk full, encoder
+    /// error). Frames after that are dropped, so the error is recorded here
+    /// and logged once instead of vanishing.
+    private var failureError: Error?
+    /// Seconds of footage successfully appended so far.
+    private var writtenDuration: TimeInterval = 0
 
     func setup(outputURL: URL, width: Int, height: Int) throws {
         try? FileManager.default.removeItem(at: outputURL)
@@ -522,6 +528,8 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
             latestSampleTime = nil
             pixelWidth = width
             pixelHeight = height
+            failureError = nil
+            writtenDuration = 0
         }
     }
 
@@ -553,6 +561,7 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                       let videoInput = self.videoInput else {
                     return
                 }
+                guard self.noteHealth(of: assetWriter) else { return }
 
                 let sampleBuffer = sendable.sampleBuffer
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -592,13 +601,30 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                 }
                 guard adjusted >= .zero,
                       videoInput.isReadyForMoreMediaData,
-                      assetWriter.status == .writing,
                       let retimed = Self.retime(sampleBuffer, to: adjusted) else {
                     return
                 }
-                videoInput.append(retimed)
+                if videoInput.append(retimed) {
+                    self.writtenDuration = adjusted.seconds
+                } else {
+                    _ = self.noteHealth(of: assetWriter)
+                }
             }
         }
+    }
+
+    /// Returns false once the asset writer is no longer accepting frames,
+    /// recording why (once) when it failed.
+    private func noteHealth(of assetWriter: AVAssetWriter) -> Bool {
+        guard assetWriter.status == .writing else {
+            if assetWriter.status == .failed, failureError == nil {
+                let error = assetWriter.error ?? CocoaError(.fileWriteUnknown)
+                failureError = error
+                NSLog("[Screendrop] Camera recording stopped writing: \(error)")
+            }
+            return false
+        }
+        return true
     }
 
     func finish() async -> CameraRecordingResult? {
@@ -606,6 +632,23 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
             writingQueue.async { [weak self] in
                 guard let self, let assetWriter = self.assetWriter else {
                     continuation.resume(returning: nil)
+                    return
+                }
+
+                // A writer that failed mid-recording leaves a fragmented movie
+                // that is playable up to the last fragment; keep it, like the
+                // screen writer does, once at least one fragment can exist.
+                if self.isSessionStarted,
+                   assetWriter.status == .failed,
+                   self.writtenDuration > assetWriter.movieFragmentInterval.seconds,
+                   let sessionStartTime = self.sessionStartTime {
+                    let kept = CameraRecordingResult(
+                        firstFrameUptime: sessionStartTime.seconds,
+                        pixelWidth: self.pixelWidth,
+                        pixelHeight: self.pixelHeight
+                    )
+                    self.reset()
+                    continuation.resume(returning: kept)
                     return
                 }
 
@@ -673,6 +716,8 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
         totalPauseDuration = .zero
         needsPauseDurationUpdate = false
         latestSampleTime = nil
+        failureError = nil
+        writtenDuration = 0
     }
 
     private static func retime(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {
