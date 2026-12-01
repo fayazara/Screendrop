@@ -60,8 +60,15 @@ final class RecordingStudioModel {
     private(set) var session: RecordingSession?
     private(set) var manifest: CaptureManifest?
     private(set) var pointerCapture = PointerCaptureFile()
-    private(set) var recordedPressTimes: [TimeInterval] = []
-    private(set) var sourceDuration: TimeInterval = 0
+    private(set) var recordedPressTimes: [TimeInterval] = [] {
+        didSet { memo.visibleRecordedPressTimes = nil }
+    }
+    private(set) var sourceDuration: TimeInterval = 0 {
+        didSet {
+            memo.removableFillerWordCount = nil
+            memo.trimmableSilenceCount = nil
+        }
+    }
     private(set) var duration: TimeInterval = 0
     private(set) var videoSize = CGSize(width: 1920, height: 1080)
     private(set) var hasCameraVideo = false
@@ -192,20 +199,29 @@ final class RecordingStudioModel {
     }
     /// Word-level timing behind the cues; empty for projects transcribed
     /// before transcript editing shipped (cues only).
-    private(set) var transcriptWords: [RecordingTranscriptWord] = []
+    private(set) var transcriptWords: [RecordingTranscriptWord] = [] {
+        didSet {
+            memo.removableFillerWordCount = nil
+            memo.trimmableSilenceCount = nil
+        }
+    }
     /// Word-timing lookup for karaoke captions; rebuilt with the cues.
     private(set) var karaokeTimeline = KaraokeTimeline.empty
     /// Word under the playhead, updated only on word boundaries so the
     /// transcript view isn't invalidated on every 20 ms playback tick.
     private(set) var activeTranscriptWordIndex: Int?
     var transcriptionState = RecordingTranscriptionState.idle
-    private(set) var zoomCues: [ZoomCue] = []
+    private(set) var zoomCues: [ZoomCue] = [] {
+        didSet { memo.zoomTimelineBlocks = nil }
+    }
     private(set) var viewportTimeline = ViewportTimeline.identity
     private(set) var pointerTimeline = PointerTimeline.empty
     private(set) var keystrokeTimeline = KeystrokeCaptionTimeline.empty
     var selectedCueID: UUID?
     /// Stretches of the recording in a layout other than the default.
-    private(set) var cameraLayoutCues: [RecordingCameraLayoutCue] = []
+    private(set) var cameraLayoutCues: [RecordingCameraLayoutCue] = [] {
+        didSet { memo.cameraLayoutTimelineBlocks = nil }
+    }
     /// The default layout and every cue resolved along editor time.
     private(set) var cameraLayoutTimeline = RecordingCameraLayoutTimeline.constant(RecordingCameraLayout())
     var selectedLayoutCueID: UUID?
@@ -249,7 +265,9 @@ final class RecordingStudioModel {
     var rangeSelection: ClosedRange<TimeInterval>?
     /// Moments flagged with M, on the source clock so they follow the
     /// footage through cuts.
-    private(set) var markers: [RecordingMarker] = []
+    private(set) var markers: [RecordingMarker] = [] {
+        didSet { memo.markerEditorTimes = nil }
+    }
     /// A short word shown over the picture when a key does something
     /// that is otherwise hard to see ("Muted", "2×").
     private(set) var notice: StudioNotice?
@@ -272,6 +290,7 @@ final class RecordingStudioModel {
     private(set) var clipTimeline = RecordingClipTimeline(segments: []) {
         didSet {
             if clipTimeline != oldValue {
+                memo = DerivedMemo()
                 speedBadgeTimeline = SpeedBadgeTimeline(clipTimeline: clipTimeline)
                 refreshPlayheadMarks()
             }
@@ -436,6 +455,21 @@ final class RecordingStudioModel {
     /// after that lives in memory and in the autosaved draft until they save
     /// again, which is what makes the close prompt meaningful.
     private var lastSavedDocument: RecordingEditDocument?
+    /// Values the views read on every body evaluation that scan the whole
+    /// transcript, the presses, or the cues against every clip. Each is
+    /// dropped when one of its inputs changes (the `didSet`s on those, and
+    /// on `clipTimeline` for all of them) and rebuilt on the next read. The
+    /// getters still read their inputs on a hit, so observation keeps
+    /// tracking them.
+    private struct DerivedMemo {
+        var markerEditorTimes: [(marker: RecordingMarker, time: TimeInterval)]?
+        var visibleRecordedPressTimes: [TimeInterval]?
+        var removableFillerWordCount: Int?
+        var trimmableSilenceCount: Int?
+        var zoomTimelineBlocks: [RecordingZoomTimelineBlock]?
+        var cameraLayoutTimelineBlocks: [RecordingCameraLayoutTimelineBlock]?
+    }
+    @ObservationIgnored private var memo = DerivedMemo()
     /// Set while a stored document is being applied to the model, so the
     /// resulting property writes don't register as user edits.
     private var isApplyingDocument = false
@@ -939,9 +973,14 @@ final class RecordingStudioModel {
 
     /// Markers that still have footage in the cut, at their edited time.
     var markerEditorTimes: [(marker: RecordingMarker, time: TimeInterval)] {
-        markers.compactMap { marker in
-            clipTimeline.editorTime(forSourceTime: marker.sourceTime).map { (marker, $0) }
+        let current = markers
+        let timeline = clipTimeline
+        if let cached = memo.markerEditorTimes { return cached }
+        let times: [(marker: RecordingMarker, time: TimeInterval)] = current.compactMap { marker in
+            timeline.editorTime(forSourceTime: marker.sourceTime).map { (marker, $0) }
         }
+        memo.markerEditorTimes = times
+        return times
     }
 
     /// M: a marker at the playhead, or off again if one is already there.
@@ -1883,7 +1922,12 @@ final class RecordingStudioModel {
     }
 
     var cameraLayoutTimelineBlocks: [RecordingCameraLayoutTimelineBlock] {
-        RecordingCameraLayoutTimeline.blocks(for: cameraLayoutCues, clipTimeline: clipTimeline)
+        let cues = cameraLayoutCues
+        let timeline = clipTimeline
+        if let cached = memo.cameraLayoutTimelineBlocks { return cached }
+        let blocks = RecordingCameraLayoutTimeline.blocks(for: cues, clipTimeline: timeline)
+        memo.cameraLayoutTimelineBlocks = blocks
+        return blocks
     }
 
     /// The cue covering an editor time, if any.
@@ -2993,7 +3037,12 @@ final class RecordingStudioModel {
     }
 
     var visibleRecordedPressTimes: [TimeInterval] {
-        recordedPressTimes.compactMap { clipTimeline.editorTime(forSourceTime: $0) }
+        let presses = recordedPressTimes
+        let timeline = clipTimeline
+        if let cached = memo.visibleRecordedPressTimes { return cached }
+        let times = presses.compactMap { timeline.editorTime(forSourceTime: $0) }
+        memo.visibleRecordedPressTimes = times
+        return times
     }
 
     /// One visual block per cue on the edited timeline. A cue's per-segment
@@ -3001,16 +3050,21 @@ final class RecordingStudioModel {
     /// time between them), so they merge into a single block - cutting a clip
     /// inside a zoom never splits the zoom's lane representation.
     var zoomTimelineBlocks: [RecordingZoomTimelineBlock] {
-        zoomCues
+        let cues = zoomCues
+        let timeline = clipTimeline
+        if let cached = memo.zoomTimelineBlocks { return cached }
+        let blocks: [RecordingZoomTimelineBlock] = cues
             .filter { !$0.isImplicit }
             .compactMap { cue in
-                guard let span = clipTimeline.editorSpan(overlapping: cue.start, sourceEnd: cue.end) else { return nil }
+                guard let span = timeline.editorSpan(overlapping: cue.start, sourceEnd: cue.end) else { return nil }
                 return RecordingZoomTimelineBlock(
                     cue: cue,
                     editorStart: span.lowerBound,
                     editorEnd: span.upperBound
                 )
             }
+        memo.zoomTimelineBlocks = blocks
+        return blocks
     }
 
     func sourceTime(atEditorTime time: TimeInterval) -> TimeInterval {
@@ -3502,14 +3556,25 @@ final class RecordingStudioModel {
 
     /// Fillers that would actually be cut - ones already removed don't count.
     var removableFillerWordCount: Int {
-        TranscriptEditPlanner.fillerIndices(in: transcriptWords)
-            .count { transcriptWordSurvives($0) }
+        let words = transcriptWords
+        let timeline = clipTimeline
+        if let cached = memo.removableFillerWordCount { return cached }
+        let count = TranscriptEditPlanner.fillerIndices(in: words)
+            .count { timeline.editorTime(forSourceTime: words[$0].midpoint) != nil }
+        memo.removableFillerWordCount = count
+        return count
     }
 
     /// Narration pauses long enough to trim that still exist in the edit.
     var trimmableSilenceCount: Int {
-        TranscriptEditPlanner.silenceCutRanges(in: transcriptWords, sourceDuration: sourceDuration)
-            .count { !clipTimeline.slices(overlapping: $0.lowerBound, sourceEnd: $0.upperBound).isEmpty }
+        let words = transcriptWords
+        let timeline = clipTimeline
+        let duration = sourceDuration
+        if let cached = memo.trimmableSilenceCount { return cached }
+        let count = TranscriptEditPlanner.silenceCutRanges(in: words, sourceDuration: duration)
+            .count { !timeline.slices(overlapping: $0.lowerBound, sourceEnd: $0.upperBound).isEmpty }
+        memo.trimmableSilenceCount = count
+        return count
     }
 
     /// Moves the paused playhead to a word's first surviving frame.
