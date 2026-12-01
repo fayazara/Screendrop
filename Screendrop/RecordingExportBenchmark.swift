@@ -108,6 +108,7 @@ enum RecordingExportBenchmark {
         show("loaded")
         step("split at 2") { model.blade(at: 2) }
         step("delete second clip") {
+            guard model.clipTimeline.segments.count > 1 else { return }
             model.selectClip(id: model.clipTimeline.segments[1].id)
             model.deleteSelectedClip()
         }
@@ -150,7 +151,10 @@ enum RecordingExportBenchmark {
             model.redo()
             model.undo()
         }
-        step("detach audio of first clip") { model.detachAudio(fromClipID: model.clipTimeline.segments[0].id) }
+        step("detach audio of first clip") {
+            guard let first = model.clipTimeline.segments.first else { return }
+            model.detachAudio(fromClipID: first.id)
+        }
         step("trim start to playhead at 1") {
             model.seek(to: 1)
             model.clearTimelineSelection()
