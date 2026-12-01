@@ -84,7 +84,7 @@ nonisolated final class TeleprompterSpeechEngine: @unchecked Sendable {
             return
         }
 
-        analysisTask = Task { [matcher, onProgress] in
+        let task = Task { [matcher, onProgress] in
             // Finalized segments accumulate; the volatile tail is replaced on
             // every update. Matching reruns over the whole history so revised
             // guesses converge instead of compounding.
@@ -114,6 +114,17 @@ nonisolated final class TeleprompterSpeechEngine: @unchecked Sendable {
                 // Recognition died; the prompter stays put and the recording
                 // is unaffected.
             }
+        }
+        // Published under the lock so a concurrent finish() always sees the
+        // task; if it already ran, nobody else will cancel it.
+        let finishedMeanwhile: Bool = lock.withLock {
+            guard !isFinished else { return true }
+            analysisTask = task
+            return false
+        }
+        if finishedMeanwhile {
+            task.cancel()
+            return
         }
 
         try await analyzer.start(inputSequence: inputSequence)
