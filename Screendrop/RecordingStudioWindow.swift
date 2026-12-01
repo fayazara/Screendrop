@@ -228,15 +228,20 @@ private struct RecordingStudioContent: View {
         return "\(studioClock(model.duration)) · \(Int(size.width))×\(Int(size.height))"
     }
 
+    /// Built once: the title is rebuilt whenever the window redraws.
+    private static let fileNameDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HH-mm-ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter
+    }()
+
     /// Unrenamed recordings are named `Screendrop_<timestamp>_<id>` on disk;
     /// the title shows when it was recorded instead of the raw file name.
     private static func friendlyTitle(for name: String) -> String {
         let parts = name.split(separator: "_")
         guard parts.count >= 2, parts[0] == "Screendrop" else { return name }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-HH-mm-ss"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        guard let date = formatter.date(from: String(parts[1])) else { return name }
+        guard let date = fileNameDateFormatter.date(from: String(parts[1])) else { return name }
         return "Recording · \(date.formatted(date: .abbreviated, time: .shortened))"
     }
 
