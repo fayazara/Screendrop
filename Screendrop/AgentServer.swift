@@ -133,6 +133,9 @@ nonisolated final class AgentConnection: @unchecked Sendable {
     private var readSource: DispatchSourceRead?
     private var buffer = Data()
     private var isClosed = false
+    /// A client that never sends a newline would otherwise grow `buffer`
+    /// until the app runs out of memory.
+    private static let maximumLineLength = 64 * 1024 * 1024
 
     var onMessage: (@Sendable (JSONValue) -> Void)?
     var onClose: (@Sendable () -> Void)?
@@ -174,6 +177,11 @@ nonisolated final class AgentConnection: @unchecked Sendable {
             let count = read(fd, &chunk, chunk.count)
             if count > 0 {
                 buffer.append(contentsOf: chunk[0..<count])
+                if buffer.count > Self.maximumLineLength, !buffer.contains(0x0A) {
+                    send(AgentSession.errorResponse(id: .null, code: -32700, message: "Message too large"))
+                    closeOnQueue()
+                    return
+                }
                 continue
             }
             if count < 0, errno == EAGAIN || errno == EINTR { break }
