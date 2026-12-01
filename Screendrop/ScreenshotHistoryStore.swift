@@ -413,16 +413,38 @@ final class ScreenshotHistoryStore {
         saveMetadata()
     }
 
+    /// Decodes one history row without letting a damaged row fail the rest.
+    private struct LossyItem: Decodable {
+        let item: ScreenshotHistoryItem?
+        init(from decoder: any Decoder) throws {
+            item = try? ScreenshotHistoryItem(from: decoder)
+        }
+    }
+
     private func load() {
-        guard let data = try? Data(contentsOf: Self.metadataURL),
-              let decoded = try? JSONDecoder().decode([ScreenshotHistoryItem].self, from: data) else {
+        guard let data = try? Data(contentsOf: Self.metadataURL) else {
             items = []
             return
         }
+        guard let rows = try? JSONDecoder().decode([LossyItem].self, from: data) else {
+            keepUnreadableMetadata()
+            items = []
+            return
+        }
+        let decoded = rows.compactMap(\.item)
+        if decoded.count != rows.count { keepUnreadableMetadata() }
 
         items = decoded
             .filter { FileManager.default.fileExists(atPath: $0.url.path) }
             .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// The next save rewrites history.json, so a file that could not be read
+    /// (fully or in part) is copied aside first rather than lost.
+    private func keepUnreadableMetadata() {
+        let backupURL = Self.metadataURL.appendingPathExtension("corrupt")
+        try? FileManager.default.removeItem(at: backupURL)
+        try? FileManager.default.copyItem(at: Self.metadataURL, to: backupURL)
     }
 
     private func saveMetadata() {
@@ -488,7 +510,7 @@ final class ScreenshotHistoryStore {
     }
 
     private func isHistoryURL(_ url: URL) -> Bool {
-        url.standardizedFileURL.path.hasPrefix(Self.historyDirectory.standardizedFileURL.path)
+        url.standardizedFileURL.path.hasPrefix(Self.historyDirectory.standardizedFileURL.path + "/")
     }
 
 }
