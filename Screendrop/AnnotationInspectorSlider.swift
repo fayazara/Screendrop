@@ -190,12 +190,9 @@ struct InspectorSlider: View {
         }
         .frame(height: InspectorMetrics.controlHeight)
         .frame(maxWidth: .infinity)
+        // No focus ring: like every other control in the panel, the field
+        // says it is in use with its fill, and typing shows a caret.
         .background(shape.fill(fieldFill))
-        .overlay {
-            if focusedPart != nil {
-                shape.stroke(Palette.accent.opacity(0.45), lineWidth: 1)
-            }
-        }
         .onHover { isHovering = $0 }
         .onAppear(perform: syncDraftText)
         .onDisappear {
@@ -305,8 +302,11 @@ struct InspectorSlider: View {
             .help("Enter an exact value for \(title)")
     }
 
+    /// Hovered, scrubbed, or being typed into. A scrubber keeps keyboard
+    /// focus after a drag for the arrow keys, but that alone doesn't keep
+    /// the field lit.
     private var isActive: Bool {
-        isEnabled && (isHovering || dragStartValue != nil || focusedPart != nil)
+        isEnabled && (isHovering || dragStartValue != nil || focusedPart == .value)
     }
 
     private var fieldFill: Color {
