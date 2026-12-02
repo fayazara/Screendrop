@@ -39,8 +39,12 @@ nonisolated enum RecordingDeviceCatalog {
             deviceTypes: [.microphone],
             mediaType: .audio,
             position: .unspecified
-        ).devices
+        ).devices.filter { !hiddenMicrophoneNames.contains($0.localizedName) }
     }
+
+    /// Virtual devices that are never a voice to record: Zoom's loopback
+    /// carries the meeting's audio, not a microphone.
+    private static let hiddenMicrophoneNames: Set<String> = ["ZoomAudioDevice", "Zoom Audio Device"]
 
     static func camera(withID uniqueID: String) -> AVCaptureDevice? {
         guard !uniqueID.isEmpty else { return nil }
