@@ -23,17 +23,21 @@ struct CaptureLibraryInspector: View {
                     title: "No Selection",
                     message: "Select a screenshot or recording to see its details."
                 )
-                .transition(.opacity)
+                .transition(.popIn)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if items.count == 1, let item = items.first {
-                            header(item)
-                            details(item)
-                            recognizedText(item)
-                            similarCaptures(item)
+                            VStack(alignment: .leading, spacing: 0) {
+                                header(item)
+                                details(item)
+                                recognizedText(item)
+                                similarCaptures(item)
+                            }
+                            .transition(.popIn)
                         } else {
                             multipleSelection
+                                .transition(.popIn)
                         }
                     }
                     .padding(.top, InspectorMetrics.horizontalPadding)
@@ -42,9 +46,10 @@ struct CaptureLibraryInspector: View {
                     .environment(\.inspectorUsesListHeaders, true)
                 }
                 .scrollEdgeEffectSoftIfAvailable()
-                .transition(.opacity)
+                .transition(.popIn)
             }
         }
+        .motion(.pop, value: items.count == 1)
         // A bar rather than an inset, so the scroll view's soft edge fades
         // the list out under the buttons instead of showing it through them.
         .safeAreaBarIfAvailable(edge: .bottom) {
@@ -344,31 +349,59 @@ struct CaptureLibraryInspector: View {
         return "\(item.id)|\(index.analyses[item.id]?.hasFeaturePrint == true)|\(model.items.count)"
     }
 
+    /// Where each card of the pile sits, front first.
+    private static let stackPoses: [(angle: Double, x: CGFloat, y: CGFloat)] = [
+        (-5, -4, 10),
+        (-13, -20, -2),
+        (9, 22, -8),
+    ]
+
+    private func stackCard(_ item: CaptureLibraryItem) -> some View {
+        let border: CGFloat = 3
+        let radius = Radius.nested(inner: Radius.thumbnail, padding: border)
+        return CaptureLibraryThumbnail(item: item, fills: true)
+            .frame(width: 150, height: 108)
+            .clipShape(.rect(cornerRadius: Radius.thumbnail, style: .continuous))
+            .padding(border)
+            .background(.white, in: .rect(cornerRadius: radius, style: .continuous))
+            .hairline(radius: radius, opacity: 0.08)
+            // A contact edge and a short, faint drop: enough to lift each
+            // print off the one below without a grey halo around the pile.
+            .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
+            .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
+    }
+
     private var multipleSelection: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Space.l) {
-                // A loose fan of the first few, so a multi-selection reads
-                // as a stack of captures rather than a list.
+                // A loose pile of prints: same-size cards, cropped to
+                // their top, with a white edge, turned a little each way.
+                // A newly selected capture drops onto the top of the pile.
                 ZStack {
                     ForEach(Array(items.prefix(3).enumerated().reversed()), id: \.element.id) { index, item in
-                        CaptureLibraryThumbnail(item: item)
-                            .aspectRatio(1.45, contentMode: .fit)
-                            .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
-                            .hairline(radius: Radius.card)
-                            .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                            .scaleEffect(1 - CGFloat(index) * 0.06)
-                            .rotationEffect(.degrees(Double(index) * (index.isMultiple(of: 2) ? 3.5 : -3.5)))
-                            .offset(y: -CGFloat(index) * 8)
+                        let pose = Self.stackPoses[index]
+                        stackCard(item)
+                            .rotationEffect(.degrees(pose.angle))
+                            .offset(x: pose.x, y: pose.y)
+                            .zIndex(Double(-index))
+                            .transition(.asymmetric(
+                                insertion: .opacity
+                                    .combined(with: .scale(scale: 1.12))
+                                    .combined(with: .offset(y: -14)),
+                                removal: .opacity.combined(with: .scale(scale: 0.9))
+                            ))
                     }
                 }
+                .frame(maxWidth: .infinity)
+                .frame(height: 176)
                 .padding(.top, Space.l)
-                .padding(.horizontal, Space.m)
-                .motion(value: items.count)
+                .motion(.pop, value: items.prefix(3).map(\.id))
 
                 Text("\(items.count) Captures")
                     .font(.dsTitle)
                     .foregroundStyle(Palette.label)
                     .contentTransition(.numericText())
+                    .motion(.morphQuick, value: items.count)
             }
             .padding(.horizontal, InspectorMetrics.horizontalPadding)
 

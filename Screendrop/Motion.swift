@@ -27,6 +27,11 @@ extension Animation {
     /// visible overshoot: the bouncy spring this replaced carried every
     /// shape about 8% past its mark, which read as the whole app wobbling.
     static let morph = Animation.spring(duration: 0.34, bounce: 0.12)
+    /// Something arriving with a little delight: a card landing on a
+    /// stack, a panel's content swapping in. The one token that visibly
+    /// overshoots, so keep it to objects, never to layout or panels.
+    static let pop = Animation.spring(duration: 0.42, bounce: 0.3)
+
     /// A tighter one for small feedback such as presses, tab switches and
     /// label swaps.
     static let morphQuick = Animation.spring(duration: 0.22, bounce: 0.08)
@@ -94,6 +99,15 @@ extension AnyTransition {
     /// control emerges out of the one that was there before.
     static var blurPop: AnyTransition {
         AnyTransition(.blurReplace).combined(with: .scale(scale: 0.88))
+    }
+
+    /// Content swapping in: it fades up from slightly smaller and pops
+    /// into place under `pop`; it leaves with a plain, quick fade.
+    static var popIn: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.94)),
+            removal: .opacity.animation(.fade)
+        )
     }
 
     /// Floating chrome entering from just below its resting place, focusing

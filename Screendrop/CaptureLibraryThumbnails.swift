@@ -85,17 +85,20 @@ actor CaptureLibraryThumbnails {
 
 struct CaptureLibraryThumbnail: View {
     let item: CaptureLibraryItem
+    /// Fills the frame, cropping the bottom (or the sides) instead of
+    /// letterboxing, so a tall capture shows its top.
+    var fills = false
     @State private var image: CGImage?
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
+            ZStack(alignment: .top) {
                 Color(nsColor: .quaternaryLabelColor).opacity(0.25)
                 if let image {
                     Image(decorative: image, scale: 1)
                         .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .aspectRatio(contentMode: fills ? .fill : .fit)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                 } else {
                     Image(systemName: item.isVideo ? "video" : "photo")
                         .font(.title2)
