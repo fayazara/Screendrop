@@ -207,7 +207,7 @@ final class LibraryCollectionLayout: NSCollectionViewLayout {
     private static let rowHeight: CGFloat = 170
     /// Tiles carry their own 6pt selection inset, so the visible gap between
     /// thumbnails is this plus 12.
-    private static let gutter: CGFloat = 2
+    private static let gutter: CGFloat = 6
     private static let margins = NSEdgeInsets(top: 14, left: 16, bottom: 24, right: 16)
     private static let listMargins = NSEdgeInsets(top: 12, left: 14, bottom: 20, right: 14)
     /// Panoramas and very tall captures are cropped to these bounds rather
@@ -352,13 +352,14 @@ struct LibraryCellContent: View {
     let layout: CaptureLibraryLayout
     let searchTokens: [String]
     let selected: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     /// The cell's inset around its thumbnail; the cell's corner is the
     /// thumbnail's plus this, so the two stay concentric.
     static let inset: CGFloat = 6
+    /// The grid's selection ring, leaving a 3.5pt gap to the thumbnail.
+    private static let ringWidth: CGFloat = 2.5
     private static var cellRadius: CGFloat { Radius.nested(inner: Radius.thumbnail, padding: inset) }
 
     var body: some View {
@@ -383,17 +384,19 @@ struct LibraryCellContent: View {
                     }
                 }
                 .padding(Self.inset)
-                .background(
-                    selected ? Palette.selectedFill : isHovering ? Palette.fill : .clear,
-                    in: RoundedRectangle(cornerRadius: Self.cellRadius, style: .continuous)
-                )
-                .overlay {
-                    if selected {
-                        RoundedRectangle(cornerRadius: Self.cellRadius, style: .continuous)
-                            .strokeBorder(
-                                Palette.accent.opacity(contrast == .increased ? 0.7 : 0.35),
-                                lineWidth: 1
-                            )
+                .background {
+                    // A grid tile is marked by a ring a few points off the
+                    // thumbnail, never a fill around it; list rows keep the
+                    // fill, like any macOS list.
+                    let shape = RoundedRectangle(cornerRadius: Self.cellRadius, style: .continuous)
+                    if layout == .grid {
+                        shape.strokeBorder(
+                            selected ? Palette.accent : Palette.strongHairline,
+                            lineWidth: Self.ringWidth
+                        )
+                        .opacity(selected || isHovering ? 1 : 0)
+                    } else {
+                        shape.fill(selected ? Palette.selectedFill : isHovering ? Palette.fill : .clear)
                     }
                 }
                 .onHover { isHovering = $0 }
