@@ -23,36 +23,77 @@ struct AnnotationStyleStrip: View {
     @State private var draftName = ""
     @State private var presetPendingDeletion: AnnotationBackgroundPreset?
     @State private var transferAlert: PresetTransferAlert?
+    @State private var isPickerPresented = false
+    @State private var isHovering = false
     @FocusState private var isNameFieldFocused: Bool
 
     private static let tileWidth: CGFloat = 78
     private static let tileAspect: CGFloat = 1.5
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-            HStack(spacing: 6) {
-                Text("Styles")
-                    .font(.inspectorSectionHeader)
-                    .foregroundStyle(Palette.label.opacity(0.95))
-                Spacer(minLength: 0)
-                headerMenu
-            }
-            .frame(minHeight: 24)
-            .padding(.horizontal, InspectorMetrics.horizontalPadding)
+    /// The saved look this screenshot is wearing, unless it was changed since.
+    private var appliedPreset: AnnotationBackgroundPreset? {
+        guard let preset = presetStore.preset(id: model.appliedBackgroundPresetID),
+              preset.matches(model.backgroundSettings) else { return nil }
+        return preset
+    }
 
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 6) {
-                    ForEach(presetStore.presets) { preset in
-                        tile(for: preset)
-                    }
-                    addTile
+    /// The look in use as one field at the top of the panel, shaped like the
+    /// background row. It opens the saved looks as thumbnails.
+    var body: some View {
+        Button {
+            onEditorAction()
+            isPickerPresented = true
+        } label: {
+            HStack(spacing: 8) {
+                AnnotationStylePreview(
+                    settings: model.backgroundSettings,
+                    image: thumbnail,
+                    contentAspect: contentAspect
+                )
+                .frame(width: 30, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
                 }
-                .padding(.horizontal, InspectorMetrics.horizontalPadding - 2.5)
+
+                Text(appliedPreset?.name ?? "Custom")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                Text("Style")
+                    .font(.inspectorLabel)
+                    .foregroundStyle(.tertiary)
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .scrollIndicators(.never)
+            .padding(.leading, 6)
+            .padding(.trailing, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .inspectorField()
+            .overlay {
+                if isHovering || isPickerPresented {
+                    RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
+                        .fill(InspectorControlPalette.hoverFill)
+                }
+            }
         }
-        .padding(.top, InspectorMetrics.sectionVerticalPadding / 2 + 3)
-        .padding(.bottom, 4)
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("Saved styles")
+        .accessibilityLabel("Style")
+        .accessibilityValue(appliedPreset?.name ?? "Custom")
+        .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
+            picker
+        }
+        .padding(.horizontal, InspectorMetrics.horizontalPadding)
+        .padding(.top, 12)
         .disabled(model.sourceURL == nil)
         .task(id: model.sourceURL) {
             thumbnail = await Self.thumbnail(for: model.sourceURL)
@@ -83,11 +124,57 @@ struct AnnotationStyleStrip: View {
         }
     }
 
+    /// Tall enough for every style, up to a point; then it scrolls.
+    private var pickerHeight: CGFloat {
+        let rows = CGFloat((presetStore.presets.count + 1 + 2) / 3)
+        let rowHeight = Self.tileWidth / Self.tileAspect + 5 + 14
+        return min(440, 44 + rows * rowHeight + (rows - 1) * 10 + 14)
+    }
+
+    private var picker: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("Styles")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                headerMenu
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(height: 44)
+
+            ScrollView(.vertical) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.fixed(Self.tileWidth), spacing: 8, alignment: .top), count: 3),
+                    alignment: .leading,
+                    spacing: 10
+                ) {
+                    ForEach(presetStore.presets) { preset in
+                        tile(for: preset)
+                    }
+                    addTile
+                }
+                .padding(.horizontal, 14 - 2.5)
+                .padding(.bottom, 14)
+            }
+            .scrollEdgeEffectSoftIfAvailable()
+        }
+        .frame(width: Self.tileWidth * 3 + 16 + 28 - 5, height: pickerHeight)
+        .background(Palette.panel)
+        .presentationBackground(Palette.panel)
+    }
+
     private var headerMenu: some View {
         Menu {
-            Button("Import Styles…", action: importPresets)
+            Button("Import Styles…") {
+                isPickerPresented = false
+                importPresets()
+            }
             if let applied = presetStore.preset(id: model.appliedBackgroundPresetID) {
-                Button("Export “\(applied.name)”…") { exportPreset(applied.id) }
+                Button("Export “\(applied.name)”…") {
+                    isPickerPresented = false
+                    exportPreset(applied.id)
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -110,6 +197,7 @@ struct AnnotationStyleStrip: View {
         return VStack(spacing: 4) {
             InspectorTile(title: preset.name, aspectRatio: Self.tileAspect, isSelected: isApplied) {
                 guard !isMissing else {
+                    isPickerPresented = false
                     presetPendingDeletion = preset
                     return
                 }
@@ -153,10 +241,14 @@ struct AnnotationStyleStrip: View {
                 Button(isDefault ? "Stop Using for New Screenshots" : "Use for New Screenshots") {
                     presetStore.setActivePreset(id: isDefault ? nil : preset.id)
                 }
-                Button("Export…") { exportPreset(preset.id) }
+                Button("Export…") {
+                    isPickerPresented = false
+                    exportPreset(preset.id)
+                }
                 Divider()
             }
             Button("Delete…", role: .destructive) {
+                isPickerPresented = false
                 presetPendingDeletion = preset
             }
         }

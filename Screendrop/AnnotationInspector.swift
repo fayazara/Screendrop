@@ -56,30 +56,31 @@ struct AnnotationEditorInspector: View {
                     InspectorSection("Annotation") {
                         styleControls
                     }
-
-                    InspectorGroupBreak()
                 }
 
-                InspectorSection("Canvas") {
-                    InspectorSegmented(
-                        options: AnnotationBackgroundAspectRatio.allCases,
-                        isSelected: { $0 == model.backgroundSettings.aspectRatio },
-                        onTap: { ratio in
-                            onEditorAction()
-                            model.backgroundSettings.aspectRatio = ratio
-                        },
-                        label: { ratio in
-                            Text(ratio.title)
-                                .font(.inspectorSegment)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                    )
-                    // The ratio shapes the background canvas; there is none
-                    // to shape without one.
-                    .disabled(!model.backgroundSettings.usesCanvasLayout)
-                    .opacity(model.backgroundSettings.usesCanvasLayout ? 1 : 0.4)
-                }
+                // The canvas shape leads the look, as in Studio: no title of
+                // its own, just the choice.
+                InspectorSegmented(
+                    options: AnnotationBackgroundAspectRatio.allCases,
+                    isSelected: { $0 == model.backgroundSettings.aspectRatio },
+                    onTap: { ratio in
+                        onEditorAction()
+                        model.backgroundSettings.aspectRatio = ratio
+                    },
+                    label: { ratio in
+                        Text(ratio.title)
+                            .font(.inspectorSegment)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                )
+                // The ratio shapes the background canvas; there is none
+                // to shape without one.
+                .disabled(!model.backgroundSettings.usesCanvasLayout)
+                .opacity(model.backgroundSettings.usesCanvasLayout ? 1 : 0.4)
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
 
                 InspectorSection(
                     "Frame",
@@ -134,7 +135,6 @@ struct AnnotationEditorInspector: View {
                     )
                 }
 
-                InspectorGroupBreak()
 
                 InspectorSection(
                     "Camera",
@@ -186,7 +186,6 @@ struct AnnotationEditorInspector: View {
                     )
                 }
 
-                InspectorGroupBreak()
 
                 InspectorSection(
                     "Watermark",
@@ -215,6 +214,7 @@ struct AnnotationEditorInspector: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .environment(\.inspectorUsesListHeaders, true)
         }
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
