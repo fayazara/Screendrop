@@ -319,7 +319,8 @@ nonisolated struct ViewportTimeline: Sendable {
         visibleFraction: CGSize = CGSize(width: 1, height: 1),
         sourceBounds: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
         smoothsMotion: Bool = true,
-        visibleFractionAtTime: ((TimeInterval, Double) -> CGSize)? = nil
+        visibleFractionAtTime: ((TimeInterval, Double) -> CGSize)? = nil,
+        steadiesPointer: Bool = true
     ) -> ViewportTimeline {
         let visible = VisibleFraction(visibleFraction)
         let duration = clipTimeline.duration
@@ -365,6 +366,7 @@ nonisolated struct ViewportTimeline: Sendable {
         var translationYSpring = DampedSpring(position: 0.5 - sourceBounds.midY)
         var previousActive: ZoomCue?
         var latestPressIndex = -1
+        var steadier = PointerSteadier()
 
         var frames: [ViewportFrame] = []
         frames.reserveCapacity(frameCount)
@@ -408,6 +410,24 @@ nonisolated struct ViewportTimeline: Sendable {
                upcomingIndex < pressEvents.count,
                pressEvents[upcomingIndex].time - editorTime <= anticipationWindow {
                 rawTarget = pressEvents[upcomingIndex].point
+            }
+            // A Pointer zoom ignores the hand's tremor while it settles on
+            // a spot; real moves are followed exactly as before.
+            if steadiesPointer, let active, active.anchorMode == .pointerAnchor {
+                let halfExtent = visible.halfExtents(magnification: targetMagnification)
+                rawTarget = steadier.steadied(
+                    rawTarget,
+                    cueID: active.id,
+                    restarts: hardCutFrames.contains(frameIndex),
+                    at: time,
+                    samples: pointerSamples,
+                    reach: (
+                        x: halfExtent.x * PointerSteadier.reachOfHalfExtent,
+                        y: halfExtent.y * PointerSteadier.reachOfHalfExtent
+                    )
+                )
+            } else {
+                steadier.reset()
             }
             if !smoothsMotion {
                 targets.append(ViewportTarget(
@@ -743,6 +763,102 @@ nonisolated struct ViewportTimeline: Sendable {
 }
 
 // MARK: - Helpers
+
+/// Hands shake when they close in on a target: the pointer trembles around
+/// the spot it is trying to settle on, and a camera following every sample
+/// trembles with it. This shapes only the target a Pointer zoom aims at,
+/// feeding the same spring:
+///
+/// - Following: while the pointer really moves, the target is the pointer,
+///   exactly as without it.
+/// - Holding: once the pointer has stayed within a small area for a moment,
+///   the target locks where it is and ignores tremor around it.
+/// - The first target (pointer, or an upcoming click) outside the area
+///   goes back to following, with no offset or lag.
+nonisolated private struct PointerSteadier {
+    /// The area a settled hand trembles in, as a share of the viewport's
+    /// half extent: about 3% of what is on screen, either way.
+    static let reachOfHalfExtent = 0.06
+    /// How long the pointer must stay in a small area to count as settled.
+    static let settleTime: TimeInterval = 0.3
+
+    private var held: CGPoint?
+    private var cueID: UUID?
+
+    mutating func reset() {
+        held = nil
+        cueID = nil
+    }
+
+    mutating func steadied(
+        _ target: CGPoint,
+        cueID: UUID,
+        restarts: Bool,
+        at time: TimeInterval,
+        samples: [PointerSample],
+        reach: (x: Double, y: Double)
+    ) -> CGPoint {
+        guard reach.x > 0, reach.y > 0 else { return target }
+        if restarts || cueID != self.cueID {
+            reset()
+            self.cueID = cueID
+        }
+        if let held {
+            let dx = (target.x - held.x) / reach.x
+            let dy = (target.y - held.y) / reach.y
+            if dx * dx + dy * dy <= 1 { return held }
+            self.held = nil
+        }
+        if let settled = Self.settledPoint(at: time, samples: samples, reach: reach) {
+            // Lock on only where the target itself is resting; a click
+            // planned somewhere else keeps the camera following.
+            let dx = (target.x - settled.x) / reach.x
+            let dy = (target.y - settled.y) / reach.y
+            if dx * dx + dy * dy <= 1 {
+                // Lock where the camera is already aiming, never back on
+                // the area's center: that would pull it backwards.
+                held = target
+                return target
+            }
+        }
+        return target
+    }
+
+    /// The center of where the pointer has been over the last moment, if
+    /// all of it fits inside half the reach either way.
+    private static func settledPoint(
+        at time: TimeInterval,
+        samples: [PointerSample],
+        reach: (x: Double, y: Double)
+    ) -> CGPoint? {
+        let windowStart = time - settleTime
+        guard let first = samples.first, first.time <= windowStart else { return nil }
+        var low = 0
+        var high = samples.count
+        while low < high {
+            let middle = (low + high) / 2
+            if samples[middle].time <= windowStart { low = middle + 1 } else { high = middle }
+        }
+        // Where the pointer already was when the window opened, then every
+        // move inside it; a still pointer records nothing new.
+        var index = max(0, low - 1)
+        var minX = samples[index].point.x
+        var maxX = minX
+        var minY = samples[index].point.y
+        var maxY = minY
+        index += 1
+        while index < samples.count, samples[index].time <= time {
+            let point = samples[index].point
+            minX = min(minX, point.x)
+            maxX = max(maxX, point.x)
+            minY = min(minY, point.y)
+            maxY = max(maxY, point.y)
+            guard maxX - minX <= reach.x, maxY - minY <= reach.y else { return nil }
+            index += 1
+        }
+        return CGPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2)
+    }
+}
 
 nonisolated private struct PointerSample: Sendable {
     var time: TimeInterval
