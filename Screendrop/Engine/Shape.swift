@@ -266,11 +266,6 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         return false
     }
 
-    var geoProps: GeoProps? {
-        if case let .geo(p) = kind { return p }
-        return nil
-    }
-
     var drawProps: DrawProps? {
         if case let .draw(p) = kind { return p }
         return nil

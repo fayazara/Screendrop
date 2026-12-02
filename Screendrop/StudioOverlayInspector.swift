@@ -568,6 +568,21 @@ struct StudioImageInspectorControls: View {
 
 // MARK: - Audio
 
+/// The Split button on its own, so reading the playhead redraws only it
+/// rather than every control on the page on each playback tick.
+private struct StudioAudioClipSplitButton: View {
+    let model: RecordingStudioModel
+    let clip: RecordingAudioClip
+
+    var body: some View {
+        InspectorActionButton("Split", systemImage: "scissors") {
+            model.blade(at: model.currentTime)
+        }
+        .disabled(StudioAudioConform.split(clip, at: model.currentTime) == nil)
+        .help("Split at the playhead (⌘B)")
+    }
+}
+
 struct StudioAudioClipInspectorControls: View {
     @Bindable var model: RecordingStudioModel
     let clip: RecordingAudioClip
@@ -631,11 +646,7 @@ struct StudioAudioClipInspectorControls: View {
                 }
 
                 HStack(spacing: InspectorMetrics.rowSpacing) {
-                    InspectorActionButton("Split", systemImage: "scissors") {
-                        model.blade(at: model.currentTime)
-                    }
-                    .disabled(StudioAudioConform.split(clip, at: model.currentTime) == nil)
-                    .help("Split at the playhead (⌘B)")
+                    StudioAudioClipSplitButton(model: model, clip: clip)
 
                     InspectorActionButton("Duplicate", systemImage: "plus.square.on.square") {
                         model.duplicateAudioClip(id: clip.id)

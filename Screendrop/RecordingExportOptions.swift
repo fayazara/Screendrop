@@ -153,28 +153,3 @@ struct RecordingExportOptionsPopover: View {
         }
     }
 }
-
-/// Wraps any trigger content in a button that opens the export options
-/// popover before firing `onExport`. Drop-in replacement for a plain
-/// `Button(action: model.export) { ... }` at an export call site.
-struct RecordingExportButton<Label: View>: View {
-    let currentSettings: VideoCompressionSettings
-    let onExport: (VideoCompressionSettings) -> Void
-    @ViewBuilder let label: () -> Label
-
-    @State private var showingOptions = false
-
-    var body: some View {
-        Button {
-            showingOptions = true
-        } label: {
-            label()
-        }
-        .popover(isPresented: $showingOptions, arrowEdge: .bottom) {
-            RecordingExportOptionsPopover(
-                initialSettings: currentSettings,
-                onConfirm: onExport
-            )
-        }
-    }
-}

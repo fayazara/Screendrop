@@ -66,7 +66,13 @@ nonisolated struct RecordingClipSegment: Identifiable, Codable, Equatable, Senda
     /// How long this clip occupies on the edited/output timeline once its
     /// speed is applied.
     var editorDuration: TimeInterval {
-        duration / max(speed, Self.minimumSpeed)
+        duration / rate
+    }
+
+    /// `speed` floored at normal speed, so un-normalized input (a hand-edited
+    /// project, an agent edit) can never divide by zero or run backwards.
+    var rate: Double {
+        speed.isFinite ? max(speed, Self.minimumSpeed) : 1
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -231,7 +237,7 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
                 // source seconds per editor second, so the source offset
                 // scales up by the clip's speed.
                 let offset = min(max(clamped - editorStart, 0), segment.editorDuration)
-                let sourceOffset = min(offset * segment.speed, segment.duration)
+                let sourceOffset = min(offset * segment.rate, segment.duration)
                 return Location(
                     segmentIndex: index,
                     segmentID: segment.id,
@@ -255,7 +261,7 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
             if sourceTime >= segment.sourceStart - 0.000_001,
                sourceTime <= segment.sourceEnd + 0.000_001 {
                 let sourceOffset = min(max(sourceTime - segment.sourceStart, 0), segment.duration)
-                return editorStart + sourceOffset / segment.speed
+                return editorStart + sourceOffset / segment.rate
             }
             editorStart += segment.editorDuration
         }
@@ -373,8 +379,8 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
             let overlapStart = max(sourceStart, segment.sourceStart)
             let overlapEnd = min(sourceEnd, segment.sourceEnd)
             if overlapEnd > overlapStart {
-                let editorStart = editorOffset + (overlapStart - segment.sourceStart) / segment.speed
-                let editorEnd = editorOffset + (overlapEnd - segment.sourceStart) / segment.speed
+                let editorStart = editorOffset + (overlapStart - segment.sourceStart) / segment.rate
+                let editorEnd = editorOffset + (overlapEnd - segment.sourceStart) / segment.rate
                 result.append(Slice(
                     segmentID: segment.id,
                     sourceStart: overlapStart,
@@ -446,7 +452,7 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
                 continue
             }
             func source(_ editor: TimeInterval) -> TimeInterval {
-                min(segment.sourceStart + (editor - editorStart) * segment.speed, segment.sourceEnd)
+                min(segment.sourceStart + (editor - editorStart) * segment.rate, segment.sourceEnd)
             }
             var keptID = false
             if cutLow - editorStart > 0.000_5 {
@@ -479,9 +485,6 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
         }
         return cuts
     }
-
-    /// Whether the clips play in recording order.
-    var isInRecordingOrder: Bool { hardCuts.isEmpty }
 
     /// The cut with one clip moved to a new position in the list.
     func moving(segmentID: UUID, to destination: Int) -> RecordingClipTimeline? {

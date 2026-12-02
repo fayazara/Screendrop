@@ -9,14 +9,6 @@ nonisolated enum RecordingAudioGain {
         volume.isFinite ? min(2, max(0, volume)) : 1
     }
 
-    static func makeMix(tracks: [AVAssetTrack], volume: Double) -> AVAudioMix? {
-        let parameters = inputParameters(tracks: tracks, volume: volume)
-        guard !parameters.isEmpty else { return nil }
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = parameters
-        return mix
-    }
-
     /// The parameters that apply `volume` to each track; empty at unity,
     /// which needs none. Shared with mixes that carry other tracks too.
     static func inputParameters(tracks: [AVAssetTrack], volume: Double) -> [AVMutableAudioMixInputParameters] {

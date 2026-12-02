@@ -162,11 +162,15 @@ nonisolated enum AgentRelay {
             return fd
         }
 
+        /// Forgets a socket that failed. It is only shut down here: the reader
+        /// thread closes it once its read returns, so the descriptor number
+        /// cannot be reused by a new connection while the old reader is still
+        /// holding it.
         private func drop(_ dead: Int32) {
             lock.withLock {
                 guard fd == dead else { return }
-                close(fd)
                 fd = -1
+                shutdown(dead, SHUT_RDWR)
             }
         }
 
@@ -187,6 +191,7 @@ nonisolated enum AgentRelay {
                 }
             }
             drop(fd)
+            close(fd)
         }
 
         private func openSocket() -> Int32? {

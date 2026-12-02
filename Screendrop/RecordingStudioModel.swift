@@ -60,8 +60,15 @@ final class RecordingStudioModel {
     private(set) var session: RecordingSession?
     private(set) var manifest: CaptureManifest?
     private(set) var pointerCapture = PointerCaptureFile()
-    private(set) var recordedPressTimes: [TimeInterval] = []
-    private(set) var sourceDuration: TimeInterval = 0
+    private(set) var recordedPressTimes: [TimeInterval] = [] {
+        didSet { memo.visibleRecordedPressTimes = nil }
+    }
+    private(set) var sourceDuration: TimeInterval = 0 {
+        didSet {
+            memo.removableFillerWordCount = nil
+            memo.trimmableSilenceCount = nil
+        }
+    }
     private(set) var duration: TimeInterval = 0
     private(set) var videoSize = CGSize(width: 1920, height: 1080)
     private(set) var hasCameraVideo = false
@@ -192,20 +199,29 @@ final class RecordingStudioModel {
     }
     /// Word-level timing behind the cues; empty for projects transcribed
     /// before transcript editing shipped (cues only).
-    private(set) var transcriptWords: [RecordingTranscriptWord] = []
+    private(set) var transcriptWords: [RecordingTranscriptWord] = [] {
+        didSet {
+            memo.removableFillerWordCount = nil
+            memo.trimmableSilenceCount = nil
+        }
+    }
     /// Word-timing lookup for karaoke captions; rebuilt with the cues.
     private(set) var karaokeTimeline = KaraokeTimeline.empty
     /// Word under the playhead, updated only on word boundaries so the
     /// transcript view isn't invalidated on every 20 ms playback tick.
     private(set) var activeTranscriptWordIndex: Int?
     var transcriptionState = RecordingTranscriptionState.idle
-    private(set) var zoomCues: [ZoomCue] = []
+    private(set) var zoomCues: [ZoomCue] = [] {
+        didSet { memo.zoomTimelineBlocks = nil }
+    }
     private(set) var viewportTimeline = ViewportTimeline.identity
     private(set) var pointerTimeline = PointerTimeline.empty
     private(set) var keystrokeTimeline = KeystrokeCaptionTimeline.empty
     var selectedCueID: UUID?
     /// Stretches of the recording in a layout other than the default.
-    private(set) var cameraLayoutCues: [RecordingCameraLayoutCue] = []
+    private(set) var cameraLayoutCues: [RecordingCameraLayoutCue] = [] {
+        didSet { memo.cameraLayoutTimelineBlocks = nil }
+    }
     /// The default layout and every cue resolved along editor time.
     private(set) var cameraLayoutTimeline = RecordingCameraLayoutTimeline.constant(RecordingCameraLayout())
     var selectedLayoutCueID: UUID?
@@ -249,7 +265,9 @@ final class RecordingStudioModel {
     var rangeSelection: ClosedRange<TimeInterval>?
     /// Moments flagged with M, on the source clock so they follow the
     /// footage through cuts.
-    private(set) var markers: [RecordingMarker] = []
+    private(set) var markers: [RecordingMarker] = [] {
+        didSet { memo.markerEditorTimes = nil }
+    }
     /// A short word shown over the picture when a key does something
     /// that is otherwise hard to see ("Muted", "2×").
     private(set) var notice: StudioNotice?
@@ -265,6 +283,9 @@ final class RecordingStudioModel {
     /// recording's own audio and the soundtrack replacing it under
     /// `recordingPeaksKey` and `soundtrackPeaksKey`.
     private(set) var audioPeaks: [String: [Float]] = [:]
+    /// Outlines being read, so reopening the same project state (a discard,
+    /// an agent's document) doesn't decode a file twice at once.
+    @ObservationIgnored private var peaksInFlight: [String: URL] = [:]
     static let recordingPeaksKey = "\u{1}recording"
     static let soundtrackPeaksKey = "\u{1}soundtrack"
     /// Why the last media import was turned down, if it was.
@@ -272,6 +293,7 @@ final class RecordingStudioModel {
     private(set) var clipTimeline = RecordingClipTimeline(segments: []) {
         didSet {
             if clipTimeline != oldValue {
+                memo = DerivedMemo()
                 speedBadgeTimeline = SpeedBadgeTimeline(clipTimeline: clipTimeline)
                 refreshPlayheadMarks()
             }
@@ -383,6 +405,12 @@ final class RecordingStudioModel {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var exportTask: Task<Void, Never>?
+    /// Which render each state belongs to. A cancelled render finishes
+    /// unwinding after a new one may have started, and must not write its
+    /// state over the new one's.
+    private var exportRun = UUID()
+    private var audioExportRun = UUID()
+    private var shareRun = UUID()
     private var audioExportTask: Task<Void, Never>?
     private var replacementAudioTask: Task<Void, Never>?
     /// The screen movie's video track, kept from load so the player item
@@ -436,6 +464,21 @@ final class RecordingStudioModel {
     /// after that lives in memory and in the autosaved draft until they save
     /// again, which is what makes the close prompt meaningful.
     private var lastSavedDocument: RecordingEditDocument?
+    /// Values the views read on every body evaluation that scan the whole
+    /// transcript, the presses, or the cues against every clip. Each is
+    /// dropped when one of its inputs changes (the `didSet`s on those, and
+    /// on `clipTimeline` for all of them) and rebuilt on the next read. The
+    /// getters still read their inputs on a hit, so observation keeps
+    /// tracking them.
+    private struct DerivedMemo {
+        var markerEditorTimes: [(marker: RecordingMarker, time: TimeInterval)]?
+        var visibleRecordedPressTimes: [TimeInterval]?
+        var removableFillerWordCount: Int?
+        var trimmableSilenceCount: Int?
+        var zoomTimelineBlocks: [RecordingZoomTimelineBlock]?
+        var cameraLayoutTimelineBlocks: [RecordingCameraLayoutTimelineBlock]?
+    }
+    @ObservationIgnored private var memo = DerivedMemo()
     /// Set while a stored document is being applied to the model, so the
     /// resulting property writes don't register as user edits.
     private var isApplyingDocument = false
@@ -939,9 +982,14 @@ final class RecordingStudioModel {
 
     /// Markers that still have footage in the cut, at their edited time.
     var markerEditorTimes: [(marker: RecordingMarker, time: TimeInterval)] {
-        markers.compactMap { marker in
-            clipTimeline.editorTime(forSourceTime: marker.sourceTime).map { (marker, $0) }
+        let current = markers
+        let timeline = clipTimeline
+        if let cached = memo.markerEditorTimes { return cached }
+        let times: [(marker: RecordingMarker, time: TimeInterval)] = current.compactMap { marker in
+            timeline.editorTime(forSourceTime: marker.sourceTime).map { (marker, $0) }
         }
+        memo.markerEditorTimes = times
+        return times
     }
 
     /// M: a marker at the playhead, or off again if one is already there.
@@ -956,10 +1004,6 @@ final class RecordingStudioModel {
             applyMarkers(markers + [marker], actionName: "Add Marker")
             showNotice("Marker")
         }
-    }
-
-    func removeMarker(id: UUID) {
-        applyMarkers(markers.filter { $0.id != id }, actionName: "Remove Marker")
     }
 
     private func applyMarkers(_ next: [RecordingMarker], actionName: String) {
@@ -984,6 +1028,7 @@ final class RecordingStudioModel {
     }
 
     func seek(to time: TimeInterval) {
+        guard time.isFinite else { return }
         let clamped = min(max(time, 0), max(duration, 0))
         currentTime = clamped
         updateActiveTranscriptWord()
@@ -1173,11 +1218,6 @@ final class RecordingStudioModel {
             playheadTime: min(max(editorTime, 0), duration),
             actionName: "Split Clip"
         )
-    }
-
-    func splitClipAtHover() {
-        guard let timelineHoverTime else { return }
-        splitClip(at: timelineHoverTime)
     }
 
     func deleteSelectedClip() {
@@ -1755,12 +1795,12 @@ final class RecordingStudioModel {
     /// that can be in the way are the ones on either side.
     private func neighborBounds(
         forCueAt index: Int,
-        in cues: [ZoomCue]
+        among spans: [(start: TimeInterval, end: TimeInterval)]
     ) -> (lower: TimeInterval, upper: TimeInterval) {
         (
-            lower: index > 0 ? max(0, cues[index - 1].end) : 0,
-            upper: index + 1 < cues.count
-                ? min(cues[index + 1].start, sourceDuration)
+            lower: index > 0 ? max(0, spans[index - 1].end) : 0,
+            upper: index + 1 < spans.count
+                ? min(spans[index + 1].start, sourceDuration)
                 : sourceDuration
         )
     }
@@ -1770,21 +1810,23 @@ final class RecordingStudioModel {
     /// the next cue; nil when no gap from here on is long enough to use.
     private func freeSpan(
         from start: TimeInterval,
-        preferredEnd: TimeInterval
+        preferredEnd: TimeInterval,
+        among occupied: [(start: TimeInterval, end: TimeInterval)],
+        minimum: TimeInterval
     ) -> ClosedRange<TimeInterval>? {
         guard sourceDuration > 0 else { return nil }
-        let length = max(preferredEnd - start, ZoomCue.minimumDuration)
+        let length = max(preferredEnd - start, minimum)
         var lower = min(max(start, 0), sourceDuration)
         // Walks chains of touching cues, so "add at playhead" inside a run of
         // zooms lands in the first real gap after them.
-        while let covering = zoomCues.first(where: { $0.start <= lower && $0.end > lower }) {
+        while let covering = occupied.first(where: { $0.start <= lower && $0.end > lower }) {
             lower = covering.end
         }
-        let upper = zoomCues
+        let upper = occupied
             .filter { $0.start > lower }
             .map(\.start)
             .min() ?? sourceDuration
-        guard upper - lower >= ZoomCue.minimumDuration else { return nil }
+        guard upper - lower >= minimum else { return nil }
         return lower...min(lower + length, upper)
     }
 
@@ -1802,7 +1844,12 @@ final class RecordingStudioModel {
     }
 
     private func insertZoomCue(start: TimeInterval, end: TimeInterval) {
-        guard let span = freeSpan(from: start, preferredEnd: end) else { return }
+        guard let span = freeSpan(
+            from: start,
+            preferredEnd: end,
+            among: zoomCues.map { ($0.start, $0.end) },
+            minimum: ZoomCue.minimumDuration
+        ) else { return }
         appendZoomCue(span)
     }
 
@@ -1837,7 +1884,7 @@ final class RecordingStudioModel {
     func updateZoomCue(_ cue: ZoomCue) {
         var cues = zoomCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = neighborBounds(forCueAt: index, in: cues)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         var updated = sanitized(cue)
         updated.start = min(
             max(updated.start, bounds.lower),
@@ -1856,7 +1903,7 @@ final class RecordingStudioModel {
     func moveZoomCue(_ cue: ZoomCue) {
         var cues = zoomCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = neighborBounds(forCueAt: index, in: cues)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         let room = max(bounds.upper - bounds.lower, ZoomCue.minimumDuration)
         let length = min(max(cue.duration, ZoomCue.minimumDuration), room)
         var moved = sanitized(cue)
@@ -1892,7 +1939,12 @@ final class RecordingStudioModel {
     }
 
     var cameraLayoutTimelineBlocks: [RecordingCameraLayoutTimelineBlock] {
-        RecordingCameraLayoutTimeline.blocks(for: cameraLayoutCues, clipTimeline: clipTimeline)
+        let cues = cameraLayoutCues
+        let timeline = clipTimeline
+        if let cached = memo.cameraLayoutTimelineBlocks { return cached }
+        let blocks = RecordingCameraLayoutTimeline.blocks(for: cues, clipTimeline: timeline)
+        memo.cameraLayoutTimelineBlocks = blocks
+        return blocks
     }
 
     /// The cue covering an editor time, if any.
@@ -2004,7 +2056,12 @@ final class RecordingStudioModel {
     }
 
     private func insertLayoutCue(start: TimeInterval, end: TimeInterval, layout: RecordingCameraLayout?) {
-        guard let span = freeLayoutSpan(from: start, preferredEnd: end) else { return }
+        guard let span = freeSpan(
+            from: start,
+            preferredEnd: end,
+            among: cameraLayoutCues.map { ($0.start, $0.end) },
+            minimum: RecordingCameraLayoutCue.minimumDuration
+        ) else { return }
         appendLayoutCue(span, layout: layout)
     }
 
@@ -2018,32 +2075,6 @@ final class RecordingStudioModel {
         cues.append(cue)
         applyLayoutCues(cues, actionName: "Add Layout")
         selectLayoutCue(id: cue.id)
-    }
-
-    /// Mirrors zoom cue placement: a request inside a cue is pushed past it,
-    /// and the span stops at the next cue.
-    private func freeLayoutSpan(from start: TimeInterval, preferredEnd: TimeInterval) -> ClosedRange<TimeInterval>? {
-        guard sourceDuration > 0 else { return nil }
-        let minimum = RecordingCameraLayoutCue.minimumDuration
-        let length = max(preferredEnd - start, minimum)
-        var lower = min(max(start, 0), sourceDuration)
-        while let covering = cameraLayoutCues.first(where: { $0.start <= lower && $0.end > lower }) {
-            lower = covering.end
-        }
-        let upper = cameraLayoutCues
-            .filter { $0.start > lower }
-            .map(\.start)
-            .min() ?? sourceDuration
-        guard upper - lower >= minimum else { return nil }
-        return lower...min(lower + length, upper)
-    }
-
-    private func layoutNeighborBounds(forCueAt index: Int) -> (lower: TimeInterval, upper: TimeInterval) {
-        let cues = cameraLayoutCues
-        return (
-            lower: index > 0 ? max(0, cues[index - 1].end) : 0,
-            upper: index + 1 < cues.count ? min(cues[index + 1].start, sourceDuration) : sourceDuration
-        )
     }
 
     func removeLayoutCue(id: UUID) {
@@ -2065,7 +2096,7 @@ final class RecordingStudioModel {
     func resizeLayoutCue(_ cue: RecordingCameraLayoutCue) {
         var cues = cameraLayoutCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = layoutNeighborBounds(forCueAt: index)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         let minimum = RecordingCameraLayoutCue.minimumDuration
         var updated = cue
         updated.start = min(max(updated.start, bounds.lower), max(bounds.lower, bounds.upper - minimum))
@@ -2079,7 +2110,7 @@ final class RecordingStudioModel {
     func moveLayoutCue(_ cue: RecordingCameraLayoutCue) {
         var cues = cameraLayoutCues
         guard let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
-        let bounds = layoutNeighborBounds(forCueAt: index)
+        let bounds = neighborBounds(forCueAt: index, among: cues.map { ($0.start, $0.end) })
         let minimum = RecordingCameraLayoutCue.minimumDuration
         let room = max(bounds.upper - bounds.lower, minimum)
         let length = min(max(cue.duration, minimum), room)
@@ -2184,13 +2215,6 @@ final class RecordingStudioModel {
             guard !Task.isCancelled else { return }
             self?.endTextEdit(actionName: actionName)
         }
-    }
-
-    /// Applies an edited text as its own undo step.
-    func updateText(_ overlay: RecordingTextOverlay, actionName: String) {
-        beginTextEdit()
-        setText(overlay)
-        endTextEdit(actionName: actionName)
     }
 
     private func replaceTexts(_ texts: [RecordingTextOverlay]) {
@@ -2506,10 +2530,13 @@ final class RecordingStudioModel {
     }
 
     private func loadPeaks(for fileName: String, url: URL) {
-        guard audioPeaks[fileName] == nil else { return }
+        guard audioPeaks[fileName] == nil, peaksInFlight[fileName] != url, !isTornDown else { return }
+        peaksInFlight[fileName] = url
         Task { [weak self] in
             let peaks = await Task.detached(priority: .utility) { await RecordingAudioPeaks.load(url: url) }.value
             guard let self else { return }
+            if self.peaksInFlight[fileName] == url { self.peaksInFlight[fileName] = nil }
+            guard !self.isTornDown else { return }
             // A soundtrack replaced while this one was being read must not
             // have its outline taken over by the old file's.
             if fileName == Self.soundtrackPeaksKey, self.replacementAudio?.url != url { return }
@@ -3009,7 +3036,12 @@ final class RecordingStudioModel {
     }
 
     var visibleRecordedPressTimes: [TimeInterval] {
-        recordedPressTimes.compactMap { clipTimeline.editorTime(forSourceTime: $0) }
+        let presses = recordedPressTimes
+        let timeline = clipTimeline
+        if let cached = memo.visibleRecordedPressTimes { return cached }
+        let times = presses.compactMap { timeline.editorTime(forSourceTime: $0) }
+        memo.visibleRecordedPressTimes = times
+        return times
     }
 
     /// One visual block per cue on the edited timeline. A cue's per-segment
@@ -3017,16 +3049,21 @@ final class RecordingStudioModel {
     /// time between them), so they merge into a single block - cutting a clip
     /// inside a zoom never splits the zoom's lane representation.
     var zoomTimelineBlocks: [RecordingZoomTimelineBlock] {
-        zoomCues
+        let cues = zoomCues
+        let timeline = clipTimeline
+        if let cached = memo.zoomTimelineBlocks { return cached }
+        let blocks: [RecordingZoomTimelineBlock] = cues
             .filter { !$0.isImplicit }
             .compactMap { cue in
-                guard let span = clipTimeline.editorSpan(overlapping: cue.start, sourceEnd: cue.end) else { return nil }
+                guard let span = timeline.editorSpan(overlapping: cue.start, sourceEnd: cue.end) else { return nil }
                 return RecordingZoomTimelineBlock(
                     cue: cue,
                     editorStart: span.lowerBound,
                     editorEnd: span.upperBound
                 )
             }
+        memo.zoomTimelineBlocks = blocks
+        return blocks
     }
 
     func sourceTime(atEditorTime time: TimeInterval) -> TimeInterval {
@@ -3467,6 +3504,10 @@ final class RecordingStudioModel {
     }
 
     func removeTranscription() {
+        // A transcription still running would otherwise land afterwards and
+        // bring the captions back.
+        transcriptionTask?.cancel()
+        transcriptionTask = nil
         subtitleCues = []
         subtitleTimeline = .empty
         transcriptWords = []
@@ -3497,12 +3538,6 @@ final class RecordingStudioModel {
         seek(to: target)
     }
 
-    /// Cue under the playhead right now, for highlighting the list row.
-    var activeSubtitleCue: RecordingSubtitleCue? {
-        guard hasSubtitles else { return nil }
-        return subtitleTimeline.cue(at: clipTimeline.sourceTime(at: currentTime))
-    }
-
     // MARK: - Transcript editing
 
     /// Cues-only projects (transcribed before words were stored) can still
@@ -3524,14 +3559,25 @@ final class RecordingStudioModel {
 
     /// Fillers that would actually be cut - ones already removed don't count.
     var removableFillerWordCount: Int {
-        TranscriptEditPlanner.fillerIndices(in: transcriptWords)
-            .count { transcriptWordSurvives($0) }
+        let words = transcriptWords
+        let timeline = clipTimeline
+        if let cached = memo.removableFillerWordCount { return cached }
+        let count = TranscriptEditPlanner.fillerIndices(in: words)
+            .count { timeline.editorTime(forSourceTime: words[$0].midpoint) != nil }
+        memo.removableFillerWordCount = count
+        return count
     }
 
     /// Narration pauses long enough to trim that still exist in the edit.
     var trimmableSilenceCount: Int {
-        TranscriptEditPlanner.silenceCutRanges(in: transcriptWords, sourceDuration: sourceDuration)
-            .count { !clipTimeline.slices(overlapping: $0.lowerBound, sourceEnd: $0.upperBound).isEmpty }
+        let words = transcriptWords
+        let timeline = clipTimeline
+        let duration = sourceDuration
+        if let cached = memo.trimmableSilenceCount { return cached }
+        let count = TranscriptEditPlanner.silenceCutRanges(in: words, sourceDuration: duration)
+            .count { !timeline.slices(overlapping: $0.lowerBound, sourceEnd: $0.upperBound).isEmpty }
+        memo.trimmableSilenceCount = count
+        return count
     }
 
     /// Moves the paused playhead to a word's first surviving frame.
@@ -3702,7 +3748,6 @@ final class RecordingStudioModel {
         return sourceTime <= words[index].end + 0.25 ? index : nil
     }
 
-    /// Caption to draw over the card right now; nil when hidden or silent.
     /// Whether any clip plays faster than recorded.
     var hasSpedUpClips: Bool {
         !speedBadgeTimeline.isEmpty
@@ -4111,6 +4156,9 @@ final class RecordingStudioModel {
         pause()
         let previewURL = sessionURL
 
+        let run = UUID()
+        exportRun = run
+
         // A fresh deliverable (e.g. right after a share) is byte-identical
         // to what this render would produce - same configuration builds
         // both - so exporting becomes a plain copy into the save folder.
@@ -4125,9 +4173,9 @@ final class RecordingStudioModel {
                     RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                     RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
                     CaptureShelf.shared.dismissVideo(for: previewURL)
-                    self?.exportState = .finished(savedURL)
+                    if self?.exportRun == run { self?.exportState = .finished(savedURL) }
                 } catch {
-                    self?.exportState = .failed(error.localizedDescription)
+                    if self?.exportRun == run { self?.exportState = .failed(error.localizedDescription) }
                 }
             }
             return
@@ -4146,7 +4194,7 @@ final class RecordingStudioModel {
                 let temporaryURL = try await exporter.export(configuration) { progress in
                     Task { @MainActor [weak self] in
                         DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                        if self?.exportState.isExporting == true {
+                        if self?.exportRun == run, self?.exportState.isExporting == true {
                             self?.exportState = .exporting(progress: progress)
                         }
                     }
@@ -4160,16 +4208,16 @@ final class RecordingStudioModel {
                 RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                 RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
                 CaptureShelf.shared.dismissVideo(for: previewURL)
-                self?.exportState = .finished(savedURL)
+                if self?.exportRun == run { self?.exportState = .finished(savedURL) }
             } catch is CancellationError {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.exportState = .idle
+                if self?.exportRun == run { self?.exportState = .idle }
             } catch RecordingStudioExporter.ExportError.cancelled {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.exportState = .idle
+                if self?.exportRun == run { self?.exportState = .idle }
             } catch {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.exportState = .failed(error.localizedDescription)
+                if self?.exportRun == run { self?.exportState = .failed(error.localizedDescription) }
             }
         }
     }
@@ -4177,6 +4225,7 @@ final class RecordingStudioModel {
     func cancelExport() {
         exportTask?.cancel()
         exportTask = nil
+        exportRun = UUID()
         if exportState.isExporting {
             exportState = .idle
         }
@@ -4215,6 +4264,8 @@ final class RecordingStudioModel {
         pause()
 
         audioExportState = .exporting(progress: 0)
+        let run = UUID()
+        audioExportRun = run
 
         let configuration = RecordingAudioExporter.Configuration(
             screenURL: screenURL,
@@ -4234,7 +4285,7 @@ final class RecordingStudioModel {
                 let temporaryURL = try await RecordingAudioExporter().export(configuration) { progress in
                     Task { @MainActor [weak self] in
                         DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                        if self?.audioExportState.isExporting == true {
+                        if self?.audioExportRun == run, self?.audioExportState.isExporting == true {
                             self?.audioExportState = .exporting(progress: progress)
                         }
                     }
@@ -4247,13 +4298,13 @@ final class RecordingStudioModel {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
                 RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                 RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
-                self?.audioExportState = .finished(savedURL)
+                if self?.audioExportRun == run { self?.audioExportState = .finished(savedURL) }
             } catch is CancellationError {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.audioExportState = .idle
+                if self?.audioExportRun == run { self?.audioExportState = .idle }
             } catch {
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
-                self?.audioExportState = .failed(error.localizedDescription)
+                if self?.audioExportRun == run { self?.audioExportState = .failed(error.localizedDescription) }
             }
         }
     }
@@ -4261,6 +4312,7 @@ final class RecordingStudioModel {
     func cancelAudioExport() {
         audioExportTask?.cancel()
         audioExportTask = nil
+        audioExportRun = UUID()
         if audioExportState.isExporting {
             audioExportState = .idle
         }
@@ -4474,6 +4526,8 @@ final class RecordingStudioModel {
         let session = session
         let renderedDocument = session == nil ? nil : currentDocument()
         shareState = cachedDeliverable == nil ? .rendering(progress: 0) : .uploading
+        let run = UUID()
+        shareRun = run
 
         shareTask = Task { [weak self] in
             // Bare (session-less) videos upload straight from the render's
@@ -4498,7 +4552,7 @@ final class RecordingStudioModel {
                         temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
                             Task { @MainActor [weak self] in
                                 DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                                if case .rendering = self?.shareState {
+                                if self?.shareRun == run, case .rendering = self?.shareState {
                                     self?.shareState = .rendering(progress: progress)
                                 }
                             }
@@ -4528,7 +4582,7 @@ final class RecordingStudioModel {
                     return
                 }
 
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.shareRun == run else { return }
                 self.shareState = .uploading
                 let itemID = self.historyItemID(for: session) ?? UUID()
                 self.shareItemID = itemID
@@ -4545,13 +4599,13 @@ final class RecordingStudioModel {
                     ScreenshotHistoryStore.shared.setCloudURL(for: uploadURL, cloudURL: result.url)
                 }
                 CaptureShelf.shared.dismissVideo(for: self.sessionURL)
-                self.shareState = .finished(result.url)
+                if self.shareRun == run { self.shareState = .finished(result.url) }
             } catch is CancellationError {
-                self?.shareState = .idle
+                if self?.shareRun == run { self?.shareState = .idle }
             } catch RecordingStudioExporter.ExportError.cancelled {
-                self?.shareState = .idle
+                if self?.shareRun == run { self?.shareState = .idle }
             } catch {
-                self?.shareState = .failed(error.localizedDescription)
+                if self?.shareRun == run { self?.shareState = .failed(error.localizedDescription) }
             }
         }
     }
@@ -4559,6 +4613,7 @@ final class RecordingStudioModel {
     func cancelShare() {
         shareTask?.cancel()
         shareTask = nil
+        shareRun = UUID()
         if let shareItemID {
             CloudUploader.shared.cancelUpload(for: shareItemID)
         }

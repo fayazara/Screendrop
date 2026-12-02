@@ -109,7 +109,6 @@ final class AnnotationEditorModel {
 
     var shapes: [AnnoShape] { engine.shapes }
     var bindings: [ArrowBinding] { engine.document.bindings }
-    var hasAnnotations: Bool { !engine.shapes.isEmpty }
     var selectionCount: Int { engine.selectedIds.count }
     var editingTextID: AnnoShapeID? { engine.editingTextId }
 
@@ -419,12 +418,6 @@ final class AnnotationEditorModel {
         return engine.hitShape(at: engine.screenToPage(Vec(location)))
     }
 
-    /// Whether a selection handle sits under the pointer, so the canvas can show a resize cursor.
-    func hoveredHandle(at location: CGPoint, imageFrame: CGRect) -> AnnoSelectionHandle? {
-        updateViewport(imageFrame: imageFrame)
-        return engine.handle(at: Vec(location))
-    }
-
     func containsInteractionPoint(_ location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) -> Bool {
         boundaryFrame.contains(location)
     }
@@ -517,10 +510,6 @@ final class AnnotationEditorModel {
     func selectAllAnnotations() {
         selectedTool = .select
         engine.selectAll()
-    }
-
-    func nudgeSelection(dx: CGFloat, dy: CGFloat) {
-        engine.nudgeSelected(dx: Double(dx), dy: Double(dy))
     }
 
     func commitTextEditing() {

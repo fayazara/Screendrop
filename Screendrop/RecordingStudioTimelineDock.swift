@@ -66,9 +66,16 @@ struct StudioTimelineDock: View {
     @State private var soloState: (lane: Int, mutes: [UUID: Bool])?
     /// The range being drawn by ⇧-dragging the ruler, from where it began.
     @State private var rangeAnchor: TimeInterval?
+    /// True while the ruler is pressed. Lets the scrub end by itself when
+    /// the system cancels the drag.
+    @GestureState private var isRulerPressed = false
     /// The rows overlapping text and effects are spread over, held still
     /// while anything on the timeline is dragged.
     @State private var rowCache = StudioRowCache()
+    /// Recorded clicks placed on the edited timeline, kept until the cut or
+    /// the clicks change: placing thousands of them walks every clip, and the
+    /// dock redraws on every scroll step.
+    @State private var pressCache = StudioPressTimeCache()
     /// Whether the text and effects tracks show every row, or are tucked
     /// into one with overlapping blocks run into stacks. Tucked by default.
     @AppStorage("StudioTimelineTextRowsOpen") private var textRowsOpen = false
@@ -178,13 +185,11 @@ struct StudioTimelineDock: View {
     /// Images and effects share a track, so they share its rows: images
     /// first, as they draw on the video.
     private var effectRows: StudioLaneRows {
-        let images = model.imageTimelineBlocks.map {
+        rows(\.effects, spans: model.imageTimelineBlocks.map {
             StudioLaneSpan(id: $0.item.id, editorStart: $0.editorStart, editorEnd: $0.editorEnd)
-        }
-        let redactions = model.redactionTimelineBlocks.map {
+        } + model.redactionTimelineBlocks.map {
             StudioLaneSpan(id: $0.item.id, editorStart: $0.editorStart, editorEnd: $0.editorEnd)
-        }
-        return rows(\.effects, spans: images + redactions)
+        })
     }
 
     /// Packs a track's blocks onto rows. While a block or a clip's edge is
@@ -192,10 +197,13 @@ struct StudioTimelineDock: View {
     /// pointer and the dock keeps its height; they settle on release.
     private func rows(
         _ slot: ReferenceWritableKeyPath<StudioRowCache, StudioRowCache.Entry>,
-        spans: [StudioLaneSpan]
+        spans makeSpans: @autoclosure () -> [StudioLaneSpan]
     ) -> StudioLaneRows {
         let cached = rowCache[keyPath: slot]
+        // The spans are only built when they'll be used: this runs many
+        // times a body, and a drag re-runs the body on every tick.
         if model.isDraggingTimelineBlock || model.isTrimmingClip { return cached.rows }
+        let spans = makeSpans()
         // Measured on the fitted timeline, where a short block is widest
         // for its length, so zooming never reshuffles the rows.
         let fitted = StudioTimelineScale(viewportWidth: viewportWidth, duration: model.duration, zoom: 1)
@@ -704,6 +712,15 @@ struct StudioTimelineDock: View {
                 }
                 .contentShape(Rectangle())
                 .gesture(rulerGesture(scale: scale, scrollX: scrollX))
+                .onChange(of: isRulerPressed) { _, isPressed in
+                    // A cancelled drag never reaches `onEnded`, which would
+                    // leave the playhead's readout open and the next
+                    // press continuing a range.
+                    if !isPressed {
+                        rangeAnchor = nil
+                        isScrubbing = false
+                    }
+                }
 
                 // The ruler stays put while the tracks scroll under it when
                 // the dock is shorter than they are.
@@ -823,6 +840,7 @@ struct StudioTimelineDock: View {
     /// a plain click lets go of the range.
     private func rulerGesture(scale: StudioTimelineScale, scrollX offset: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isRulerPressed) { _, isPressed, _ in isPressed = true }
             .onChanged { value in
                 let time = scale.time(forX: value.location.x + offset)
                 if rangeAnchor == nil, !isScrubbing, NSEvent.modifierFlags.contains(.shift) {
@@ -848,27 +866,6 @@ struct StudioTimelineDock: View {
                 rangeAnchor = nil
                 isScrubbing = false
             }
-    }
-
-    /// Press-and-drag that moves the playhead, for the ruler and for tracks
-    /// with nothing under the pointer. `offset` turns the gesture's x into
-    /// timeline x: the viewport's scroll for the ruler, zero inside the
-    /// scrolled tracks.
-    private func scrubGesture(
-        scale: StudioTimelineScale,
-        scrollX offset: CGFloat,
-        deselects: Bool = false
-    ) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if !isScrubbing {
-                    isScrubbing = true
-                    model.pause()
-                    if deselects { deselectAll() }
-                }
-                model.seek(to: scale.time(forX: value.location.x + offset))
-            }
-            .onEnded { _ in isScrubbing = false }
     }
 
     /// The tracks that carry real edit targets live in a horizontal scroll
@@ -940,7 +937,8 @@ struct StudioTimelineDock: View {
             StudioZoomLane(
                 model: model,
                 scale: scale,
-                visibleRange: scale.visibleRange(scrollX: scrollX)
+                visibleRange: scale.visibleRange(scrollX: scrollX),
+                pressTimes: editorPressTimes
             )
         case .layouts:
             StudioLayoutLane(
@@ -1039,10 +1037,6 @@ struct StudioTimelineDock: View {
         }
     }
 
-    private func deselectAll() {
-        model.clearTimelineSelection()
-    }
-
     private var clipLane: some View {
         RecordingClipTimelineView(
             selectedClipID: $model.selectedClipID,
@@ -1109,8 +1103,26 @@ struct StudioTimelineDock: View {
             points.append(clip.end)
         }
         points.append(contentsOf: model.markerEditorTimes.map(\.time))
-        points.append(contentsOf: model.visibleRecordedPressTimes)
+        points.append(contentsOf: editorPressTimes)
         return points
+    }
+
+    /// `model.visibleRecordedPressTimes`, worked out again only when the cut
+    /// or the recorded clicks change.
+    private var editorPressTimes: [TimeInterval] {
+        let timeline = model.clipTimeline
+        let presses = model.recordedPressTimes
+        let key = StudioPressTimeCache.Key(
+            timeline: timeline,
+            count: presses.count,
+            first: presses.first,
+            last: presses.last
+        )
+        if pressCache.key == key { return pressCache.times }
+        let times = presses.compactMap { timeline.editorTime(forSourceTime: $0) }
+        pressCache.key = key
+        pressCache.times = times
+        return times
     }
 
     // MARK: Zoom & scroll
@@ -1244,6 +1256,14 @@ private enum StudioTimelineMetrics {
     static let rowSpacing: CGFloat = 1
 }
 
+private extension ClosedRange where Bound == TimeInterval {
+    /// Whether a block from `start` to `end` is on screen, touching the
+    /// edges of the span included.
+    func reaches(start: TimeInterval, end: TimeInterval) -> Bool {
+        end >= lowerBound && start <= upperBound
+    }
+}
+
 /// The last rows packed for the text and effects tracks, and what they
 /// were packed from. A plain object, so updating it never redraws.
 private final class StudioRowCache {
@@ -1260,6 +1280,20 @@ private final class StudioRowCache {
 
     var text = Entry()
     var effects = Entry()
+}
+
+/// The recorded clicks as editor times, and what they were worked out from.
+/// A plain object, so updating it never redraws.
+private final class StudioPressTimeCache {
+    struct Key: Equatable {
+        let timeline: RecordingClipTimeline
+        let count: Int
+        let first: TimeInterval?
+        let last: TimeInterval?
+    }
+
+    var key: Key?
+    var times: [TimeInterval] = []
 }
 
 /// A row of the timeline, named by its glyph in the gutter.
@@ -1370,12 +1404,12 @@ struct StudioTimelineScale: Equatable {
     }
 
     func x(for time: TimeInterval) -> CGFloat {
-        guard duration > 0 else { return startX }
+        guard duration > 0, !time.isNaN else { return startX }
         return startX + CGFloat(min(max(time, 0), duration)) * pointsPerSecond
     }
 
     func time(forX x: CGFloat) -> TimeInterval {
-        guard pointsPerSecond > 0 else { return 0 }
+        guard pointsPerSecond > 0, !x.isNaN else { return 0 }
         return min(max(Double((x - startX) / pointsPerSecond), 0), duration)
     }
 
@@ -1489,25 +1523,22 @@ private struct StudioPlayheadLayer: View {
 private struct StudioBladeButton: View {
     let model: RecordingStudioModel
 
-    /// What the scissors will cut: the selected audio clip when the
-    /// playhead is inside it, otherwise the video.
-    private var cutsAudio: Bool {
-        guard let clip = model.selectedAudioClip else { return false }
-        return clip.start < model.currentTime && model.currentTime < clip.end
-    }
-
-    private var canBlade: Bool {
-        guard model.isLoaded else { return false }
-        if cutsAudio, let clip = model.selectedAudioClip {
-            return StudioAudioConform.split(clip, at: model.currentTime) != nil
-        }
-        return model.clipTimeline.split(at: model.currentTime) != nil
-    }
-
     var body: some View {
+        // Read once: this body runs on every playhead tick.
+        let time = model.currentTime
+        // What the scissors will cut: the selected audio clip when the
+        // playhead is inside it, otherwise the video.
+        let audioClip = model.selectedAudioClip.flatMap { $0.start < time && time < $0.end ? $0 : nil }
+        let canBlade: Bool = if !model.isLoaded {
+            false
+        } else if let audioClip {
+            StudioAudioConform.split(audioClip, at: time) != nil
+        } else {
+            model.clipTimeline.split(at: time) != nil
+        }
         GlassIconButton(
             systemImage: "scissors",
-            help: (cutsAudio ? "Split Audio at Playhead (⌘B)" : "Split Clip at Playhead (⌘B)")
+            help: (audioClip != nil ? "Split Audio at Playhead (⌘B)" : "Split Clip at Playhead (⌘B)")
                 + ". ⇧⌘B splits the video and every audio clip."
         ) {
             model.blade(at: model.currentTime)
@@ -1536,7 +1567,8 @@ private struct StudioTimelinePlayhead: View {
     let onScrub: (TimeInterval) -> Void
 
     @State private var isHovering = false
-    @State private var isDragging = false
+    /// A gesture state, so a drag the system cancels still lets go.
+    @GestureState private var isDragging = false
 
     private enum Metrics {
         static let headSize = CGSize(width: 17, height: 12)
@@ -1606,12 +1638,9 @@ private struct StudioTimelinePlayhead: View {
                             minimumDistance: 0,
                             coordinateSpace: .named(Self.coordinateSpace)
                         )
+                        .updating($isDragging) { _, isDragging, _ in isDragging = true }
                         .onChanged { value in
-                            isDragging = true
                             onScrub(scale.time(forX: value.location.x + scrollX))
-                        }
-                        .onEnded { _ in
-                            isDragging = false
                         }
                     )
                     .position(x: headX, y: Metrics.hitSize.height / 2 - 2)
@@ -2004,6 +2033,8 @@ private struct StudioZoomLane: View {
     @Bindable var model: RecordingStudioModel
     let scale: StudioTimelineScale
     let visibleRange: ClosedRange<TimeInterval>
+    /// Every recorded click on the edited timeline.
+    let pressTimes: [TimeInterval]
 
     var body: some View {
         let blocks = model.zoomTimelineBlocks
@@ -2170,12 +2201,12 @@ private struct StudioZoomLane: View {
     }
 
     private var visiblePressTimes: [TimeInterval] {
-        model.visibleRecordedPressTimes.filter { visibleRange.contains($0) }
+        pressTimes.filter { visibleRange.contains($0) }
     }
 
     private func visibleBlocks(of blocks: [RecordingZoomTimelineBlock]) -> [StudioLaneBlock<ZoomCue>] {
         blocks
-            .filter { $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound }
+            .filter { visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd) }
             .map { StudioLaneBlock(item: $0.cue, editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
     }
 }
@@ -2322,7 +2353,7 @@ private struct StudioLayoutLane: View {
 
     private func visibleBlocks(of blocks: [RecordingCameraLayoutTimelineBlock]) -> [StudioLaneBlock<RecordingCameraLayoutCue>] {
         blocks
-            .filter { $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound }
+            .filter { visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd) }
             .map { StudioLaneBlock(item: $0.cue, editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
     }
 }
@@ -2432,7 +2463,7 @@ private struct StudioTextLane: View {
             ? rows.stacks.map { StudioLaneBlock(item: StudioTextItem.stack($0), editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
             : []
         return (texts + stacks).filter {
-            $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound
+            visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd)
         }
     }
 }
@@ -2652,7 +2683,7 @@ private struct StudioRedactionLane: View {
             )
         } : []
         return (blocks + stacks).filter {
-            $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound
+            visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd)
         }
     }
 
@@ -2740,6 +2771,10 @@ private struct StudioAudioLane: View {
     let onScrubbing: (Bool) -> Void
     /// While an edge is caught on a snap point, that point.
     let onSnapGuide: (TimeInterval?) -> Void
+    /// The moments an edit in progress catches on, gathered once when it
+    /// starts: nothing they come from changes while a clip is dragged, and a
+    /// drag asks for them on every tick.
+    @State private var snapCache = StudioSnapPointCache()
 
     /// How near, in points, an edge has to come to a snap point to catch.
     private static let snapDistance: CGFloat = 7
@@ -2758,11 +2793,13 @@ private struct StudioAudioLane: View {
             actions: StudioBlockLaneActions(
                 select: select,
                 begin: { kind in
+                    snapCache.points = nil
                     model.beginAudioClipEdit()
                     if kind == .move { model.isMovingAudioClip = true }
                 },
                 edit: apply,
                 end: { kind in
+                    snapCache.points = nil
                     model.isMovingAudioClip = false
                     onSnapGuide(nil)
                     model.endAudioClipEdit(actionName: kind == .move ? "Move Audio" : "Trim Audio")
@@ -2983,14 +3020,22 @@ private struct StudioAudioLane: View {
         guard snaps != inverted, scale.pointsPerSecond > 0 else { return time }
         return StudioAudioConform.snapped(
             time,
-            to: StudioAudioConform.snapPoints(
-                timeline: model.clipTimeline,
-                clips: model.audioClips.filter { !model.selectedAudioClipIDs.contains($0.id) },
-                excluding: id,
-                playhead: model.currentTime
-            ) + model.markerEditorTimes.map(\.time),
+            to: snapPoints(excluding: id),
             tolerance: Double(Self.snapDistance / scale.pointsPerSecond)
         )
+    }
+
+    private func snapPoints(excluding id: UUID) -> [TimeInterval] {
+        if let cached = snapCache.points, snapCache.id == id { return cached }
+        let points = StudioAudioConform.snapPoints(
+            timeline: model.clipTimeline,
+            clips: model.audioClips.filter { !model.selectedAudioClipIDs.contains($0.id) },
+            excluding: id,
+            playhead: model.currentTime
+        ) + model.markerEditorTimes.map(\.time)
+        snapCache.id = id
+        snapCache.points = points
+        return points
     }
 
     private var visibleBlocks: [StudioLaneBlock<RecordingAudioClip>] {
@@ -2998,11 +3043,18 @@ private struct StudioAudioLane: View {
         return model.audioClips
             .filter {
                 $0.lane == lane && $0.start < end - 0.01
-                    && $0.end >= visibleRange.lowerBound && $0.start <= visibleRange.upperBound
+                    && visibleRange.reaches(start: $0.start, end: $0.end)
             }
             // What runs past the last frame is drawn up to it.
             .map { StudioLaneBlock(item: $0, editorStart: $0.start, editorEnd: min($0.end, end)) }
     }
+}
+
+/// The snap points of the audio edit being dragged. A plain object, so
+/// filling it never redraws.
+private final class StudioSnapPointCache {
+    var id: UUID?
+    var points: [TimeInterval]?
 }
 
 /// "Split at Playhead" in an audio clip's menu. Its own view, so asking

@@ -116,8 +116,6 @@ nonisolated enum UnsplashClient {
         return bundledKey
     }
 
-    static var hasBundledKey: Bool { bundledKey != nil }
-
     static func referral(_ url: URL) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         components.queryItems = (components.queryItems ?? []) + [

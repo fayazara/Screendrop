@@ -74,7 +74,7 @@ nonisolated enum MultipartCloudUpload {
                 var partRequest = request
                 partRequest.url = partQuery.url
                 partRequest.httpMethod = "PUT"
-                let part = try JSONDecoder().decode(Part.self, from: await send(partRequest, body: data).0)
+                let part = try await sendPart(partRequest, body: data)
                 guard part.partNumber == parts.count + 1 else { throw URLError(.badServerResponse) }
                 parts.append(part)
                 sent += UInt64(data.count)
@@ -99,6 +99,29 @@ nonisolated enum MultipartCloudUpload {
             if Task.isCancelled { throw CancellationError() }
             throw error
         }
+    }
+
+    /// A part is 16 MB; a dropped connection or a server hiccup shouldn't
+    /// throw away every part already sent. Retrying the same part number
+    /// just replaces it.
+    private static func sendPart(_ request: URLRequest, body: Data) async throws -> Part {
+        var attempt = 0
+        while true {
+            do {
+                return try JSONDecoder().decode(Part.self, from: await send(request, body: body).0)
+            } catch let error where attempt < 2 && isTransient(error) {
+                attempt += 1
+                try await Task.sleep(for: .seconds(attempt))
+            }
+        }
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        if case UploadError.rejected(let status) = error { return status >= 500 }
+        if let error = error as? URLError {
+            return error.code != .cancelled && error.code != .badURL && error.code != .userAuthenticationRequired
+        }
+        return false
     }
 
     private static func send(_ request: URLRequest, body: Data? = nil) async throws -> (Data, URLResponse) {

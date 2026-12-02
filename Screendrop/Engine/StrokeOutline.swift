@@ -280,7 +280,9 @@ enum StrokeOutline {
     private static func arcSteps(_ radius: Double, _ sweep: Double, _ tol: Double, _ minSteps: Int, _ maxSteps: Int) -> Int {
         if radius <= tol { return minSteps }
         let maxAngle = 2 * acos(1 - tol / radius)
-        let steps = Int(ceil(sweep / maxAngle))
+        let rawSteps = ceil(sweep / maxAngle)
+        guard rawSteps.isFinite else { return maxSteps }
+        let steps = Int(Swift.min(rawSteps, Double(maxSteps)))
         return Swift.min(Swift.max(steps, minSteps), maxSteps)
     }
 
@@ -412,17 +414,6 @@ enum StrokeOutline {
         })
         result.append(contentsOf: startCap)
         return result
-    }
-
-    /// The complete pipeline: raw points in, outline polygon out.
-    static func getStroke(_ points: [Vec], _ options: StrokeOptions) -> [Vec] {
-        let pipeline = StrokePipeline()
-        pipeline.ingest(points, options)
-        guard pipeline.pointCount > 0 else { return [] }
-        pipeline.computeRadii(options)
-        var src = TrackSource()
-        src.load(from: pipeline)
-        return outline(src, options)
     }
 
     /// The streamlined centerline for raw points, used for geometry.

@@ -56,14 +56,6 @@ func shortAngleDist(_ a0: Double, _ a1: Double) -> Double {
     return (2 * da).truncatingRemainder(dividingBy: PI2) - da
 }
 
-func snapAngle(_ r: Double, _ segments: Int) -> Double {
-    let seg = PI2 / Double(segments)
-    var ang = (floor((canonicalizeRotation(r) + seg / 2) / seg) * seg).truncatingRemainder(dividingBy: PI2)
-    if ang < PI { ang += PI2 }
-    if ang > PI { ang -= PI2 }
-    return ang
-}
-
 func getPointOnCircle(_ center: Vec, _ r: Double, _ a: Double) -> Vec {
     Vec.add(center, Vec.fromAngle(a, r))
 }
@@ -127,7 +119,8 @@ func getPointInArcT(_ mAB: Double, _ a: Double, _ b: Double, _ p: Double) -> Dou
 
 /// Number of vertices to approximate an arc of the given length with.
 func getVerticesCountForArcLength(_ length: Double, spacing: Double = 20) -> Int {
-    Swift.max(8, Int(ceil(length / spacing)))
+    let count = ceil(length / spacing)
+    return count.isFinite ? Swift.max(8, Int(Swift.min(count, 1_000_000))) : 8
 }
 
 /// A seeded xorshift PRNG driven by the seed string's UTF-16 code units, using 32-bit integer
@@ -167,9 +160,6 @@ enum Easings {
     static let easeOutCubic: (Double) -> Double = { t in
         let u = t - 1
         return u * u * u + 1
-    }
-    static let easeInOutCubic: (Double) -> Double = { t in
-        t < 0.5 ? 4 * t * t * t : (t - 1) * (2 * t - 2) * (2 * t - 2) + 1
     }
     static let easeOutSine: (Double) -> Double = { sin(($0 * PI) / 2) }
 }

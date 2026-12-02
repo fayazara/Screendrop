@@ -65,6 +65,15 @@ final class CameraRecordingManager {
     /// opposed to just warming the sensor for the floating preview.
     private(set) var isWriting = false
     private var activeDeviceID: String?
+    /// The one in-flight session start. Overlapping `startPreview` calls wait
+    /// for it instead of adding a second input to the same capture session.
+    private var startTask: Task<Bool, Never>?
+    /// Bumped whenever a stop or cancel must outrun an in-flight start; a
+    /// start that finds it changed tears down whatever it brought up.
+    private var generation = 0
+    /// True while `start(outputURL:...)` is bringing the camera up for a
+    /// recording, as opposed to a picker-owned warm preview.
+    private var isStartingRecording = false
 
     private init() {}
 
@@ -77,23 +86,54 @@ final class CameraRecordingManager {
     /// the start of the recorded footage.
     @discardableResult
     func startPreview(deviceID: String, displayID: CGDirectDisplayID?) async -> Bool {
-        guard !isWriting else { return true }
-        if isRunning {
+        while true {
+            while let inflight = startTask {
+                _ = await inflight.value
+            }
+            guard !isWriting else { return true }
+            guard isRunning else { break }
             if activeDeviceID == deviceID {
                 showPreview(displayID: displayID)
                 return true
             }
-            await stopPreview()
+            await teardownPreview()
         }
         guard let device = RecordingDeviceCatalog.camera(withID: deviceID) else { return false }
 
+        let startGeneration = generation
+        let task = Task { [self] () -> Bool in
+            let started = await bringUpSession(
+                device: device,
+                deviceID: deviceID,
+                displayID: displayID,
+                generation: startGeneration
+            )
+            startTask = nil
+            return started
+        }
+        startTask = task
+        return await task.value
+    }
+
+    private func bringUpSession(
+        device: AVCaptureDevice,
+        deviceID: String,
+        displayID: CGDirectDisplayID?,
+        generation startGeneration: Int
+    ) async -> Bool {
         let authorized = await AVCaptureDevice.requestAccess(for: .video)
-        guard authorized else { return false }
+        guard authorized, startGeneration == generation else { return false }
 
         do {
             try await engine.startSession(device: device)
         } catch {
             print("Camera preview failed to start: \(error)")
+            return false
+        }
+
+        guard startGeneration == generation else {
+            // Stopped or cancelled while the session was coming up.
+            await engine.stopSessionOnly()
             return false
         }
 
@@ -107,7 +147,15 @@ final class CameraRecordingManager {
     /// camera was toggled off, or the pre-record picker was dismissed
     /// without starting. No-op while an actual recording is using the camera.
     func stopPreview() async {
+        if let inflight = startTask, !isWriting {
+            generation += 1
+            _ = await inflight.value
+        }
         guard isRunning, !isWriting else { return }
+        await teardownPreview()
+    }
+
+    private func teardownPreview() async {
         isRunning = false
         activeDeviceID = nil
         hidePreview()
@@ -124,20 +172,32 @@ final class CameraRecordingManager {
     func start(outputURL: URL, deviceID: String, displayID: CGDirectDisplayID?) async -> Bool {
         guard !isWriting else { return true }
 
+        isStartingRecording = true
+        defer { isStartingRecording = false }
+        let startGeneration = generation
+
         if !isRunning || activeDeviceID != deviceID {
             guard await startPreview(deviceID: deviceID, displayID: displayID) else { return false }
         } else {
             showPreview(displayID: displayID)
         }
+        // A stop or cancel that landed meanwhile has already torn the camera down.
+        guard startGeneration == generation else { return false }
 
         do {
             try await engine.beginWriting(outputURL: outputURL)
         } catch {
             print("Camera recording failed to start: \(error)")
-            isRunning = false
-            activeDeviceID = nil
-            hidePreview()
-            await engine.stopSessionOnly()
+            await teardownPreview()
+            return false
+        }
+
+        guard startGeneration == generation else {
+            // Stopped while the writer was being set up; discard it unless a
+            // newer owner has taken the engine over.
+            if !isRunning, !isWriting, startTask == nil {
+                await engine.cancel()
+            }
             return false
         }
 
@@ -156,7 +216,15 @@ final class CameraRecordingManager {
     }
 
     func stop() async -> CameraRecordingResult? {
-        guard isWriting else { return nil }
+        guard isWriting else {
+            // A stop that lands while the recording is still bringing the
+            // camera up must not leave it running. A picker's warm preview
+            // (no recording involved) is left alone.
+            if isStartingRecording {
+                await cancel()
+            }
+            return nil
+        }
         isRunning = false
         isWriting = false
         activeDeviceID = nil
@@ -165,6 +233,12 @@ final class CameraRecordingManager {
     }
 
     func cancel() async {
+        if isStartingRecording {
+            generation += 1
+            if let inflight = startTask {
+                _ = await inflight.value
+            }
+        }
         guard isRunning else { return }
         isRunning = false
         isWriting = false
@@ -410,6 +484,12 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
     private var latestSampleTime: CMTime?
     private var pixelWidth = 0
     private var pixelHeight = 0
+    /// Set when the asset writer enters the failed state (disk full, encoder
+    /// error). Frames after that are dropped, so the error is recorded here
+    /// and logged once instead of vanishing.
+    private var failureError: Error?
+    /// Seconds of footage successfully appended so far.
+    private var writtenDuration: TimeInterval = 0
 
     func setup(outputURL: URL, width: Int, height: Int) throws {
         try? FileManager.default.removeItem(at: outputURL)
@@ -448,6 +528,8 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
             latestSampleTime = nil
             pixelWidth = width
             pixelHeight = height
+            failureError = nil
+            writtenDuration = 0
         }
     }
 
@@ -479,6 +561,7 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                       let videoInput = self.videoInput else {
                     return
                 }
+                guard self.noteHealth(of: assetWriter) else { return }
 
                 let sampleBuffer = sendable.sampleBuffer
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -518,19 +601,68 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                 }
                 guard adjusted >= .zero,
                       videoInput.isReadyForMoreMediaData,
-                      assetWriter.status == .writing,
                       let retimed = Self.retime(sampleBuffer, to: adjusted) else {
                     return
                 }
-                videoInput.append(retimed)
+                if videoInput.append(retimed) {
+                    self.writtenDuration = adjusted.seconds
+                } else {
+                    _ = self.noteHealth(of: assetWriter)
+                }
             }
         }
+    }
+
+    /// Returns false once the asset writer is no longer accepting frames,
+    /// recording why (once) when it failed.
+    private func noteHealth(of assetWriter: AVAssetWriter) -> Bool {
+        guard assetWriter.status == .writing else {
+            if assetWriter.status == .failed, failureError == nil {
+                let error = assetWriter.error ?? CocoaError(.fileWriteUnknown)
+                failureError = error
+                NSLog("[Screendrop] Camera recording stopped writing: \(error)")
+            }
+            return false
+        }
+        return true
     }
 
     func finish() async -> CameraRecordingResult? {
         await withCheckedContinuation { continuation in
             writingQueue.async { [weak self] in
                 guard let self, let assetWriter = self.assetWriter else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                // A writer that failed mid-recording leaves a fragmented movie
+                // that is playable up to the last fragment; keep it, like the
+                // screen writer does, once at least one fragment can exist.
+                if self.isSessionStarted,
+                   assetWriter.status == .failed,
+                   self.writtenDuration > assetWriter.movieFragmentInterval.seconds,
+                   let sessionStartTime = self.sessionStartTime {
+                    let kept = CameraRecordingResult(
+                        firstFrameUptime: sessionStartTime.seconds,
+                        pixelWidth: self.pixelWidth,
+                        pixelHeight: self.pixelHeight
+                    )
+                    self.reset()
+                    continuation.resume(returning: kept)
+                    return
+                }
+
+                guard self.isSessionStarted, assetWriter.status == .writing else {
+                    // No frame was ever written (or the writer already
+                    // failed): there is no session to close, so drop the
+                    // empty movie instead of finishing it.
+                    if assetWriter.status == .writing {
+                        assetWriter.cancelWriting()
+                    }
+                    if let outputURL = self.outputURL {
+                        try? FileManager.default.removeItem(at: outputURL)
+                    }
+                    self.reset()
                     continuation.resume(returning: nil)
                     return
                 }
@@ -584,6 +716,8 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
         totalPauseDuration = .zero
         needsPauseDurationUpdate = false
         latestSampleTime = nil
+        failureError = nil
+        writtenDuration = 0
     }
 
     private static func retime(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {

@@ -25,8 +25,6 @@ extension Color {
     /// button in a non-key panel resolves dimmed, and `.labelColor` is
     /// slightly translucent, so solid marks use this instead.
     static let ink = Color(nsColor: NSColor(name: "screendrop.ink") { $0.isDarkAppearance ? .white : .black })
-    /// The opposite of `ink`: text and glyphs drawn on a solid ink fill.
-    static let inkInverse = Color(nsColor: NSColor(name: "screendrop.inkInverse") { $0.isDarkAppearance ? .black : .white })
 }
 
 extension NSAppearance {
@@ -67,7 +65,6 @@ enum Palette {
     /// vibrancy, so surfaces hosting them paint `panel` first.
     static let fill = Color.primary.opacity(0.055)
     static let hoverFill = Color.primary.opacity(0.07)
-    static let pressedFill = Color.primary.opacity(0.12)
     static let selectedFill = Color.primary.opacity(0.10)
     static let hairline = Color.primary.opacity(0.10)
     static let strongHairline = Color.primary.opacity(0.18)
@@ -125,9 +122,6 @@ extension Font {
     static let dsTitle = Font.system(size: 15, weight: .semibold)
     /// Row titles in lists and settings.
     static let dsHeadline = Font.system(size: 13, weight: .semibold)
-    static let dsBody = Font.system(size: 13)
-    /// Button labels.
-    static let dsControl = Font.system(size: 12, weight: .semibold)
     /// Supporting copy under a title.
     static let dsCallout = Font.system(size: 12)
     static let dsCaption = Font.system(size: 11)
@@ -139,14 +133,6 @@ extension Font {
 // MARK: - Surfaces
 
 extension View {
-    /// A quiet rounded surface for grouped content inside a panel.
-    func surface(selected: Bool = false, radius: CGFloat = Radius.card) -> some View {
-        background(
-            selected ? Palette.selectedFill : Palette.fill,
-            in: RoundedRectangle(cornerRadius: radius, style: .continuous)
-        )
-    }
-
     /// A hairline edge, drawn inside the shape so it never changes layout.
     func hairline(radius: CGFloat, opacity: Double = 0.10) -> some View {
         overlay {

@@ -370,24 +370,6 @@ struct KeyCap: View {
     }
 }
 
-/// A shortcut as a row of key caps that melt together.
-struct KeyCaps: View {
-    let tokens: [String]
-    var isSmall = false
-
-    var body: some View {
-        GlassEffectContainer(spacing: 3) {
-            HStack(spacing: isSmall ? 3 : 4) {
-                ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
-                    KeyCap(label: token, isSmall: isSmall)
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tokens.joined())
-    }
-}
-
 /// A quiet pill label, e.g. "Edited" or "Draft".
 struct Tag: View {
     let text: String

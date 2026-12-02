@@ -1218,11 +1218,14 @@ struct StudioInspector: View {
             if model.hasTranscriptWords {
                 StudioTranscriptEditPanel(model: model)
 
-                if model.removableFillerWordCount > 0 || model.trimmableSilenceCount > 0 {
+                // Each count scans every word against every clip: read once.
+                let fillerCount = model.removableFillerWordCount
+                let silenceCount = model.trimmableSilenceCount
+                if fillerCount > 0 || silenceCount > 0 {
                     HStack(spacing: InspectorMetrics.rowSpacing) {
-                        if model.removableFillerWordCount > 0 {
+                        if fillerCount > 0 {
                             InspectorActionButton(
-                                "Fillers (\(model.removableFillerWordCount))",
+                                "Fillers (\(fillerCount))",
                                 systemImage: "scissors"
                             ) {
                                 withAnimation(.morphIfAllowed) { model.removeFillerWords() }
@@ -1231,9 +1234,9 @@ struct StudioInspector: View {
                             .transition(.blurPop)
                         }
 
-                        if model.trimmableSilenceCount > 0 {
+                        if silenceCount > 0 {
                             InspectorActionButton(
-                                "Silences (\(model.trimmableSilenceCount))",
+                                "Silences (\(silenceCount))",
                                 systemImage: "waveform.badge.minus"
                             ) {
                                 withAnimation(.morphIfAllowed) { model.trimNarrationSilences() }
@@ -1344,12 +1347,13 @@ struct StudioInspector: View {
                 }
             }
 
-            if !model.audioClipsPastEnd.isEmpty {
+            let pastEndCount = model.audioClipsPastEnd.count
+            if pastEndCount > 0 {
                 HStack(spacing: InspectorMetrics.rowSpacing) {
                     InspectorHint(
-                        model.audioClipsPastEnd.count == 1
+                        pastEndCount == 1
                             ? "1 audio clip starts after the video ends."
-                            : "\(model.audioClipsPastEnd.count) audio clips start after the video ends.",
+                            : "\(pastEndCount) audio clips start after the video ends.",
                         tint: .orange
                     )
                     InspectorActionButton("Remove", systemImage: "trash") {
@@ -1576,11 +1580,12 @@ private struct StudioSubtitleRow: View {
     @FocusState private var isEditing: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let editorTime = self.editorTime
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button {
                 model.seekToSubtitle(cue)
             } label: {
-                Text(timestamp ?? "–:––")
+                Text(Self.timestamp(editorTime) ?? "–:––")
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(isActive ? Palette.highlight : .secondary)
             }
@@ -1634,7 +1639,7 @@ private struct StudioSubtitleRow: View {
             ?? model.editorTime(forSourceTime: (cue.start + cue.end) / 2)
     }
 
-    private var timestamp: String? {
+    private static func timestamp(_ editorTime: TimeInterval?) -> String? {
         guard let editorTime else { return nil }
         let total = max(0, Int(editorTime.rounded()))
         return String(format: "%d:%02d", total / 60, total % 60)

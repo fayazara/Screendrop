@@ -726,15 +726,6 @@ struct AnnotationCanvas: View {
             }
     }
 
-    private func viewRect(_ rect: CGRect, in imageFrame: CGRect) -> CGRect {
-        CGRect(
-            x: imageFrame.minX + rect.minX * imageFrame.width,
-            y: imageFrame.minY + rect.minY * imageFrame.height,
-            width: rect.width * imageFrame.width,
-            height: rect.height * imageFrame.height
-        )
-    }
-
     private func refreshCursor(imageFrame: CGRect, boundaryFrame: CGRect) {
         guard let hoveredLocation else { return }
         updateCursor(at: hoveredLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
@@ -775,20 +766,6 @@ struct AnnotationCanvas: View {
         guard currentCursor != cursor else { return }
         currentCursor = cursor
         cursor.nsCursor.set()
-    }
-}
-
-private struct AnnotationMarqueeSelectionView: View {
-    var body: some View {
-        Rectangle()
-            .fill(Palette.highlight.opacity(0.08))
-            .overlay {
-                Rectangle()
-                    .stroke(
-                        Palette.highlight.opacity(0.65),
-                        style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
-                    )
-            }
     }
 }
 

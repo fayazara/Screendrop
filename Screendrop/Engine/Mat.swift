@@ -38,6 +38,8 @@ struct Mat: Equatable {
 
     var inverse: Mat {
         let denom = a * d - b * c
+        // A singular transform has no inverse; the identity keeps points finite instead of NaN.
+        guard denom != 0, denom.isFinite else { return .identity }
         return Mat(
             d / denom,
             b / -denom,
@@ -55,9 +57,6 @@ struct Mat: Equatable {
     func applyToPoints(_ points: [Vec]) -> [Vec] {
         points.map { applyToPoint($0) }
     }
-
-    /// The point in this transform's local space corresponding to a point in the parent space.
-    func applyInverseToPoint(_ p: Vec) -> Vec { inverse.applyToPoint(p) }
 
     struct Decomposed {
         var x: Double

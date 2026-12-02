@@ -54,10 +54,6 @@ enum CropAspectRatio: String, CaseIterable, Identifiable {
             return 3.0 / 2.0
         }
     }
-
-    var locksAspect: Bool {
-        self != .freeform
-    }
 }
 
 /// The eight drag handles around a crop rectangle.

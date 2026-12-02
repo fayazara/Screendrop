@@ -35,13 +35,6 @@ struct RenderElement {
     var dashes: [CGFloat] = []
     var dashPhase: CGFloat = 0
 
-    var cgPath: CGPath? {
-        switch content {
-        case let .path(path), let .glyphs(path): path
-        case .redaction, .spotlight, .numbered: nil
-        }
-    }
-
     /// Whether this element transforms the screenshot underneath it rather than painting over it.
     /// Those are drawn in a first pass, below the spotlight.
     var isRedaction: Bool {
@@ -49,10 +42,6 @@ struct RenderElement {
         return false
     }
 
-    var isSpotlight: Bool {
-        if case .spotlight = content { return true }
-        return false
-    }
 }
 
 /// Turns shapes into render elements, in the shape's own local space.

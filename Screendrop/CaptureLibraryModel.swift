@@ -360,7 +360,7 @@ final class CaptureLibraryModel {
         if visible != visibleItems || tokens != searchTokens {
             searchTokens = tokens
             visibleItems = visible
-            visibleIndices = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element.id, $0.offset) })
+            visibleIndices = Dictionary(visible.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             contentRevision &+= 1
         }
         selection.formIntersection(Set(visibleIndices.keys))
@@ -403,8 +403,11 @@ nonisolated enum CaptureLibraryScanner {
                 thumbnailKey: "\(fileURL.path):\(modified.timeIntervalSince1970)"
             ))
         }
+        // A repeated History ID would crash the ID-keyed lookups downstream.
+        var seenIDs: Set<UUID> = []
         for row in history where row.sessionPath == nil {
             guard !Task.isCancelled else { return [] }
+            guard seenIDs.insert(row.id).inserted else { continue }
             let url = historyDirectory.appendingPathComponent(row.fileName)
             guard let modified = modificationDate(of: url) else { continue }
             entries.append(CaptureLibraryItem(

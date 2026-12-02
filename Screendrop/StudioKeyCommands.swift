@@ -56,13 +56,21 @@ struct StudioKeyCommands: NSViewRepresentable {
         weak var model: RecordingStudioModel?
         var perform: ((Command) -> Void)?
         private var monitor: Any?
+        private var resignObserver: NSObjectProtocol?
         /// K is down: J and L step a frame instead of playing.
         private var isKHeld = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             removeMonitor()
-            guard window != nil else { return }
+            guard let window else { return }
+            // K released while another window had focus never reaches the
+            // monitor, which would leave J and L stepping frames for good.
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isKHeld = false }
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
                 guard let self else { return event }
                 if event.type == .keyUp {
@@ -76,6 +84,9 @@ struct StudioKeyCommands: NSViewRepresentable {
         func removeMonitor() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+            if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+            resignObserver = nil
+            isKHeld = false
         }
 
         /// True when the key was one of the editor's and has been dealt with.
