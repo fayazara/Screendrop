@@ -95,6 +95,8 @@ struct RecordingEditDocument: Codable, Equatable {
     /// Raw RecordingAudioFormat value for the audio-only export.
     var audioExportFormat: String?
     var audioVolume: Double?
+    /// Typing and click sounds. Nil (off) in projects that never set them.
+    var inputSounds: RecordingInputSoundSettings?
 
     private enum CodingKeys: String, CodingKey {
         case formatVersion
@@ -133,6 +135,7 @@ struct RecordingEditDocument: Codable, Equatable {
         case markers
         case audioExportFormat
         case audioVolume
+        case inputSounds
     }
 
     init(
@@ -164,7 +167,8 @@ struct RecordingEditDocument: Codable, Equatable {
         replacementAudioSync: RecordingAudioSync? = nil,
         markers: [RecordingMarker]? = nil,
         audioExportFormat: RecordingAudioFormat? = nil,
-        audioVolume: Double? = nil
+        audioVolume: Double? = nil,
+        inputSounds: RecordingInputSoundSettings? = nil
     ) {
         self.style = StoredRecordingStudioStyle(style)
         self.zoomEnabled = zoomEnabled
@@ -204,6 +208,7 @@ struct RecordingEditDocument: Codable, Equatable {
         self.markers = markers
         self.audioExportFormat = audioExportFormat.map(\.rawValue)
         self.audioVolume = audioVolume
+        self.inputSounds = inputSounds
     }
 
     var audioExportFormatValue: RecordingAudioFormat {
@@ -307,6 +312,7 @@ struct RecordingEditDocument: Codable, Equatable {
         markers = try container.decodeIfPresent([RecordingMarker].self, forKey: .markers)
         audioExportFormat = try container.decodeIfPresent(String.self, forKey: .audioExportFormat)
         audioVolume = try container.decodeIfPresent(Double.self, forKey: .audioVolume)
+        inputSounds = try? container.decodeIfPresent(RecordingInputSoundSettings.self, forKey: .inputSounds)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -347,6 +353,7 @@ struct RecordingEditDocument: Codable, Equatable {
         try container.encodeIfPresent(markers, forKey: .markers)
         try container.encodeIfPresent(audioExportFormat, forKey: .audioExportFormat)
         try container.encodeIfPresent(audioVolume, forKey: .audioVolume)
+        try container.encodeIfPresent(inputSounds, forKey: .inputSounds)
     }
 }
 

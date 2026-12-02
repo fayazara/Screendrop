@@ -88,6 +88,9 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         var audioClips: [RecordingAudioClip] = []
         /// The project's media folder, holding both kinds' files.
         var mediaDirectory: URL?
+        /// Typing and click sounds to lay under the video, and their level.
+        var inputSounds: RecordingInputSoundRecipe?
+        var inputSoundsVolume: Double = 1
 
         init(
             screenURL: URL,
@@ -297,14 +300,18 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         // while the audio is read.
         var audioSources: StudioAudioSources?
         if !configuration.exportSettings.removeAudio {
-            let sources = await StudioAudioSources.load(
+            var sources = await StudioAudioSources.load(
                 screenAsset: sourceAsset,
                 replacementURL: configuration.audioReplacementURL,
                 clips: configuration.audioClips,
                 mediaDirectory: configuration.mediaDirectory
             )
+            if let recipe = configuration.inputSounds,
+               let url = try? await RecordingInputSoundRenderer.render(recipe) {
+                sources.inputSounds = Array(await StudioAudioSources.Track.loadAll(of: AVURLAsset(url: url)).prefix(1))
+            }
             audioSources = sources
-            let plan = StudioAudioPlan(
+            var plan = StudioAudioPlan(
                 timeline: clipTimeline,
                 sync: sources.replacement.isEmpty
                     ? nil
@@ -312,6 +319,9 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
                 clips: configuration.audioClips,
                 volume: configuration.audioVolume
             )
+            if !sources.inputSounds.isEmpty {
+                plan.inputSoundsVolume = configuration.inputSoundsVolume
+            }
             let audio = StudioAudioComposer.makeComposition(plan: plan, sources: sources)
             let tracks = try await audio.composition.loadTracks(withMediaType: .audio)
             if !tracks.isEmpty, !audio.layout.isEmpty {

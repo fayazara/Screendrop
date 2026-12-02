@@ -47,6 +47,8 @@ nonisolated struct StudioAudioSources: @unchecked Sendable {
     var replacement: [Track] = []
     /// Imported audio, by its name in the media folder.
     var files: [String: [Track]] = [:]
+    /// Typing and click sounds, rendered on the edited clock.
+    var inputSounds: [Track] = []
 
     var replacementDuration: TimeInterval {
         replacement.map { $0.range.end.seconds }.max() ?? 0
@@ -92,12 +94,15 @@ nonisolated struct StudioAudioPlan: Equatable, Sendable {
     var clips: [RecordingAudioClip] = []
     /// Applied to the video clips' own sound; audio clips carry their own.
     var volume: Double = 1
+    /// Level of the typing and click sounds; nil leaves them out.
+    var inputSoundsVolume: Double?
 
     /// The plan with everything that only changes loudness set aside. Two
     /// plans that agree here need the same composition.
     var placement: StudioAudioPlan {
         var plan = self
         plan.volume = 1
+        plan.inputSoundsVolume = inputSoundsVolume == nil ? nil : 1
         plan.timeline.segments = plan.timeline.segments.map {
             var segment = $0
             segment.volume = 1
@@ -122,6 +127,7 @@ nonisolated struct StudioAudioLayout: Sendable {
     enum Owner: Equatable, Sendable {
         case segment(UUID)
         case clip(UUID)
+        case inputSounds
     }
 
     struct Placement: Sendable {
@@ -269,6 +275,18 @@ nonisolated enum StudioAudioComposer {
                 owner: .clip(clip.id)
             )
         }
+
+        // Typing and clicks, already laid out on the edited clock: never
+        // stretched, so a sped-up clip's keys sound like keys.
+        if plan.inputSoundsVolume != nil, let track = sources.inputSounds.first {
+            let end = min(track.range.end.seconds, videoDuration)
+            builder.insert(
+                [track], group: "input",
+                mediaStart: 0, mediaEnd: end,
+                editorStart: 0, editorEnd: end,
+                owner: .inputSounds
+            )
+        }
         return builder.layout
     }
 
@@ -413,6 +431,8 @@ nonisolated enum StudioAudioComposer {
                 gain.fadeOut = max(0, placement.end - max(clip.end - fadeOut, placement.start))
                 if clip.start + fadeIn <= placement.start { gain.fadeIn = 0 }
                 if clip.end - fadeOut >= placement.end { gain.fadeOut = 0 }
+            case .inputSounds:
+                gain.level = min(max(plan.inputSoundsVolume ?? 0, 0), 2)
             }
             gains[placement.trackID, default: []].append(gain)
         }

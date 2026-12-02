@@ -280,6 +280,26 @@ struct StudioInspector: View {
             }
         }
 
+        if model.hasTypingForSounds || model.hasClicksForSounds {
+            InspectorSection(
+                "Sounds",
+                summary: inputSoundsSummary,
+                isOn: Binding(
+                    get: { model.inputSounds.isEnabled },
+                    set: { isOn in
+                        var settings = model.inputSounds
+                        settings.typing = isOn && model.hasTypingForSounds
+                        settings.clicks = isOn && model.hasClicksForSounds
+                        model.inputSounds = settings
+                    }
+                ),
+                toggleTitle: "Play typing and click sounds",
+                isExpanded: expansion("Sounds")
+            ) {
+                inputSoundControls
+            }
+        }
+
         // Only offered once some clip actually plays faster than recorded.
         if model.hasSpedUpClips {
             InspectorSection(
@@ -422,6 +442,15 @@ struct StudioInspector: View {
     private var cursorSummary: String {
         let size = InspectorValueFormat.magnification(fractionDigits: 1).displayString(for: model.style.cursorScale)
         return model.canShowPressEffects && model.showsClickEffects ? "\(size) · Clicks" : size
+    }
+
+    private var inputSoundsSummary: String? {
+        let settings = model.inputSounds
+        let parts = [
+            settings.typing ? settings.keyboard.title : nil,
+            settings.clicks ? settings.mouse.title : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func placementSummary(_ placement: RecordingKeystrokePlacement) -> String {
@@ -1098,6 +1127,58 @@ struct StudioInspector: View {
     private var keystrokeControls: some View {
         StudioPlacementPicker(selection: $model.keystrokePlacement)
             .help("Shortcuts you pressed while recording appear as a caption")
+    }
+
+    /// Picking a keyboard or a mouse plays a few seconds of it, so they
+    /// can be chosen by ear.
+    private var inputSoundControls: some View {
+        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+            if model.hasTypingForSounds {
+                InspectorToggleRow("Typing", isOn: $model.inputSounds.typing)
+                if model.inputSounds.typing {
+                    InspectorSegmented(
+                        options: RecordingKeyboardSound.allCases,
+                        isSelected: { $0 == model.inputSounds.keyboard },
+                        onTap: { sound in
+                            model.inputSounds.keyboard = sound
+                            RecordingInputSoundPreview.shared.play(keyboard: sound, volume: model.inputSounds.volume)
+                        },
+                        label: { Text($0.title).font(.inspectorSegment) }
+                    )
+                    .help("Every key you pressed, at the pace you typed it")
+                    if model.pointerCapture.keyPresses.isEmpty {
+                        InspectorHint("This recording kept only shortcuts and special keys. New recordings keep the timing of all your typing.")
+                    }
+                }
+            }
+
+            if model.hasClicksForSounds {
+                InspectorToggleRow("Clicks", isOn: $model.inputSounds.clicks)
+                if model.inputSounds.clicks {
+                    InspectorSegmented(
+                        options: RecordingMouseSound.allCases,
+                        isSelected: { $0 == model.inputSounds.mouse },
+                        onTap: { sound in
+                            model.inputSounds.mouse = sound
+                            RecordingInputSoundPreview.shared.play(mouse: sound, volume: model.inputSounds.volume)
+                        },
+                        label: { Text($0.title).font(.inspectorSegment) }
+                    )
+                }
+            }
+
+            if model.inputSounds.isEnabled {
+                InspectorSlider(
+                    "Volume",
+                    value: Binding(
+                        get: { CGFloat(model.inputSounds.volume) },
+                        set: { model.inputSounds.volume = Double($0) }
+                    ),
+                    range: 0...2,
+                    format: .percent()
+                )
+            }
+        }
     }
 
     private var speedBadgeControls: some View {

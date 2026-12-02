@@ -142,6 +142,23 @@ final class RecordingStudioModel {
     var keystrokePlacement: RecordingKeystrokePlacement = .bottomCenter {
         didSet { scheduleProjectSave() }
     }
+    /// Typing and click sounds, rebuilt from the sidecar under the cut.
+    /// A change of level only remixes; anything else renders the track again.
+    var inputSounds = RecordingInputSoundSettings() {
+        didSet {
+            guard inputSounds != oldValue else { return }
+            scheduleProjectSave()
+            guard isLoaded else { return }
+            // New sounds rebuild the player once they are rendered; what was
+            // playing is dropped now only when it no longer fits.
+            refreshInputSounds()
+            if audioPlan.placement != playbackAudioPlacement {
+                scheduleAudioPlaybackRebuild()
+            } else {
+                updatePlaybackVolume()
+            }
+        }
+    }
     /// The "2× ›››" badge over sped-up clips; off unless asked for.
     var showsSpeedBadge = false {
         didSet { scheduleProjectSave() }
@@ -366,12 +383,70 @@ final class RecordingStudioModel {
 
     /// Everything that should be heard right now, for the composer.
     private var audioPlan: StudioAudioPlan {
-        StudioAudioPlan(
+        var plan = StudioAudioPlan(
             timeline: clipTimeline,
             sync: replacementAudio == nil ? nil : replacementAudioSync,
             clips: audioClips,
             volume: Double(audioVolume)
         )
+        // Only a render made for this very cut and these settings: one
+        // made for the last cut would land every key in the wrong place.
+        if let loadedInputSoundRecipe, !audioSources.inputSounds.isEmpty,
+           loadedInputSoundRecipe == inputSoundRecipe {
+            plan.inputSoundsVolume = inputSounds.volume
+        }
+        return plan
+    }
+
+    /// What the typing and click sounds are made from right now; nil when
+    /// they are off or there is nothing to hear.
+    private var inputSoundRecipe: RecordingInputSoundRecipe? {
+        RecordingInputSoundRecipe(capture: pointerCapture, timeline: clipTimeline, settings: inputSounds)
+    }
+
+    /// Whether the recording has any typing or clicks to give sound to.
+    var hasTypingForSounds: Bool {
+        !pointerCapture.keyPresses.isEmpty || !pointerCapture.keystrokes.isEmpty
+    }
+
+    var hasClicksForSounds: Bool {
+        !recordedPressTimes.isEmpty
+    }
+
+    /// Renders the input track for the current recipe in the background,
+    /// then rebuilds the player around it. Until it lands, the player plays
+    /// without it rather than with one made for another cut.
+    private func refreshInputSounds() {
+        guard let recipe = inputSoundRecipe else {
+            inputSoundTask?.cancel()
+            inputSoundTask = nil
+            pendingInputSoundRecipe = nil
+            return
+        }
+        guard recipe != loadedInputSoundRecipe, recipe != pendingInputSoundRecipe else { return }
+        pendingInputSoundRecipe = recipe
+        inputSoundGeneration &+= 1
+        let generation = inputSoundGeneration
+        inputSoundTask?.cancel()
+        inputSoundTask = Task { [weak self] in
+            let url: URL?
+            do {
+                url = try await RecordingInputSoundRenderer.render(recipe)
+            } catch {
+                NSLog("[Screendrop] Input sounds could not be rendered: \(error)")
+                url = nil
+            }
+            var tracks: [StudioAudioSources.Track] = []
+            if let url {
+                tracks = Array(await StudioAudioSources.Track.loadAll(of: AVURLAsset(url: url)).prefix(1))
+            }
+            guard let self, !Task.isCancelled, !self.isTornDown,
+                  generation == self.inputSoundGeneration else { return }
+            self.pendingInputSoundRecipe = nil
+            self.loadedInputSoundRecipe = recipe
+            self.audioSources.inputSounds = tracks
+            self.scheduleAudioPlaybackRebuild()
+        }
     }
 
     /// Levels and fades only change the mix; the player item stays.
@@ -449,6 +524,12 @@ final class RecordingStudioModel {
     /// Every audio track the project plays, resolved once so the player
     /// item can be rebuilt synchronously.
     private var audioSources = StudioAudioSources()
+    /// The recipe the input sound track in `audioSources` was rendered
+    /// from, and the one rendering now.
+    private var loadedInputSoundRecipe: RecordingInputSoundRecipe?
+    private var pendingInputSoundRecipe: RecordingInputSoundRecipe?
+    private var inputSoundTask: Task<Void, Never>?
+    private var inputSoundGeneration = 0
     /// Where the playback composition put each sound, for the mix.
     private var playbackAudioLayout = StudioAudioLayout()
     /// What the playback composition was built for; a plan that places
@@ -722,6 +803,7 @@ final class RecordingStudioModel {
         showsClickEffects = document.showsClickEffects ?? showsClickEffects
         showsKeystrokes = document.showsKeystrokes ?? true
         keystrokePlacement = document.keystrokePlacement ?? .bottomCenter
+        inputSounds = document.inputSounds ?? RecordingInputSoundSettings()
         showsSpeedBadge = document.showsSpeedBadge ?? false
         speedBadgePlacement = document.speedBadgePlacement ?? .topRight
         showsSubtitles = document.showsSubtitles ?? true
@@ -776,6 +858,11 @@ final class RecordingStudioModel {
         replacementAudio = nil
         replacementAudioSync = nil
         audioSources = StudioAudioSources()
+        inputSoundTask?.cancel()
+        inputSoundTask = nil
+        inputSoundGeneration &+= 1
+        loadedInputSoundRecipe = nil
+        pendingInputSoundRecipe = nil
         playbackAudioLayout = StudioAudioLayout()
         playbackAudioPlacement = nil
         clipSoundCoalesceTask?.cancel()
@@ -1626,6 +1713,7 @@ final class RecordingStudioModel {
 
     private func rebuildScreenPlayerItem(preserving editorTime: TimeInterval) throws {
         guard let screenAsset else { return }
+        refreshInputSounds()
         let composedAsset: AVAsset
         if let screenVideoTrack {
             // The cut's picture, then all of its sound: each clip's own
@@ -3161,7 +3249,9 @@ final class RecordingStudioModel {
             replacementAudioSync: replacementAudio == nil ? nil : replacementAudioSync,
             markers: markers.isEmpty ? nil : markers,
             audioExportFormat: audioExportFormat,
-            audioVolume: Double(audioVolume)
+            audioVolume: Double(audioVolume),
+            // Written only once touched, so other projects stay as they were.
+            inputSounds: inputSounds == RecordingInputSoundSettings() ? nil : inputSounds
         )
     }
 
@@ -3958,7 +4048,7 @@ final class RecordingStudioModel {
             (exportAspect == .original || exportAspectMode == .fit) && videoSize.height > 0
                 ? videoSize.width / videoSize.height
                 : nil
-        return RecordingStudioExporter.Configuration(
+        var configuration = RecordingStudioExporter.Configuration(
             screenURL: screenURL,
             cameraURL: showsCameraLayer && cameraLayoutTimeline.usesCamera ? session?.cameraURL : nil,
             cameraOffset: cameraOffset,
@@ -3998,6 +4088,9 @@ final class RecordingStudioModel {
             audioClips: audioClips,
             mediaDirectory: mediaDirectoryURL
         )
+        configuration.inputSounds = inputSoundRecipe
+        configuration.inputSoundsVolume = inputSounds.volume
+        return configuration
     }
 
     /// Shared screen and camera motion, on the same canvas used by export.

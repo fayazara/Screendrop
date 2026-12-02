@@ -56,6 +56,10 @@ enum AgentEditingGuide {
         subtitleWordHighlight. Subtitle look: subtitleVerticalPosition (0.1-0.95), subtitleFontScale (0.6-1.8).
         Output: exportAspect, exportAspectMode, videoCropRect (normalized crop of the recording), \
         audioVolume (0-2), exportSettings.
+        inputSounds: typing and click sounds laid under the video, rebuilt from the recorded input \
+        on the edited clock (sped-up clips get a natural-paced run of keys, never faster sounds). \
+        {typing, clicks (bools), keyboard: \(values(RecordingKeyboardSound.self)), \
+        mouse: \(values(RecordingMouseSound.self)), volume (0-2)}. Absent means off.
         clips: the ordered list of {sourceStart, sourceEnd, speed} that makes up the edited movie. \
         Replacing it with one clip covering the whole recording undoes every cut.
         """)

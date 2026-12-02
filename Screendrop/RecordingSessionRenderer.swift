@@ -181,7 +181,7 @@ enum RecordingSessionRenderer {
             clipTimeline: clipTimeline
         )
 
-        return RecordingStudioExporter.Configuration(
+        var configuration = RecordingStudioExporter.Configuration(
             screenURL: session.screenURL,
             cameraURL: style.camera.isVisible && cameraLayoutTimeline.usesCamera ? session.cameraURL : nil,
             cameraOffset: manifest?.cameraLeadIn ?? 0,
@@ -229,6 +229,15 @@ enum RecordingSessionRenderer {
             audioClips: document?.audioClips ?? [],
             mediaDirectory: session.directoryURL.appendingPathComponent("media", isDirectory: true)
         )
+        if let settings = document?.inputSounds {
+            configuration.inputSounds = RecordingInputSoundRecipe(
+                capture: capture,
+                timeline: clipTimeline,
+                settings: settings
+            )
+            configuration.inputSoundsVolume = settings.volume
+        }
+        return configuration
     }
 
     private static func outputSize(
