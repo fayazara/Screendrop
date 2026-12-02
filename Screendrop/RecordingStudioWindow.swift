@@ -719,12 +719,31 @@ private struct StudioCanvasComposition: View {
         startMorph(from: from)
     }
 
+    /// The recording's size in points: large enough that the picture is
+    /// only ever scaled down, so it stays sharp.
+    private static func playerLayerSize(for videoSize: CGSize) -> CGSize {
+        guard videoSize.width.isFinite, videoSize.height.isFinite,
+              videoSize.width >= 2, videoSize.height >= 2 else {
+            return CGSize(width: 1920, height: 1080)
+        }
+        let scale = max(NSScreen.main?.backingScaleFactor ?? 2, 1)
+        return CGSize(width: max(videoSize.width / scale, 160), height: max(videoSize.height / scale, 90))
+    }
+
     private func screenCard(layout: RecordingStudioLayout, state: ViewportFrame, time: TimeInterval) -> some View {
-        StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
-            .frame(
-                width: layout.contentFillSize.width,
-                height: layout.contentFillSize.height
+        // The player layer keeps one size and is scaled to the picture.
+        // A video layer can't be animated: resized during a canvas morph
+        // (a new aspect, say) it jumps to the end size and shows black
+        // while it re-lays out. A scale animates with everything else.
+        let playerSize = Self.playerLayerSize(for: model.videoSize)
+        let fill = layout.contentFillSize
+        return StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
+            .frame(width: playerSize.width, height: playerSize.height)
+            .scaleEffect(
+                x: fill.width / playerSize.width,
+                y: fill.height / playerSize.height
             )
+            .frame(width: fill.width, height: fill.height)
             .scaleEffect(state.magnification)
             .offset(
                 x: (0.5 - state.anchor.x) * state.magnification * layout.contentFillSize.width,
