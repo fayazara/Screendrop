@@ -301,6 +301,7 @@ Screendrop records interaction data separately from the screen pixels, so presen
 - Adjust the reconstructed cursor size after recording.
 - Toggle click highlights.
 - Toggle keystroke captions and place them across six top or bottom positions.
+- Add typing and click sounds: pick from four keyboards and four mice. Keys land harder when you type slowly and lighter in fast runs, and sped-up clips keep a natural typing pace instead of speeding the sounds up.
 
 Because the operating-system cursor is not baked into the source video, Studio can reconstruct a smoother cursor using the artwork and pointer timeline captured during the session.
 
@@ -476,6 +477,12 @@ go run ./cmd/screendrop-release -build
 ```
 
 It creates a DMG, signs the update for Sparkle, creates the GitHub release, updates and pushes `appcast.xml`, and updates the Homebrew cask. Without `-build`, the helper expects an already exported `Screendrop.app` in `~/Downloads`.
+
+## Credits
+
+- Typing and click sounds are from [button-sounds](https://github.com/joshwcomeau/button-sounds) by [Josh Comeau](https://www.joshwcomeau.com), professionally recorded multi-sampled clicks used under the [MIT License](Screendrop/InputSounds/ButtonSounds-LICENSE.txt).
+- [Sparkle](https://sparkle-project.org) powers in-app updates.
+- [DockProgress](https://github.com/sindresorhus/DockProgress) by Sindre Sorhus shows progress on the Dock icon.
 
 ## License
 
