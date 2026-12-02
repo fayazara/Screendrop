@@ -134,6 +134,42 @@ extension View {
     }
 }
 
+// MARK: - List style
+
+extension EnvironmentValues {
+    /// Studio's grouped list: section titles a size up, and a folded
+    /// section's summary set against the trailing edge, before its switch.
+    /// Other inspectors keep the compact header.
+    @Entry var inspectorUsesListHeaders = false
+}
+
+/// An on/off choice the size of a scrub field, so it can sit beside one in
+/// an `InspectorFieldPair`: the label leading, a small switch trailing.
+struct InspectorSwitchField: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    init(_ title: String, isOn: Binding<Bool>) {
+        self.title = title
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.inspectorLabel)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            InspectorToggle(title, isOn: $isOn, size: .small)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 7)
+        .frame(maxWidth: .infinity)
+        .inspectorField()
+    }
+}
+
 // MARK: - Section
 
 /// One inspector section, shared by every editor: a title row and a body,
@@ -157,6 +193,7 @@ struct InspectorSection<Content: View, Accessory: View>: View {
 
     @State private var isHeaderHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.inspectorUsesListHeaders) private var usesListHeaders
 
     private var showsContent: Bool {
         (isOn?.wrappedValue ?? true) && (isExpanded?.wrappedValue ?? true)
@@ -170,7 +207,9 @@ struct InspectorSection<Content: View, Accessory: View>: View {
                 content()
                     .padding(.top, InspectorMetrics.headerSpacing)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
+                    // Unrolled by the section's clip as it grows, never
+                    // faded: a fade makes the fold feel slow.
+                    .transition(.identity)
             }
         }
         .padding(.horizontal, InspectorMetrics.horizontalPadding)
@@ -191,7 +230,7 @@ struct InspectorSection<Content: View, Accessory: View>: View {
                     }
 
                     Text(title)
-                        .font(.inspectorSectionHeader)
+                        .font(usesListHeaders ? .system(size: 12, weight: .medium) : .inspectorSectionHeader)
                         .foregroundStyle(titleColor)
                         .fixedSize()
 
@@ -208,6 +247,10 @@ struct InspectorSection<Content: View, Accessory: View>: View {
                             .accessibilityHidden(true)
                     }
 
+                    if usesListHeaders {
+                        Spacer(minLength: 8)
+                    }
+
                     if let summary, !showsContent {
                         Text(summary)
                             .font(.inspectorLabel)
@@ -217,7 +260,9 @@ struct InspectorSection<Content: View, Accessory: View>: View {
                             .transition(.opacity)
                     }
 
-                    Spacer(minLength: 0)
+                    if !usesListHeaders {
+                        Spacer(minLength: 0)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 24)
                 .contentShape(Rectangle())
@@ -250,6 +295,9 @@ struct InspectorSection<Content: View, Accessory: View>: View {
     }
 
     private var titleColor: Color {
+        // In a grouped list every title stays readable; the summary and the
+        // switch say whether it is folded or off.
+        if usesListHeaders { return Palette.label.opacity(0.9) }
         if showsContent || (isExpanded != nil && isHeaderHovering) {
             return Palette.label.opacity(0.95)
         }

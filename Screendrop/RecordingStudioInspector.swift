@@ -170,14 +170,64 @@ struct StudioInspector: View {
 
     // MARK: Look
 
+    /// One list, ordered by what it touches: what the video looks like, how
+    /// the camera moves, the pointer, text over the video, sound, and the
+    /// clip under the playhead. Each feature is one line while it is off.
     @ViewBuilder
     private var lookPage: some View {
-        RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
+        VStack(alignment: .leading, spacing: 0) {
+            RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
 
-        InspectorSection("Canvas") {
             canvasControls
-        }
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
+            frameSection
+            if model.hasCameraVideo {
+                cameraSection
+            }
 
+            zoomSection
+
+            if model.pointerIsSynthesized {
+                cursorSection
+            }
+
+            if hasCaptions || model.hasKeystrokes || model.hasSpedUpClips {
+                if hasCaptions {
+                    captionsSection
+                }
+                if model.hasKeystrokes {
+                    keystrokesSection
+                }
+                // Only offered once some clip actually plays faster than recorded.
+                if model.hasSpedUpClips {
+                    speedBadgeSection
+                }
+            }
+
+            audioSection
+            if model.hasTypingForSounds || model.hasClicksForSounds {
+                inputSoundsSection
+            }
+
+            // Always the selected clip, or the one under the playhead, so the
+            // section never comes and goes - the clip lane selects on every
+            // scrub, and a section appearing would shove the list about.
+            if let clip = shownClip {
+                clipSection(for: clip)
+            }
+        }
+        .environment(\.inspectorUsesListHeaders, true)
+        // The canvas glides to a new shape, but the panel answers at once:
+        // the Fit/Fill row is simply there, and nothing below it drifts for
+        // the length of the canvas move.
+        .transaction { transaction in
+            if transaction.animation == .canvasMove { transaction.animation = nil }
+        }
+    }
+
+    private var frameSection: some View {
         InspectorSection(
             "Frame",
             summary: frameSummary,
@@ -206,28 +256,21 @@ struct StudioInspector: View {
                 frameControls
             }
         }
-
-        featureSections
-
-        audioSection
     }
 
-    /// Everything drawn over or done to the video. Each switch folds its
-    /// section's controls away, so what is off costs one line.
-    @ViewBuilder
-    private var featureSections: some View {
-        if model.hasCameraVideo {
-            InspectorSection(
-                "Camera",
-                summary: model.style.camera.isVisible ? cameraSummary : nil,
-                isOn: $model.style.camera.isVisible,
-                toggleTitle: "Show camera",
-                isExpanded: expansion("Camera")
-            ) {
-                cameraControls
-            }
+    private var cameraSection: some View {
+        InspectorSection(
+            "Camera",
+            summary: model.style.camera.isVisible ? cameraSummary : nil,
+            isOn: $model.style.camera.isVisible,
+            toggleTitle: "Show camera",
+            isExpanded: expansion("Camera")
+        ) {
+            cameraControls
         }
+    }
 
+    private var zoomSection: some View {
         InspectorSection(
             "Zoom",
             summary: model.zoomEnabled ? zoomSummary : nil,
@@ -237,102 +280,94 @@ struct StudioInspector: View {
         ) {
             zoomControls
         }
+    }
 
-        if model.pointerIsSynthesized {
-            InspectorSection(
-                "Cursor",
-                summary: model.style.hidesCursor ? nil : cursorSummary,
-                isOn: Binding(
-                    get: { !model.style.hidesCursor },
-                    set: { model.style.hidesCursor = !$0 }
-                ),
-                toggleTitle: "Show mouse pointer",
-                isExpanded: expansion("Cursor"),
-                accessory: {
-                    if model.style.cursorScale != RecordingStudioStyle.defaultCursorScale,
-                       !model.style.hidesCursor {
-                        InspectorResetButton(help: "Reset cursor size") {
-                            withAnimation(.morphIfAllowed) {
-                                model.style.cursorScale = RecordingStudioStyle.defaultCursorScale
-                            }
+    private var cursorSection: some View {
+        InspectorSection(
+            "Cursor",
+            summary: model.style.hidesCursor ? nil : cursorSummary,
+            isOn: Binding(
+                get: { !model.style.hidesCursor },
+                set: { model.style.hidesCursor = !$0 }
+            ),
+            toggleTitle: "Show mouse pointer",
+            isExpanded: expansion("Cursor"),
+            accessory: {
+                if model.style.cursorScale != RecordingStudioStyle.defaultCursorScale,
+                   !model.style.hidesCursor {
+                    InspectorResetButton(help: "Reset cursor size") {
+                        withAnimation(.morphIfAllowed) {
+                            model.style.cursorScale = RecordingStudioStyle.defaultCursorScale
                         }
-                        .transition(.blurPop)
                     }
+                    .transition(.blurPop)
                 }
-            ) {
-                cursorControls
             }
+        ) {
+            cursorControls
         }
+    }
 
-        if hasCaptions {
-            captionsSection
+    private var keystrokesSection: some View {
+        InspectorSection(
+            "Keystrokes",
+            summary: model.showsKeystrokes ? placementSummary(model.keystrokePlacement) : nil,
+            isOn: $model.showsKeystrokes,
+            toggleTitle: "Show keystrokes",
+            isExpanded: expansion("Keystrokes")
+        ) {
+            keystrokeControls
         }
+    }
 
-        if model.hasKeystrokes {
-            InspectorSection(
-                "Keystrokes",
-                summary: model.showsKeystrokes ? placementSummary(model.keystrokePlacement) : nil,
-                isOn: $model.showsKeystrokes,
-                toggleTitle: "Show keystrokes",
-                isExpanded: expansion("Keystrokes")
-            ) {
-                keystrokeControls
-            }
-        }
-
-        if model.hasTypingForSounds || model.hasClicksForSounds {
-            InspectorSection(
-                "Sounds",
-                summary: inputSoundsSummary,
-                isOn: Binding(
-                    get: { model.inputSounds.isEnabled },
-                    set: { isOn in
-                        var settings = model.inputSounds
-                        settings.typing = isOn && model.hasTypingForSounds
-                        settings.clicks = isOn && model.hasClicksForSounds
-                        model.inputSounds = settings
-                    }
-                ),
-                toggleTitle: "Play typing and click sounds",
-                isExpanded: expansion("Sounds")
-            ) {
-                inputSoundControls
-            }
-        }
-
-        // Only offered once some clip actually plays faster than recorded.
-        if model.hasSpedUpClips {
-            InspectorSection(
-                "Speed Badge",
-                summary: model.showsSpeedBadge ? placementSummary(model.speedBadgePlacement) : nil,
-                isOn: $model.showsSpeedBadge,
-                toggleTitle: "Show speed badge",
-                isExpanded: expansion("Speed Badge")
-            ) {
-                speedBadgeControls
-            }
-            .transition(AnyTransition(.blurReplace).combined(with: .opacity))
-        }
-
-        // Always the selected clip, or the one under the playhead, so the
-        // section never comes and goes - the clip lane selects on every
-        // scrub, and a section appearing would shove the list about.
-        if let clip = shownClip {
-            InspectorSection(
-                "Clip",
-                summary: clipSummary(for: clip),
-                isExpanded: expansion("Clip"),
-                accessory: {
-                    if model.canDeleteSelectedClip, model.selectedClipID == clip.id {
-                        InspectorIconButton(systemName: "trash", help: "Delete Clip") {
-                            withAnimation(.morphIfAllowed) { model.deleteSelectedClip() }
-                        }
-                        .transition(.blurPop)
-                    }
+    private var inputSoundsSection: some View {
+        InspectorSection(
+            "Typing & Clicks",
+            summary: inputSoundsSummary,
+            isOn: Binding(
+                get: { model.inputSounds.isEnabled },
+                set: { isOn in
+                    var settings = model.inputSounds
+                    settings.typing = isOn && model.hasTypingForSounds
+                    settings.clicks = isOn && model.hasClicksForSounds
+                    model.inputSounds = settings
                 }
-            ) {
-                clipControls(for: clip)
+            ),
+            toggleTitle: "Play typing and click sounds",
+            isExpanded: expansion("Sounds")
+        ) {
+            inputSoundControls
+        }
+    }
+
+    private var speedBadgeSection: some View {
+        InspectorSection(
+            "Speed Badge",
+            summary: model.showsSpeedBadge ? placementSummary(model.speedBadgePlacement) : nil,
+            isOn: $model.showsSpeedBadge,
+            toggleTitle: "Show speed badge",
+            isExpanded: expansion("Speed Badge")
+        ) {
+            speedBadgeControls
+        }
+        .transition(AnyTransition(.blurReplace).combined(with: .opacity))
+    }
+
+    private func clipSection(for clip: RecordingClipSegment) -> some View {
+        InspectorSection(
+            "Clip",
+            summary: clipSummary(for: clip),
+            isExpanded: expansion("Clip"),
+            accessory: {
+                if model.canDeleteSelectedClip, model.selectedClipID == clip.id {
+                    InspectorIconButton(systemName: "trash", help: "Delete Clip") {
+                        withAnimation(.morphIfAllowed) { model.deleteSelectedClip() }
+                    }
+                    .transition(.blurPop)
+                }
             }
+        ) {
+            clipControls(for: clip)
         }
     }
 
@@ -650,7 +685,6 @@ struct StudioInspector: View {
                             .help(mode.help)
                     }
                 )
-                .transition(AnyTransition(.blurReplace).combined(with: .move(edge: .top)))
             }
         }
     }
@@ -876,6 +910,15 @@ struct StudioInspector: View {
         }
     }
 
+    private var cursorSizeSlider: some View {
+        InspectorSlider(
+            "Size",
+            value: $model.style.cursorScale,
+            range: 1...4,
+            format: .magnification(fractionDigits: 1)
+        )
+    }
+
     private var cursorControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
             StudioCursorStylePicker(
@@ -887,17 +930,17 @@ struct StudioInspector: View {
                 InspectorToggleRow("Invert colors", isOn: $model.style.invertsCursor)
             }
 
-            InspectorHalfField {
-                InspectorSlider(
-                    "Size",
-                    value: $model.style.cursorScale,
-                    range: 1...4,
-                    format: .magnification(fractionDigits: 1)
-                )
-            }
-
             if model.canShowPressEffects {
-                InspectorToggleRow("Click highlights", isOn: $model.showsClickEffects)
+                InspectorFieldPair {
+                    cursorSizeSlider
+                } trailing: {
+                    InspectorSwitchField("Clicks", isOn: $model.showsClickEffects)
+                        .help("Highlight each click with a ring")
+                }
+            } else {
+                InspectorHalfField {
+                    cursorSizeSlider
+                }
             }
         }
     }
@@ -1953,9 +1996,10 @@ private struct StudioAudioExportOptions: View {
     }
 }
 
-/// One tile per arrow. Each pointer keeps its size relative to the others,
-/// so the tiles compare like the video, and sits centered by what it draws:
-/// the macOS arrow's image is mostly empty padding.
+/// Every pointer in one track, like the other choices in the panel. Each
+/// keeps its size relative to the others, so they compare like the video,
+/// and sits centered by what it draws: the macOS arrow's image is mostly
+/// empty padding.
 private struct StudioCursorStylePicker: View {
     @Binding var selection: RecordingCursorStyle
     /// Shows the vector arrows black inside a white outline.
@@ -1991,15 +2035,17 @@ private struct StudioCursorStylePicker: View {
     }()
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
-            ForEach(RecordingCursorStyle.allCases, id: \.self) { style in
-                InspectorTile(title: style.title, isSelected: selection == style) {
-                    selection = style
-                } content: {
-                    preview(style)
-                }
+        InspectorSegmented(
+            options: RecordingCursorStyle.allCases,
+            isSelected: { $0 == selection },
+            onTap: { selection = $0 },
+            label: { style in
+                preview(style)
+                    .frame(width: 26, height: 26)
+                    .help(style.title)
+                    .accessibilityLabel(style.title)
             }
-        }
+        )
     }
 
     private func preview(_ style: RecordingCursorStyle) -> some View {
@@ -2029,7 +2075,6 @@ private struct StudioCursorStylePicker: View {
                     )
             }
         }
-        .background(Color.primary.opacity(0.05))
     }
 
     /// Something for a see-through circle to show, blur, or bend.
