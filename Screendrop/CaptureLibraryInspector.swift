@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// The Library's inspector: a large preview of the selection, its details,
@@ -349,53 +350,11 @@ struct CaptureLibraryInspector: View {
         return "\(item.id)|\(index.analyses[item.id]?.hasFeaturePrint == true)|\(model.items.count)"
     }
 
-    /// Where each card of the pile sits, front first.
-    private static let stackPoses: [(angle: Double, x: CGFloat, y: CGFloat)] = [
-        (-5, -4, 10),
-        (-13, -20, -2),
-        (9, 22, -8),
-    ]
-
-    private func stackCard(_ item: CaptureLibraryItem) -> some View {
-        let border: CGFloat = 3
-        let radius = Radius.nested(inner: Radius.thumbnail, padding: border)
-        return CaptureLibraryThumbnail(item: item, fills: true)
-            .frame(width: 150, height: 108)
-            .clipShape(.rect(cornerRadius: Radius.thumbnail, style: .continuous))
-            .padding(border)
-            .background(.white, in: .rect(cornerRadius: radius, style: .continuous))
-            .hairline(radius: radius, opacity: 0.08)
-            // A contact edge and a short, faint drop: enough to lift each
-            // print off the one below without a grey halo around the pile.
-            .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
-            .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
-    }
-
     private var multipleSelection: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Space.l) {
-                // A loose pile of prints: same-size cards, cropped to
-                // their top, with a white edge, turned a little each way.
-                // A newly selected capture drops onto the top of the pile.
-                ZStack {
-                    ForEach(Array(items.prefix(3).enumerated().reversed()), id: \.element.id) { index, item in
-                        let pose = Self.stackPoses[index]
-                        stackCard(item)
-                            .rotationEffect(.degrees(pose.angle))
-                            .offset(x: pose.x, y: pose.y)
-                            .zIndex(Double(-index))
-                            .transition(.asymmetric(
-                                insertion: .opacity
-                                    .combined(with: .scale(scale: 1.12))
-                                    .combined(with: .offset(y: -14)),
-                                removal: .opacity.combined(with: .scale(scale: 0.9))
-                            ))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 176)
-                .padding(.top, Space.l)
-                .motion(.pop, value: items.prefix(3).map(\.id))
+                SelectionPile(items: items)
+                    .padding(.top, Space.l)
 
                 Text("\(items.count) Captures")
                     .font(.dsTitle)
@@ -610,5 +569,191 @@ extension DetailRow where Value == AnyView {
                     .contentTransition(.numericText())
             )
         }
+    }
+}
+
+/// A multi-selection as a loose pile of prints. Hovering it lifts the pile
+/// into a row of standing cards receding to the top right. The card under
+/// the pointer rises half its height out of the row and its neighbours are
+/// drawn in towards it; moving along the row flips through it, scrolling
+/// when it holds more cards than fit. Purely for delight: it selects nothing.
+private struct SelectionPile: View {
+    let items: [CaptureLibraryItem]
+    @State private var isOpen = false
+    /// The card under the pointer, in deck positions.
+    @State private var focus: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let deckLimit = 12
+    /// Cards shown at once in the deck; the rest scroll in.
+    private static let window = 4
+    /// Where each card of the closed pile sits, front first.
+    private static let poses: [(angle: Double, x: CGFloat, y: CGFloat)] = [
+        (-5, -4, 10),
+        (-13, -20, -2),
+        (9, 22, -8),
+    ]
+
+    private var deck: [CaptureLibraryItem] { Array(items.prefix(Self.deckLimit)) }
+    /// Keeps the focused card in the middle of the window when the deck
+    /// is longer than it.
+    private var scroll: CGFloat {
+        min(max(focus - CGFloat(Self.window - 1) / 2, 0), CGFloat(max(0, deck.count - Self.window)))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                ForEach(Array(deck.enumerated().reversed()), id: \.element.id) { index, item in
+                    card(item, index: index)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                guard !reduceMotion else { return }
+                switch phase {
+                case .active(let location):
+                    // Bottom left is the front, top right the back; the
+                    // middle half of the diagonal covers the whole deck.
+                    let along = (location.x / max(geometry.size.width, 1) + 1 - location.y / max(geometry.size.height, 1)) / 2
+                    // The diagonal is cut into one equal zone per card and
+                    // the focus snaps to whole cards, so a card is either
+                    // raised or not: never half-raised as the pointer
+                    // crosses towards it.
+                    let position = min(max((along - 0.25) / 0.5, 0), 1) * CGFloat(deck.count)
+                    let target = min(position.rounded(.down), CGFloat(max(deck.count - 1, 0)))
+                    if !isOpen {
+                        withAnimation(Self.open) { isOpen = true; focus = target }
+                    } else if abs(target - focus) > 0.001 {
+                        withAnimation(Self.magnet) { focus = target }
+                    }
+                case .ended:
+                    withAnimation(Self.open) { isOpen = false; focus = 0 }
+                }
+            }
+        }
+        .frame(height: 236)
+        .motion(.pop, value: items.prefix(3).map(\.id))
+    }
+
+    /// The pile lifting into the deck, and settling back.
+    private static let open = Animation.spring(duration: 0.55, bounce: 0.26)
+    /// Cards rising and drawing together under the pointer: quick, with a
+    /// little give, so the row feels magnetic rather than mechanical.
+    private static let magnet = Animation.spring(duration: 0.38, bounce: 0.22)
+
+    private func card(_ item: CaptureLibraryItem, index: Int) -> some View {
+        let rel = CGFloat(index) - scroll
+        // Fades as a card scrolls out past the front or the back.
+        let deckOpacity = min(max(1 + rel, 0), 1) * min(max(CGFloat(Self.window) - rel, 0), 1)
+        let centre = CGFloat(min(deck.count, Self.window) - 1) / 2
+        let pose = Self.poses[min(index, Self.poses.count - 1)]
+        // The focused card rises half its height; its neighbours rise a
+        // little and lean in towards it, falling off with distance.
+        let distance = CGFloat(index) - focus
+        // Only a card with another in front of it rises: the front card
+        // is already in full view, so lifting it would show nothing new.
+        // Its neighbours rise a touch with it, and stay put while the
+        // focus is on the front card.
+        let covered = min(max(rel, 0), 1)
+        let focusCovered = min(max(focus - scroll, 0), 1)
+        let lift = isOpen ? 63 * covered * focusCovered * exp(-distance * distance / 0.35) : 0
+        let pull = isOpen ? -distance * 0.45 * exp(-distance * distance / 1.5) : 0
+        return Print(item: item, isStanding: isOpen)
+            .modifier(DeckEffect(
+                openness: isOpen ? 1 : 0,
+                depth: rel - centre + pull,
+                lift: lift,
+                pileAngle: pose.angle,
+                pileOffset: CGSize(width: pose.x, height: pose.y)
+            ))
+            .opacity(isOpen ? deckOpacity : index < Self.poses.count ? 1 : 0)
+            .zIndex(Double(isOpen ? -rel : CGFloat(-index)))
+            .transition(.asymmetric(
+                insertion: .opacity
+                    .combined(with: .scale(scale: 1.12))
+                    .combined(with: .offset(y: -14)),
+                removal: .opacity.combined(with: .scale(scale: 0.9))
+            ))
+            .allowsHitTesting(false)
+    }
+}
+
+/// Places one print either in the flat, tilted pile or in the deck: cards
+/// standing in a row one behind another, like CDs on a shelf, seen from
+/// above and to the right through one shared camera. The row climbs away
+/// up and to the right and every card faces left, its right edge nearer.
+/// Every card is the same size and centred in the pile's frame, so applying the same camera to
+/// each gives them one vanishing point. `openness` and `depth` animate, so
+/// the pile lifts into the deck, and the deck scrolls, in one motion.
+private struct DeckEffect: GeometryEffect {
+    var openness: CGFloat
+    /// Steps behind the middle of the deck; negative is in front.
+    var depth: CGFloat
+    /// Raised out of the row, along the card's own plane.
+    var lift: CGFloat
+    var pileAngle: Double
+    var pileOffset: CGSize
+
+    /// How far behind the one in front each card stands.
+    private static let push: CGFloat = 44
+    /// The row turned so the cards face left…
+    private static let turn: CGFloat = -26 * .pi / 180
+    /// …and looked down on, so it climbs as it recedes.
+    private static let pitch: CGFloat = -22 * .pi / 180
+    /// Far enough that the near edge is only a touch taller than the far
+    /// one: a long lens, not a wide one.
+    private static let cameraDistance: CGFloat = 1000
+    /// The row sits a little low in the frame, leaving headroom for a
+    /// raised card.
+    private static let drop: CGFloat = 26
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(openness, depth), lift) }
+        set { openness = newValue.first.first; depth = newValue.first.second; lift = newValue.second }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let open = openness
+        let shut = 1 - open
+        let x = pileOffset.width * shut
+        let y = pileOffset.height * shut - lift
+        let z = -depth * Self.push * open
+
+        var transform = CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0)
+        transform = CATransform3DConcat(transform, CATransform3DMakeRotation(CGFloat(pileAngle) * .pi / 180 * shut, 0, 0, 1))
+        transform = CATransform3DConcat(transform, CATransform3DMakeTranslation(x, y, z))
+        transform = CATransform3DConcat(transform, CATransform3DMakeRotation(Self.turn * open, 0, 1, 0))
+        transform = CATransform3DConcat(transform, CATransform3DMakeRotation(Self.pitch * open, 1, 0, 0))
+        var camera = CATransform3DIdentity
+        camera.m34 = -1 / Self.cameraDistance
+        transform = CATransform3DConcat(transform, camera)
+        transform = CATransform3DConcat(transform, CATransform3DMakeTranslation(size.width / 2, size.height / 2 + Self.drop * open, 0))
+        return ProjectionTransform(transform)
+    }
+}
+
+/// One capture as a print: a same-size card cropped to its top, with a
+/// white edge.
+private struct Print: View {
+    let item: CaptureLibraryItem
+    var isStanding = false
+
+    var body: some View {
+        let border: CGFloat = 3
+        let radius = Radius.nested(inner: Radius.thumbnail, padding: border)
+        CaptureLibraryThumbnail(item: item, fills: true)
+            // In the deck a card is nearly square, like a CD case: once the
+            // turn narrows it, it still reads as a screenshot, not a strip.
+            .frame(width: isStanding ? 136 : 150, height: isStanding ? 120 : 108)
+            .clipShape(.rect(cornerRadius: Radius.thumbnail, style: .continuous))
+            .padding(border)
+            .background(.white, in: .rect(cornerRadius: radius, style: .continuous))
+            .hairline(radius: radius, opacity: 0.08)
+            // A contact edge and a short, faint drop: enough to lift each
+            // print off the one below without a grey halo around the pile.
+            .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
+            .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
     }
 }
