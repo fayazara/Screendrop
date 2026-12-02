@@ -8,8 +8,10 @@
 //  appear in the preview and export.
 //
 //  Only special keys (Tab, Esc, arrows, F-keys, …) and modifier shortcuts
-//  (⌘C, ⌃⌥→, …) are recorded. Plain typing - including shifted letters -
-//  never lands in the sidecar.
+//  (⌘C, ⌃⌥→, …) are recorded as chords. Plain typing - including shifted
+//  letters - never lands in the sidecar as text: every press is kept only
+//  as its timing and kind (key, space, return, delete, modifier), which is
+//  all Studio's typing sounds need.
 //
 
 import AppKit
@@ -29,6 +31,11 @@ final class RecordingKeystrokeRecorder {
     }
 
     private var events: [CapturedKeystroke] = []
+    /// Press timing for typing sounds, on the host clock; `hold` is filled
+    /// in when the key comes back up.
+    private var presses: [RecordingKeyPress] = []
+    /// The press each held key started, by key code.
+    private var heldPresses: [UInt16: Int] = [:]
     private var pauseStartedUptime: TimeInterval?
     private var pauseIntervals: [PauseInterval] = []
     private var isCapturing = false
@@ -47,6 +54,8 @@ final class RecordingKeystrokeRecorder {
     func start() {
         stop()
         events = []
+        presses = []
+        heldPresses = [:]
         pauseStartedUptime = nil
         pauseIntervals = []
         lastModifierFlags = []
@@ -60,7 +69,7 @@ final class RecordingKeystrokeRecorder {
         }
         installEventTap()
 
-        let mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged]
+        let mask: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             self?.handle(event)
         }
@@ -93,6 +102,7 @@ final class RecordingKeystrokeRecorder {
         localMonitor = nil
         lastModifierFlags = []
         lastProcessedEventTimes = [:]
+        heldPresses = [:]
     }
 
     func pause() {
@@ -135,6 +145,31 @@ final class RecordingKeystrokeRecorder {
         }
 
         events = []
+        return mapped
+    }
+
+    /// Key press timing on the written movie timeline, for typing sounds.
+    /// Call after `finish`, which it shares the pause bookkeeping with.
+    func finishPresses(sessionStartUptime: TimeInterval, duration: TimeInterval) -> [RecordingKeyPress] {
+        var completedPauses = pauseIntervals
+        if let pauseStartedUptime {
+            completedPauses.append(PauseInterval(
+                start: pauseStartedUptime,
+                end: ProcessInfo.processInfo.systemUptime
+            ))
+        }
+        let mapped = presses.compactMap { press -> RecordingKeyPress? in
+            let precedingPauseDuration = completedPauses.reduce(0.0) { total, interval in
+                guard press.time > interval.start else { return total }
+                return total + max(0, min(press.time, interval.end) - interval.start)
+            }
+            let time = press.time - sessionStartUptime - precedingPauseDuration
+            guard time >= 0, time <= duration else { return nil }
+            return RecordingKeyPress(time: time, hold: press.hold, kind: press.kind)
+        }
+
+        presses = []
+        heldPresses = [:]
         pauseIntervals = []
         pauseStartedUptime = nil
         return mapped
@@ -146,6 +181,7 @@ final class RecordingKeystrokeRecorder {
     /// few other keys NSEvent's global monitor doesn't reliably deliver.
     private func installEventTap() {
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
 
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
@@ -210,14 +246,30 @@ final class RecordingKeystrokeRecorder {
             let changedFlags = currentFlags.symmetricDifference(lastModifierFlags)
             lastModifierFlags = currentFlags
 
+            if let flag = Self.modifierFlag(for: event.keyCode) {
+                if flag == .capsLock {
+                    // Caps Lock reports a toggle, not a press and release.
+                    pressDown(keyCode: event.keyCode, kind: .modifier, uptime: uptime)
+                    pressUp(keyCode: event.keyCode, uptime: uptime + 0.09)
+                } else if currentFlags.contains(flag) {
+                    pressDown(keyCode: event.keyCode, kind: .modifier, uptime: uptime)
+                } else {
+                    pressUp(keyCode: event.keyCode, uptime: uptime)
+                }
+            }
+
             // Caps Lock toggles in/out - record the toggle as its own event.
             if changedFlags.contains(.capsLock) {
                 record(modifiers: [], key: "⇪", uptime: uptime)
             }
 
+        case .keyUp:
+            pressUp(keyCode: event.keyCode, uptime: uptime)
+
         case .keyDown:
             // Skip auto-repeats so a held key doesn't spam the timeline.
             guard !event.isARepeat else { return }
+            pressDown(keyCode: event.keyCode, kind: Self.pressKind(for: event.keyCode), uptime: uptime)
 
             let modifiers = Self.effectiveModifiers(
                 rawFlags: event.modifierFlags,
@@ -263,7 +315,57 @@ final class RecordingKeystrokeRecorder {
         }
     }
 
+    private func pressDown(keyCode: UInt16, kind: RecordingKeyPress.Kind, uptime: TimeInterval) {
+        guard pauseStartedUptime == nil else { return }
+        // A down with no up seen (the release went to a secure field, say)
+        // still gets a natural release rather than none.
+        if let open = heldPresses[keyCode], presses.indices.contains(open), presses[open].hold == nil {
+            presses[open].hold = min(max(uptime - presses[open].time, 0.02), 0.12)
+        }
+        presses.append(RecordingKeyPress(time: uptime, kind: kind))
+        heldPresses[keyCode] = presses.count - 1
+        if presses.count > Self.maximumPresses {
+            let overflow = presses.count - Self.maximumPresses
+            presses.removeFirst(overflow)
+            heldPresses = heldPresses.compactMapValues { $0 >= overflow ? $0 - overflow : nil }
+        }
+    }
+
+    private func pressUp(keyCode: UInt16, uptime: TimeInterval) {
+        guard let index = heldPresses.removeValue(forKey: keyCode),
+              presses.indices.contains(index),
+              presses[index].hold == nil else { return }
+        presses[index].hold = max(0, uptime - presses[index].time)
+    }
+
+    /// About eight hours of steady typing.
+    private static let maximumPresses = 150_000
+
     // MARK: - Key identification
+
+    /// The big stabilized keys sound different from the letters around
+    /// them; everything else is just a key.
+    static func pressKind(for keyCode: UInt16) -> RecordingKeyPress.Kind {
+        switch keyCode {
+        case 49: .space
+        case 36, 76: .returnKey
+        case 51, 117: .delete
+        default: .key
+        }
+    }
+
+    /// The modifier a key code is, for telling a modifier's press from its
+    /// release in a flags change.
+    static func modifierFlag(for keyCode: UInt16) -> NSEvent.ModifierFlags? {
+        switch keyCode {
+        case 56, 60: .shift
+        case 55, 54: .command
+        case 58, 61: .option
+        case 59, 62: .control
+        case 57: .capsLock
+        default: nil
+        }
+    }
 
     private static let trackedModifierMask: NSEvent.ModifierFlags = [
         .command, .shift, .option, .control, .function, .capsLock

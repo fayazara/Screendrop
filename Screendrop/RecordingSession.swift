@@ -335,6 +335,10 @@ nonisolated struct PointerCaptureFile: Codable, Sendable, Equatable {
     var travel: [PointerTravelSample] = []
     var presses: [PointerPressEvent] = []
     var keystrokes: [RecordingKeystrokeEvent] = []
+    /// Every key press, typing included, as timing alone: when it went
+    /// down, how long it was held and what kind of key it was. Never which
+    /// key. Drives Studio's typing sounds.
+    var keyPresses: [RecordingKeyPress] = []
     var artwork: [PointerArtwork] = []
     /// Prevents deterministic cleanup from being applied repeatedly when the
     /// same sidecar passes through Studio, flattening, and export builders.
@@ -352,6 +356,52 @@ nonisolated struct RecordingKeystrokeEvent: Codable, Sendable, Equatable {
     var modifiers: [String] = []
     /// The trigger key's label, e.g. "K", "⇥", "esc".
     var key: String
+}
+
+/// One key press, recorded for its sound and nothing else: the key itself
+/// is never stored, only whether it is an ordinary key or one of the big
+/// stabilized ones that sound different.
+nonisolated struct RecordingKeyPress: Codable, Sendable, Hashable {
+    enum Kind: String, Codable, Sendable {
+        case key
+        case space
+        case returnKey = "return"
+        case delete
+        case modifier
+    }
+
+    /// Seconds on the screen movie timeline.
+    var time: TimeInterval
+    /// Seconds until the key came back up; nil when the release was never
+    /// seen (the recording stopped while it was held).
+    var hold: TimeInterval?
+    var kind: Kind = .key
+
+    private enum CodingKeys: String, CodingKey {
+        case time, hold, kind
+    }
+
+    init(time: TimeInterval, hold: TimeInterval? = nil, kind: Kind = .key) {
+        self.time = time
+        self.hold = hold
+        self.kind = kind
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        time = try container.decode(TimeInterval.self, forKey: .time)
+        hold = try container.decodeIfPresent(TimeInterval.self, forKey: .hold)
+        // A kind a later version adds still decodes, as an ordinary key.
+        kind = (try? container.decodeIfPresent(String.self, forKey: .kind))
+            .flatMap { $0.flatMap(Kind.init(rawValue:)) } ?? .key
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(time, forKey: .time)
+        try container.encodeIfPresent(hold, forKey: .hold)
+        try container.encode(kind.rawValue, forKey: .kind)
+    }
 }
 
 nonisolated struct PointerTravelSample: Codable, Sendable, Equatable {
@@ -418,6 +468,7 @@ extension PointerCaptureFile {
         case travel
         case presses
         case keystrokes
+        case keyPresses
         case artwork
         case isSanitized
     }
@@ -431,6 +482,11 @@ extension PointerCaptureFile {
             [RecordingKeystrokeEvent].self,
             forKey: .keystrokes
         ) ?? []
+        // One unreadable press must not cost the whole input timeline.
+        keyPresses = (try? container.decodeIfPresent(
+            [RecordingKeyPress].self,
+            forKey: .keyPresses
+        )) ?? []
         artwork = try container.decodeIfPresent(
             [PointerArtwork].self,
             forKey: .artwork
@@ -444,6 +500,9 @@ extension PointerCaptureFile {
         try container.encode(travel, forKey: .travel)
         try container.encode(presses, forKey: .presses)
         try container.encode(keystrokes, forKey: .keystrokes)
+        if !keyPresses.isEmpty {
+            try container.encode(keyPresses, forKey: .keyPresses)
+        }
         try container.encode(artwork, forKey: .artwork)
         try container.encode(isSanitized, forKey: .isSanitized)
     }

@@ -117,6 +117,11 @@ nonisolated enum PointerStreamSanitizer {
         sanitized.travel = sanitizedTravel
         sanitized.presses = sanitizedPresses
         sanitized.keystrokes = sanitizedKeystrokes(capture.keystrokes)
+        sanitized.keyPresses = capture.keyPresses.compactMap { press -> RecordingKeyPress? in
+            guard press.time.isFinite else { return nil }
+            let hold = press.hold.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            return RecordingKeyPress(time: max(0, press.time), hold: hold, kind: press.kind)
+        }.sorted { $0.time < $1.time }
         sanitized.artwork = artwork
         sanitized.isSanitized = true
         return buildStream(from: sanitized)

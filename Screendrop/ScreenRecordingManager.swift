@@ -405,6 +405,10 @@ final class ScreenRecordingManager {
                     sessionStartUptime: sessionStart,
                     duration: result.duration
                 )
+                capture.keyPresses = keystrokeRecorder.finishPresses(
+                    sessionStartUptime: sessionStart,
+                    duration: result.duration
+                )
                 do {
                     try session.writePointerCapture(capture)
                 } catch {
