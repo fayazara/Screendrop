@@ -27,6 +27,34 @@
     -->
 
     <item>
+      <title>Version 0.40.4</title>
+      <sparkle:version>47</sparkle:version>
+      <sparkle:shortVersionString>0.40.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 02 Dec 2026 07:17:27 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.40.4</h2>
+        <ul>
+          <li>Studio: smoother playback and timeline scrubbing on long recordings with many clips or a long transcript</li>
+          <li>Studio: a drag interrupted by a menu or window change no longer leaves the timeline stuck mid-drag</li>
+          <li>Studio: an older export, share or transcription finishing late can no longer overwrite newer results</li>
+          <li>Recording: stopping while the camera is still starting now stops the camera too, and a failed camera take no longer saves an empty movie</li>
+          <li>Recording: recovery at launch no longer picks up the recording that is still in progress</li>
+          <li>Library: a damaged history file no longer hides your captures; unreadable entries are skipped and the file is backed up to history.json.corrupt</li>
+          <li>Library: loading history no longer pauses the app</li>
+          <li>MCP: more reliable connections for AI agents</li>
+          <li>Smaller app bundle</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.40.4/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="AZCKrEh5RWdJ+XdIrbE31U1f5wAew4wNQ6suj1ZyzPzw13jVYn+9tSAnUerOyd6SyNBuHWs7D7E9L1ap+MCSAQ=="
+        length="10287791"
+      />
+    </item>
+
+    <item>
       <title>Version 0.40.3</title>
       <sparkle:version>46</sparkle:version>
       <sparkle:shortVersionString>0.40.3</sparkle:shortVersionString>
