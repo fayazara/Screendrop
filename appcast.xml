@@ -27,6 +27,30 @@
     -->
 
     <item>
+      <title>Version 0.41.0</title>
+      <sparkle:version>48</sparkle:version>
+      <sparkle:shortVersionString>0.41.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 02 Dec 2026 07:56:56 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.41.0</h2>
+        <ul>
+          <li>Typing and click sounds in Studio: turn on Sounds in the inspector to add natural keyboard and mouse sounds to your recordings</li>
+          <li>Four keyboards and four mice to pick from, each previewed as you choose it</li>
+          <li>Keys land harder when you type slowly and lighter in fast runs, and never repeat the same take twice in a row</li>
+          <li>Sped-up clips keep real-sounding typing at a natural pace instead of chipmunk-fast clicks</li>
+          <li>New recordings keep the timing of all your typing (never which keys) so every keystroke can be heard</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.41.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="mlY7p+EXZT2Nukt6mAgcd+WYYaLiCmKzMBHDPVDA+jtyo2i5hZO1l6zGD3xjERFqrwOsz09oNtgJJwgW8jWqCQ=="
+        length="11450214"
+      />
+    </item>
+
+    <item>
       <title>Version 0.40.4</title>
       <sparkle:version>47</sparkle:version>
       <sparkle:shortVersionString>0.40.4</sparkle:shortVersionString>
