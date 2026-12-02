@@ -11,6 +11,7 @@
 //
 
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -2023,9 +2024,10 @@ private struct StudioCursorStylePicker: View {
             for inverted in [false, true] {
                 let artwork = style.shape?.artwork(inverted: inverted) ?? PointerArtworkCapture.defaultArtwork()
                 if let artwork, let image = NSImage(data: artwork.imageData) {
+                    let size = CGSize(width: artwork.referenceSize.width, height: artwork.referenceSize.height)
                     previews[PreviewKey(style: style, inverted: inverted)] = Preview(
-                        image: image,
-                        size: CGSize(width: artwork.referenceSize.width, height: artwork.referenceSize.height),
+                        image: downsampled(artwork.imageData, toPoints: size) ?? image,
+                        size: size,
                         glyph: opaqueBounds(of: image)
                     )
                 }
@@ -2041,7 +2043,7 @@ private struct StudioCursorStylePicker: View {
             onTap: { selection = $0 },
             label: { style in
                 preview(style)
-                    .frame(width: 26, height: 26)
+                    .frame(width: Self.tileSide, height: Self.tileSide)
                     .help(style.title)
                     .accessibilityLabel(style.title)
             }
@@ -2087,6 +2089,24 @@ private struct StudioCursorStylePicker: View {
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+
+    /// The tiles show each pointer at about a twentieth of its artwork's
+    /// pixels. Shrunk that far on the fly the edges come out jagged and
+    /// broken, so each is resampled once, smoothly, to its tile size.
+    private static let tileSide: CGFloat = 26
+
+    private static func downsampled(_ data: Data, toPoints size: CGSize) -> NSImage? {
+        let points = CGSize(width: size.width * tileSide / 40, height: size.height * tileSide / 40)
+        let pixels = max(points.width, points.height) * 3
+        guard pixels >= 1,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(pixels.rounded(.up)),
+                kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: points)
     }
 
     private static func opaqueBounds(of image: NSImage) -> CGRect {
