@@ -29,8 +29,7 @@ struct CaptureLibraryInspector: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if items.count == 1, let item = items.first {
                             header(item)
-                            InspectorGroupBreak()
-                            information(item)
+                            details(item)
                             recognizedText(item)
                             similarCaptures(item)
                         } else {
@@ -38,7 +37,9 @@ struct CaptureLibraryInspector: View {
                         }
                     }
                     .padding(.top, InspectorMetrics.horizontalPadding)
+                    .padding(.bottom, Space.l)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.inspectorUsesListHeaders, true)
                 }
                 .scrollEdgeEffectSoftIfAvailable()
                 .transition(.opacity)
@@ -92,121 +93,77 @@ struct CaptureLibraryInspector: View {
 
     private func header(_ item: CaptureLibraryItem) -> some View {
         VStack(alignment: .leading, spacing: Space.l) {
-            Button { model.perform(.preview) } label: {
-                CaptureLibraryThumbnail(item: item)
-                    .aspectRatio(1.45, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
-                    .hairline(radius: Radius.card)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: item.isVideo ? "play.fill" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Palette.label)
-                            .frame(width: 28, height: 28)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .padding(Space.m)
-                    }
-            }
-            .buttonStyle(.plain)
-            .disabled(model.isBusy)
-            .accessibilityLabel("Quick Look \(item.name)")
-            .help("Quick Look (Space)")
-
+            preview(item)
             titleBlock(item)
-
-            if let source = item.source {
-                sourceCard(source)
-            }
         }
         .padding(.horizontal, InspectorMetrics.horizontalPadding)
     }
 
+    /// The capture at its own shape, centred, so a tall capture reads as
+    /// tall instead of being letterboxed in a wide card.
+    private func preview(_ item: CaptureLibraryItem) -> some View {
+        let aspect = item.pixelWidth > 0 && item.pixelHeight > 0
+            ? min(max(CGFloat(item.pixelWidth) / CGFloat(item.pixelHeight), 0.5), 2.4)
+            : 1.45
+        return Button { model.perform(.preview) } label: {
+            CaptureLibraryThumbnail(item: item)
+                .aspectRatio(aspect, contentMode: .fit)
+                .clipShape(.rect(cornerRadius: Radius.thumbnail, style: .continuous))
+                .hairline(radius: Radius.thumbnail)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: item.isVideo ? "play.fill" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Palette.label)
+                        .frame(width: 28, height: 28)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .padding(Space.m)
+                }
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: 220)
+        .padding(.vertical, Space.xs)
+        .disabled(model.isBusy)
+        .accessibilityLabel("Quick Look \(item.name)")
+        .help("Quick Look (Space)")
+    }
+
     /// The capture's name, or the model's title while the name is still the
-    /// default file name, then its tags and keywords.
+    /// default file name, then its keywords as quiet search chips.
     private func titleBlock(_ item: CaptureLibraryItem) -> some View {
         let analysis = index.analyses[item.id]
         let hasDefaultName = item.name == item.fileURL.lastPathComponent || item.name.hasPrefix("Screendrop_")
         let headline = (hasDefaultName ? analysis?.title : nil) ?? item.name
         let secondary = headline == item.name ? analysis?.title : item.name
-        return VStack(alignment: .leading, spacing: Space.s) {
+        let keywords = analysis?.keywords ?? []
+        return VStack(alignment: .leading, spacing: Space.xs) {
             Text(headline)
-                .font(.dsTitle)
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Palette.label)
-                .lineLimit(3)
+                .lineLimit(2)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
                 .help(headline == item.name ? "" : "Described on this Mac by Apple Intelligence")
             if let secondary {
                 Text(secondary)
                     .font(.dsCaption)
-                    .foregroundStyle(Palette.secondaryLabel)
+                    .foregroundStyle(Palette.tertiaryLabel)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
             }
-            LibraryFlowLayout(spacing: Space.s) {
-                if let category = analysis?.category, category != .other {
-                    Button { show(.category(category)) } label: {
-                        Tag(text: category.title, systemImage: category.symbol)
+            if !keywords.isEmpty {
+                LibraryFlowLayout(spacing: Space.xs) {
+                    ForEach(keywords, id: \.self) { keyword in
+                        Button { model.searchText = keyword } label: {
+                            Tag(text: keyword)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Search for “\(keyword)”")
                     }
-                    .buttonStyle(.plain)
-                    .help("Show all \(category.title)")
                 }
-                if item.isVideo {
-                    Tag(text: item.kindTitle, systemImage: "film")
-                }
-                if item.hasDraft {
-                    Tag(text: "Unsaved Edits", systemImage: "circle.lefthalf.filled", tint: Palette.warning)
-                } else if item.hasEdits {
-                    Tag(text: "Edited", systemImage: "slider.horizontal.3")
-                }
-                if item.cloudURL != nil {
-                    Tag(text: "Shared", systemImage: "link")
-                }
-                ForEach(analysis?.keywords ?? [], id: \.self) { keyword in
-                    Button { model.searchText = keyword } label: {
-                        Tag(text: keyword)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Search for “\(keyword)”")
-                }
+                .padding(.top, Space.s)
             }
-            .padding(.top, Space.xxs)
         }
-    }
-
-    /// Where the capture came from: the app, and the window it showed.
-    /// Choosing it lists every capture from that app.
-    private func sourceCard(_ source: CaptureSource) -> some View {
-        let iconSize: CGFloat = 28
-        let padding: CGFloat = 10
-        return Button { show(.app(source.appKey)) } label: {
-            HStack(spacing: Space.m + 2) {
-                Image(nsImage: LibraryAppIcons.icon(for: source.bundleIdentifier))
-                    .resizable()
-                    .frame(width: iconSize, height: iconSize)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(source.appName)
-                        .font(.dsHeadline)
-                        .foregroundStyle(Palette.label)
-                    if let window = source.windowTitle {
-                        Text(window)
-                            .font(.dsCaption)
-                            .foregroundStyle(Palette.secondaryLabel)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Palette.tertiaryLabel)
-            }
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.fill, in: RoundedRectangle(cornerRadius: Radius.nested(inner: Radius.tile, padding: padding), style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show all captures from \(source.appName)")
     }
 
     private func show(_ scope: CaptureLibraryScope) {
@@ -214,19 +171,76 @@ struct CaptureLibraryInspector: View {
         model.scope = scope
     }
 
-    private func information(_ item: CaptureLibraryItem) -> some View {
-        InspectorSection("Information") {
-            VStack(spacing: InspectorMetrics.rowSpacing) {
-                detailRow("Dimensions", value: item.dimensions)
-                if item.isVideo { detailRow("Duration", value: item.durationText) }
-                detailRow("Size on disk", value: sizeText)
-                detailRow("Created", value: item.createdAt.formatted(date: .abbreviated, time: .shortened))
-                // Only when it differs from Created at the shown precision.
-                if item.modifiedAt.timeIntervalSince(item.createdAt) >= 60 {
-                    detailRow("Modified", value: item.modifiedAt.formatted(date: .abbreviated, time: .shortened))
+    /// Everything about the capture as one ruled list: label on the left,
+    /// value on the right. Rows that lead somewhere end in a chevron.
+    private func details(_ item: CaptureLibraryItem) -> some View {
+        let category = index.analyses[item.id]?.category
+        return DetailList {
+            if let source = item.source {
+                DetailRow("App") {
+                    Button { show(.app(source.appKey)) } label: {
+                        HStack(spacing: 5) {
+                            Image(nsImage: LibraryAppIcons.icon(for: source.bundleIdentifier))
+                                .resizable()
+                                .frame(width: 14, height: 14)
+                            Text(source.appName).lineLimit(1)
+                            chevron
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(source.windowTitle.map { "\($0)\nShow all captures from \(source.appName)" }
+                        ?? "Show all captures from \(source.appName)")
                 }
             }
+            if let category, category != .other {
+                DetailRow("Category") {
+                    Button { show(.category(category)) } label: {
+                        HStack(spacing: 5) {
+                            Text(category.title)
+                            chevron
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show all \(category.title)")
+                }
+            }
+            DetailRow("Kind", value: item.kindTitle)
+            if let status = status(item) {
+                DetailRow("Status") {
+                    HStack(spacing: 5) {
+                        if item.hasDraft { StatusDot(color: Palette.warning) }
+                        Text(status)
+                    }
+                }
+            }
+            DetailRow("Dimensions", value: item.dimensions)
+            if item.isVideo { DetailRow("Duration", value: item.durationText) }
+            DetailRow("Size", value: sizeText)
+            DetailRow("Created", value: item.createdAt.formatted(date: .abbreviated, time: .shortened))
+            // Only when it differs from Created at the shown precision.
+            if item.modifiedAt.timeIntervalSince(item.createdAt) >= 60 {
+                DetailRow("Modified", value: item.modifiedAt.formatted(date: .abbreviated, time: .shortened))
+            }
         }
+        .padding(.horizontal, InspectorMetrics.horizontalPadding)
+        .padding(.top, Space.xl)
+        .padding(.bottom, Space.s)
+    }
+
+    private func status(_ item: CaptureLibraryItem) -> String? {
+        let parts = [
+            item.hasDraft ? "Unsaved Edits" : item.hasEdits ? "Edited" : nil,
+            item.cloudURL != nil ? "Shared" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(Palette.tertiaryLabel)
     }
 
     /// The text Vision read in the capture, as paragraphs. While searching,
@@ -236,7 +250,7 @@ struct CaptureLibraryInspector: View {
         if let analysis = index.analyses[item.id], analysis.version == CaptureAnalysis.currentVersion {
             let paragraphs = orderedParagraphs(analysis)
             if !paragraphs.isEmpty {
-                let preview = 6
+                let preview = 4
                 InspectorSection("Text") {
                     InspectorIconButton(systemName: "doc.on.doc", help: "Copy Text") {
                         NSPasteboard.general.clearContents()
@@ -248,7 +262,7 @@ struct CaptureLibraryInspector: View {
                             Text(highlighted(paragraph))
                                 // Only code keeps its line breaks.
                                 .font(paragraph.contains("\n") ? .system(size: 11, design: .monospaced) : .dsCallout)
-                                .foregroundStyle(Palette.label)
+                                .foregroundStyle(Palette.secondaryLabel)
                                 .lineSpacing(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -358,31 +372,13 @@ struct CaptureLibraryInspector: View {
             }
             .padding(.horizontal, InspectorMetrics.horizontalPadding)
 
-            InspectorGroupBreak()
-
-            InspectorSection("Selection") {
-                VStack(spacing: InspectorMetrics.rowSpacing) {
-                    detailRow("Screenshots", value: "\(items.filter { !$0.isVideo }.count)")
-                    detailRow("Recordings", value: "\(items.filter(\.isVideo).count)")
-                    detailRow("Size on disk", value: sizeText)
-                }
+            DetailList {
+                DetailRow("Screenshots", value: "\(items.filter { !$0.isVideo }.count)")
+                DetailRow("Recordings", value: "\(items.filter(\.isVideo).count)")
+                DetailRow("Size", value: sizeText)
             }
-        }
-    }
-
-    private func detailRow(_ title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-                .font(.inspectorLabel)
-                .foregroundStyle(Palette.secondaryLabel)
-                .fixedSize(horizontal: true, vertical: false)
-            Spacer(minLength: 0)
-            Text(value)
-                .font(.inspectorValue)
-                .foregroundStyle(Palette.label)
-                .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
-                .contentTransition(.numericText())
+            .padding(.horizontal, InspectorMetrics.horizontalPadding)
+            .padding(.top, Space.xl)
         }
     }
 
@@ -529,5 +525,57 @@ struct LibraryFlowLayout: Layout {
             }
         }
         return rows
+    }
+}
+
+
+/// A ruled list of label/value rows, hairlines above and below each row,
+/// like a Finder info pane.
+private struct DetailList<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+        }
+        .overlay(alignment: .top) { Palette.hairline.frame(height: 0.5) }
+    }
+}
+
+private struct DetailRow<Value: View>: View {
+    let title: String
+    @ViewBuilder var value: Value
+
+    init(_ title: String, @ViewBuilder value: () -> Value) {
+        self.title = title
+        self.value = value()
+    }
+
+    var body: some View {
+        HStack(spacing: Space.l) {
+            Text(title)
+                .foregroundStyle(Palette.secondaryLabel)
+                .fixedSize()
+            Spacer(minLength: 0)
+            value
+                .foregroundStyle(Palette.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(.dsCallout)
+        .frame(minHeight: 30)
+        .overlay(alignment: .bottom) { Palette.hairline.frame(height: 0.5) }
+    }
+}
+
+extension DetailRow where Value == AnyView {
+    init(_ title: String, value: String) {
+        self.init(title) {
+            AnyView(
+                Text(value)
+                    .textSelection(.enabled)
+                    .contentTransition(.numericText())
+            )
+        }
     }
 }
