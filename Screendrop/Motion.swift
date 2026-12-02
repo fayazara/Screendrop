@@ -31,9 +31,10 @@ extension Animation {
     /// label swaps.
     static let morphQuick = Animation.spring(duration: 0.22, bounce: 0.08)
 
-    /// Folding a list section open or closed: smooth, with no overshoot. A
-    /// bounce on a panel's height reads as the whole list wobbling.
-    static let fold = Animation.smooth(duration: 0.26)
+    /// Folding a list section open or closed: quick and smooth, with no
+    /// overshoot. A bounce on a panel's height reads as the whole list
+    /// wobbling; a slow one reads as the app being slow.
+    static let fold = Animation.smooth(duration: 0.18)
 
     /// A whole panel or card travelling across the window or through the
     /// screen edge. Overshoot grows with distance, so these have none.
