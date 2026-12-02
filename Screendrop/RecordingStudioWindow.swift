@@ -731,6 +731,14 @@ private struct StudioCanvasComposition: View {
                 y: (0.5 - state.anchor.y) * state.magnification * layout.contentFillSize.height
             )
             .frame(width: layout.cardRect.width, height: layout.cardRect.height)
+            .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius, style: .continuous))
+            .shadow(
+                color: .black.opacity((model.previewBackground ?? model.style.background) == .none ? 0 : 0.55 * model.style.shadow),
+                radius: min(canvasSize.width, canvasSize.height) * 0.045 * model.style.shadow,
+                y: min(canvasSize.width, canvasSize.height) * 0.016 * model.style.shadow
+            )
+            // Above the card and outside its clip and shadow, so a pointer
+            // near the edge hangs over onto the background.
             .overlay {
                 if let pointer = model.pointerFrame(at: time) {
                     StudioCursorOverlay(
@@ -740,11 +748,12 @@ private struct StudioCanvasComposition: View {
                         cardSize: layout.cardRect.size,
                         contentSize: layout.contentFillSize,
                         cursorScale: model.style.cursorScale,
-                        showsClickEffect: model.showsPressEffects
+                        showsClickEffect: model.showsPressEffects,
+                        cardCornerRadius: layout.cardCornerRadius
                     )
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius, style: .continuous))
+            // Card-space chrome sits over the pointer, as in the export.
             .overlay {
                 if let caption = model.keystrokeCaption(at: time) {
                     StudioKeystrokeCaptionView(
@@ -763,11 +772,6 @@ private struct StudioCanvasComposition: View {
                     )
                 }
             }
-            .shadow(
-                color: .black.opacity((model.previewBackground ?? model.style.background) == .none ? 0 : 0.55 * model.style.shadow),
-                radius: min(canvasSize.width, canvasSize.height) * 0.045 * model.style.shadow,
-                y: min(canvasSize.width, canvasSize.height) * 0.016 * model.style.shadow
-            )
             .position(x: layout.cardRect.midX, y: layout.cardRect.midY)
     }
 
@@ -982,6 +986,19 @@ private struct VideoCropOverlay: View {
 
 /// Recorded pointer artwork, placed through the same viewport transform the
 /// video card uses (see RecordingPointerTimeline for why it is reconstructed).
+/// The card's rounded shape when the pointer must be clipped to it, and
+/// otherwise room enough for it to hang well past every edge.
+private struct StudioCursorClip: Shape {
+    let clips: Bool
+    let cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        clips
+            ? RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect)
+            : Path(rect.insetBy(dx: -max(rect.width, rect.height), dy: -max(rect.width, rect.height)))
+    }
+}
+
 private struct StudioCursorOverlay: View {
     let pointer: PointerFrame
     let artwork: PointerArtwork?
@@ -992,6 +1009,7 @@ private struct StudioCursorOverlay: View {
     var contentSize: CGSize?
     let cursorScale: CGFloat
     let showsClickEffect: Bool
+    var cardCornerRadius: CGFloat = 0
 
     var body: some View {
         let content = contentSize ?? cardSize
@@ -999,6 +1017,10 @@ private struct StudioCursorOverlay: View {
             x: cardSize.width / 2 + content.width * state.magnification * (pointer.location.x - state.anchor.x),
             y: cardSize.height / 2 + content.height * state.magnification * (pointer.location.y - state.anchor.y)
         )
+        let card = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+        // Overflows the card while the tip is on the screen; a zoom that
+        // leaves the tip outside clips it to the card like the pixels.
+        let tipIsOnCard = card.path(in: CGRect(origin: .zero, size: cardSize)).contains(tip)
 
         ZStack(alignment: .topLeading) {
             if showsClickEffect, let press = pointer.press {
@@ -1072,6 +1094,7 @@ private struct StudioCursorOverlay: View {
             }
         }
         .frame(width: cardSize.width, height: cardSize.height)
+        .clipShape(StudioCursorClip(clips: !tipIsOnCard, cornerRadius: cardCornerRadius))
         .allowsHitTesting(false)
     }
 }

@@ -2005,10 +2005,12 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             )
         }
 
-        // The pointer is clipped to the rounded card like the screen pixels
-        // beneath it, but a full-canvas clip mask costs more than the whole
-        // draw. When everything drawn sits inside the card's corner-free
-        // interior the clip removes nothing, so skip it.
+        // While its tip is on the screen, the pointer may hang over the
+        // card's edge onto the background, as a real one hangs off the edge
+        // of a display. Once a zoom leaves the tip outside the card, it is
+        // clipped to the card like the screen pixels beneath it. A
+        // full-canvas clip mask costs more than the whole draw, so it is
+        // skipped whenever it would remove nothing.
         var bounds = CGRect.null
         if let pressGeometry {
             let reach = max(pressGeometry.effect.impactRadius, pressGeometry.effect.rippleRadius)
@@ -2025,13 +2027,15 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         let card = flipped(layout.cardRect)
         let radius = min(layout.cardCornerRadius, min(card.width, card.height) / 2)
         let paddedBounds = bounds.insetBy(dx: -2, dy: -2)
-        let needsClip = !card.insetBy(dx: radius, dy: 0).contains(paddedBounds)
+        let cardPath = roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius)
+        let needsClip = !cardPath.contains(tip)
+            && !card.insetBy(dx: radius, dy: 0).contains(paddedBounds)
             && !card.insetBy(dx: 0, dy: radius).contains(paddedBounds)
 
         context.saveGState()
         context.setAlpha(overlayOpacity)
         if needsClip {
-            context.addPath(roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius))
+            context.addPath(cardPath)
             context.clip()
         }
         if let pressGeometry {
