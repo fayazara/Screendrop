@@ -27,6 +27,31 @@
     -->
 
     <item>
+      <title>Version 0.41.1</title>
+      <sparkle:version>49</sparkle:version>
+      <sparkle:shortVersionString>0.41.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 02 Dec 2026 10:17:28 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.41.1</h2>
+        <ul>
+          <li>A calmer, cleaner inspector in Studio and the screenshot editor: styles open from one field, the cursor picker fits on one row, and sections fold quicker</li>
+          <li>Zooms hold steady while your hand settles on a click instead of shaking along with it</li>
+          <li>Custom pointers hang over the edge of the frame instead of being clipped</li>
+          <li>No more black flash in the preview when switching aspect ratios</li>
+          <li>Bolder, crisper custom pointer outlines</li>
+          <li>Zoom's audio device no longer shows up in the microphone picker</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.41.1/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="3U8S36+vPsM3FqkyGeN1psXcEaLCThCjIHD7N5y7nHrUtDL7S55QkkTCOTs2JVQb2J4//U3lDir94C7qsroxCA=="
+        length="11502834"
+      />
+    </item>
+
+    <item>
       <title>Version 0.41.0</title>
       <sparkle:version>48</sparkle:version>
       <sparkle:shortVersionString>0.41.0</sparkle:shortVersionString>
