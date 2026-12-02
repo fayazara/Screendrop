@@ -172,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         #if DEBUG
         if RecordingExportBenchmark.runIfRequested() { return }
+        if RecordingInputSoundsCheck.runIfRequested() { return }
         #endif
         HotkeyManager.shared.registerHotkeys()
         updaterManager.start()
