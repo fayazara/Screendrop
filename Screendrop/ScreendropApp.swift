@@ -49,6 +49,9 @@ struct ScreendropApp: App {
                 Button("Show Library") { CaptureLibraryModel.shared.show() }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
             }
+            CommandGroup(replacing: .help) {
+                Button("Welcome to Screendrop") { OnboardingWindowController.show() }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { SettingsWindowController.show(tab: .general) }
                     .keyboardShortcut(",", modifiers: .command)
@@ -199,6 +202,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Library. Login/service launches keep the existing quiet menu-bar mode.
         DispatchQueue.main.async { [weak self] in
             guard let self, !launchedInBackground, !self.openedFilesAtLaunch else { return }
+            // A fresh install opens on the welcome flow instead.
+            guard !OnboardingWindowController.showIfNeeded() else { return }
             CaptureLibraryModel.shared.show()
         }
     }

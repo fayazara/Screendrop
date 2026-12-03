@@ -565,3 +565,22 @@ extension ScreendropPreferences {
         return now
     }
 }
+
+extension ScreendropPreferences {
+    /// Set once the welcome flow is finished or closed. Installs that
+    /// already had captures when it shipped are marked done without seeing it.
+    static let onboardingCompletedKey = "onboardingCompleted"
+    /// The welcome step on screen, so a relaunch (macOS's "Quit & Reopen"
+    /// after granting Screen Recording) lands back where the user was.
+    static let onboardingStepKey = "onboardingStep"
+
+    static var onboardingCompleted: Bool {
+        get { UserDefaults.standard.bool(forKey: onboardingCompletedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: onboardingCompletedKey) }
+    }
+
+    static var onboardingStep: Int {
+        get { UserDefaults.standard.integer(forKey: onboardingStepKey) }
+        set { UserDefaults.standard.set(newValue, forKey: onboardingStepKey) }
+    }
+}
