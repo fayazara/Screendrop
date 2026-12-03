@@ -174,7 +174,7 @@ struct GeneralSettingsPane: View {
     }
 }
 
-private enum LaunchAtLoginStatus {
+enum LaunchAtLoginStatus {
     case disabled
     case enabled
     case requiresApproval
@@ -189,7 +189,7 @@ private enum LaunchAtLoginStatus {
 }
 
 @MainActor
-private enum LaunchAtLoginController {
+enum LaunchAtLoginController {
     static var status: LaunchAtLoginStatus {
         switch SMAppService.mainApp.status {
         case .enabled:
