@@ -198,7 +198,7 @@ extension AfterCaptureAction {
 @MainActor
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private static var shared: OnboardingWindowController?
-    static let size = NSSize(width: 540, height: 640)
+    static let size = NSSize(width: 540, height: 664)
 
     private let model = OnboardingModel()
     private var isFinishing = false
