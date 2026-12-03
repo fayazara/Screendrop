@@ -27,6 +27,32 @@
     -->
 
     <item>
+      <title>Version 0.42.0</title>
+      <sparkle:version>50</sparkle:version>
+      <sparkle:shortVersionString>0.42.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 03 Dec 2026 10:31:41 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.42.0</h2>
+        <ul>
+          <li>A short setup window for new installs: permissions, shortcuts you can try on the spot, and your after-capture defaults</li>
+          <li>The Library's selection is easier to see, with an inset ring and roomier grid</li>
+          <li>Selecting several captures piles them up like prints; hover to fan them out</li>
+          <li>A calmer Library inspector, laid out as a ruled list of details</li>
+          <li>Each global capture shortcut is announced as it fires</li>
+          <li>Recording corners now use Apple's continuous curve in the preview and the export alike</li>
+          <li>Fixed a thin dark line that could show along rounded recording corners</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.42.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="O6FqR0I/ksdXfA7Vf1gD9KdXbYfwWjXIvredzVbkSc/waMD5jhtwoUupguAveLQxwRBln+ZUJmOL1cBiID02Dg=="
+        length="11693037"
+      />
+    </item>
+
+    <item>
       <title>Version 0.41.1</title>
       <sparkle:version>49</sparkle:version>
       <sparkle:shortVersionString>0.41.1</sparkle:shortVersionString>
