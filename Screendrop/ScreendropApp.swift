@@ -18,6 +18,8 @@ enum ScreendropMain {
         if AgentRelay.isRequested {
             AgentRelay.run()
         }
+        // Before anything writes a preference this launch.
+        ScreendropPreferences.settleOnboardingForExistingInstall()
         ScreendropApp.main()
     }
 }

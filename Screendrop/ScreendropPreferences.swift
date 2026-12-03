@@ -583,4 +583,17 @@ extension ScreendropPreferences {
         get { UserDefaults.standard.integer(forKey: onboardingStepKey) }
         set { UserDefaults.standard.set(newValue, forKey: onboardingStepKey) }
     }
+
+    /// Decides once, at the very start of launch, whether this install
+    /// gets the welcome flow. Any preference saved by an earlier version
+    /// means an existing user, who skips it; a fresh install has none yet.
+    /// The answer is stored straight away, so the keys a first launch
+    /// writes don't make its relaunch look like an existing install.
+    static func settleOnboardingForExistingInstall() {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: onboardingCompletedKey) == nil else { return }
+        let domain = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0) } ?? [:]
+        let ownKeys: Set = [onboardingCompletedKey, onboardingStepKey]
+        onboardingCompleted = domain.keys.contains { !ownKeys.contains($0) }
+    }
 }
