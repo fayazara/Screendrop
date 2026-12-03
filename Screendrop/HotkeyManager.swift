@@ -122,8 +122,16 @@ final class HotkeyManager {
     }
     
     func handleHotKey(id: UInt32) {
-        CaptureHotkeyAction(hotKeyID: id)?.perform()
+        guard let action = CaptureHotkeyAction(hotKeyID: id) else { return }
+        NotificationCenter.default.post(name: .captureHotkeyDidFire, object: action.rawValue)
+        action.perform()
     }
+}
+
+extension Notification.Name {
+    /// Posted before a global capture shortcut runs; the object is the
+    /// action's raw value. The welcome window marks shortcuts as tried.
+    static let captureHotkeyDidFire = Notification.Name("ScreendropCaptureHotkeyDidFire")
 }
 
 // MARK: - Carbon Event Handler
