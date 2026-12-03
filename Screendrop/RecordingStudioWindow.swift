@@ -1569,6 +1569,10 @@ final class StudioPlayerContainerView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer = CALayer()
+        // No backing colour under the video. The card's rounded clip can be
+        // applied to the backing and the video separately, and two
+        // antialiased edges on one curve leave a dark line along it.
+        playerLayer.backgroundColor = nil
         playerLayer.frame = bounds
         layer?.addSublayer(playerLayer)
     }
