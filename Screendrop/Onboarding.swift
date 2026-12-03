@@ -2,8 +2,8 @@
 //  Onboarding.swift
 //  Screendrop
 //
-//  The welcome window a new install opens on: permissions, shortcuts and
-//  defaults, then the Library. The model persists the step, so the relaunch
+//  The welcome window a new install opens on: a title page, permissions,
+//  shortcuts and defaults, then the Library. The model persists the step, so the relaunch
 //  macOS asks for after Screen Recording is granted lands on the same page.
 //
 
@@ -11,6 +11,7 @@ import AppKit
 import SwiftUI
 
 enum OnboardingStep: Int, CaseIterable, Identifiable {
+    case welcome
     case permissions
     case shortcuts
     case defaults
@@ -43,7 +44,7 @@ final class OnboardingModel {
 
     init() {
         let stored = ScreendropPreferences.onboardingStep
-        step = OnboardingStep(rawValue: stored) ?? .permissions
+        step = OnboardingStep(rawValue: stored) ?? .welcome
         for action in Self.routeOrder {
             routes[action] = AfterCaptureActions.isEnabled(action, for: .screenshot)
         }

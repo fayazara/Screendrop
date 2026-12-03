@@ -32,11 +32,24 @@ struct OnboardingView: View {
 
 private struct OnboardingColumn: View {
     let model: OnboardingModel
+    @Namespace private var logoSpace
+
+    private static let logoHeight: CGFloat = 112
+    private static let badgeHeight: CGFloat = 30
 
     var body: some View {
+        let isWelcome = model.step == .welcome
         VStack(alignment: .leading, spacing: 0) {
-            StepTicks(step: model.step)
-                .padding(.bottom, 24)
+            HStack {
+                // Where the logo rests once the title page is behind us.
+                Color.clear
+                    .frame(width: OnboardingLogo.width(forHeight: Self.badgeHeight), height: Self.badgeHeight)
+                    .matchedGeometryEffect(id: "logo.badge", in: logoSpace)
+                Spacer()
+                StepTicks(step: model.step)
+                    .opacity(isWelcome ? 0 : 1)
+            }
+            .padding(.bottom, 20)
 
             content(for: model.step)
 
@@ -47,6 +60,19 @@ private struct OnboardingColumn: View {
         .padding(.horizontal, 44)
         .padding(.top, 52)
         .padding(.bottom, 30)
+        .overlay {
+            // One logo for the whole flow: it plays in the middle of the
+            // title page, then shrinks into the corner and stops there.
+            OnboardingLogo(height: Self.logoHeight, isPaused: !isWelcome)
+                .scaleEffect(isWelcome ? 1 : Self.badgeHeight / Self.logoHeight)
+                .matchedGeometryEffect(
+                    id: isWelcome ? "logo.hero" : "logo.badge",
+                    in: logoSpace,
+                    properties: .position,
+                    isSource: false
+                )
+                .animation(.spring(duration: 0.6, bounce: 0.18), value: isWelcome)
+        }
     }
 
     @ViewBuilder
@@ -55,6 +81,30 @@ private struct OnboardingColumn: View {
         // arrives with its own transition.
         VStack(alignment: .leading, spacing: 0) {
             switch step {
+            case .welcome:
+                VStack(spacing: 0) {
+                    // The logo itself is drawn over the column, so it can
+                    // travel to the corner; this holds its place.
+                    Color.clear
+                        .frame(width: OnboardingLogo.width(forHeight: Self.logoHeight), height: Self.logoHeight)
+                        .matchedGeometryEffect(id: "logo.hero", in: logoSpace)
+                    Text("Screendrop")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(Palette.label)
+                        .padding(.top, 34)
+                        .reveal(1, model)
+                    Text("Capture, mark up and find anything on your screen.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.secondaryLabel)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6)
+                        .reveal(2, model)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Reaches up over the top row, so the title page sits just
+                // above the window's middle.
+                .padding(.top, -50)
+
             case .permissions:
                 Header(
                     title: "Permissions",
@@ -146,7 +196,7 @@ private struct StepTicks: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            ForEach(OnboardingStep.allCases) { item in
+            ForEach(OnboardingStep.allCases.filter { $0 != .welcome }) { item in
                 Capsule()
                     .fill(color(for: item))
                     .frame(width: item == step ? 22 : 7, height: 5)
@@ -200,7 +250,7 @@ private struct BottomBar: View {
         let step = model.step
         let canSkip = step == .permissions && !model.permissions.isGranted(.screenRecording)
         HStack {
-            if step != .permissions {
+            if step != .welcome {
                 BackButton { model.back() }
                     .transition(.opacity)
             }
@@ -216,6 +266,7 @@ private struct BottomBar: View {
 
     private func title(_ step: OnboardingStep, canSkip: Bool) -> String {
         switch step {
+        case .welcome: "Get Started"
         case .done: "Open Library"
         case .permissions where canSkip: "Skip for Now"
         default: "Continue"
