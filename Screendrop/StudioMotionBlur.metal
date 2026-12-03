@@ -105,12 +105,31 @@ static float erfApprox(float x) {
     return s * y;
 }
 
-// Signed distance to a rounded rect (x, y, width, height), negative inside.
+// Signed distance to a rect (x, y, width, height) with Apple's continuous
+// corners, negative inside; matches SwiftUI's `.continuous` rounded
+// rectangle (and ContinuousCorners.path) to a fraction of a pixel. Each
+// corner is a superellipse in a box `extent` wide, fitted to SwiftUI's
+// shape: |q/extent|^n = 1 with extent 1.245 r and n 2.62, easing to a
+// plain circle (extent r, n 2) as the radius nears half the short side,
+// where SwiftUI's corner becomes a circle too.
 static float roundedRectDistance(float2 p, float4 rect, float radius) {
     float2 halfSize = rect.zw * 0.5f;
-    float r = min(radius, min(halfSize.x, halfSize.y));
-    float2 q = abs(p - rect.xy - halfSize) - halfSize + r;
-    return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - r;
+    float halfMin = min(halfSize.x, halfSize.y);
+    float r = min(radius, halfMin);
+    float2 centered = abs(p - rect.xy - halfSize) - halfSize;
+    if (r <= 0.0f) return max(centered.x, centered.y);
+    float toCircle = clamp((r / halfMin - 0.62f) / 0.38f, 0.0f, 1.0f);
+    float extent = min(r * (1.245f - 0.245f * toCircle), halfMin);
+    float n = 2.62f - 0.62f * toCircle;
+    float2 q = centered + extent;
+    if (q.x <= 0.0f || q.y <= 0.0f) return max(q.x, q.y) - extent;
+    float2 u = q / extent;
+    float2 un = pow(u, float2(n));
+    float f = pow(un.x + un.y, 1.0f / n);
+    // Divide by the gradient, so the edge's antialiasing stays one pixel
+    // wide all round the curve.
+    float2 slope = pow(u, float2(n - 1.0f)) * pow(max(f, 1e-4f), 1.0f - n);
+    return (f - 1.0f) * extent / max(length(slope), 1e-4f);
 }
 
 // Core Graphics' shadow blur is a Gaussian with sigma = blur / 2, cut off

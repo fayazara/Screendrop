@@ -2399,15 +2399,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     }
 
     private func roundedPath(for rect: CGRect, radius: CGFloat) -> CGPath {
-        let flippedRect = flipped(rect)
-        let boundedRadius = min(radius, min(flippedRect.width, flippedRect.height) / 2)
-        guard boundedRadius > 0.5 else { return CGPath(rect: flippedRect, transform: nil) }
-        return CGPath(
-            roundedRect: flippedRect,
-            cornerWidth: boundedRadius,
-            cornerHeight: boundedRadius,
-            transform: nil
-        )
+        // The preview's continuous corner, so export and preview match.
+        ContinuousCorners.path(flipped(rect), radius: radius)
     }
 
     private static func makeImage(from pixelBuffer: CVPixelBuffer, colorSpace: CGColorSpace) -> CGImage? {
@@ -2518,10 +2511,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 width: layout.cardRect.width,
                 height: layout.cardRect.height
             )
-            let radius = min(layout.cardCornerRadius, min(cardRect.width, cardRect.height) / 2)
-            let path = radius > 0.5
-                ? CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-                : CGPath(rect: cardRect, transform: nil)
+            let path = ContinuousCorners.path(cardRect, radius: layout.cardCornerRadius)
 
             castShadow(
                 of: path,
