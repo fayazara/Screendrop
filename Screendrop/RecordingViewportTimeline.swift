@@ -411,16 +411,14 @@ nonisolated struct ViewportTimeline: Sendable {
                pressEvents[upcomingIndex].time - editorTime <= anticipationWindow {
                 rawTarget = pressEvents[upcomingIndex].point
             }
-            // A Pointer zoom ignores the hand's tremor while it settles on
-            // a spot; real moves are followed exactly as before.
+            // A Pointer zoom holds its aim while the pointer stays near it,
+            // and is drawn along smoothly when the pointer leaves.
             if steadiesPointer, let active, active.anchorMode == .pointerAnchor {
                 let halfExtent = visible.halfExtents(magnification: targetMagnification)
+                // A cut to another moment starts a fresh aim.
+                if hardCutFrames.contains(frameIndex) { steadier.reset() }
                 rawTarget = steadier.steadied(
                     rawTarget,
-                    cueID: active.id,
-                    restarts: hardCutFrames.contains(frameIndex),
-                    at: time,
-                    samples: pointerSamples,
                     reach: (
                         x: halfExtent.x * PointerSteadier.reachOfHalfExtent,
                         y: halfExtent.y * PointerSteadier.reachOfHalfExtent
@@ -498,7 +496,24 @@ nonisolated struct ViewportTimeline: Sendable {
 
     /// User-authored intent wins over generic behavior. Within the same class,
     /// the most recently started active cue wins deterministically.
+    /// Zooms closer together than this play as one: the camera stays in
+    /// across the gap instead of zooming out and straight back in.
+    static let bridgedGap: TimeInterval = 1.5
+
     private static func activeCue(
+        at time: TimeInterval,
+        cues: [ZoomCue]
+    ) -> ZoomCue? {
+        if let cue = coveringCue(at: time, cues: cues) { return cue }
+        // In a short gap between two zooms, the earlier one holds.
+        let enabled = cues.filter(\.isEnabled)
+        guard let previous = enabled.filter({ $0.end < time }).max(by: { $0.end < $1.end }),
+              let next = enabled.filter({ $0.start > time }).min(by: { $0.start < $1.start }),
+              next.start - previous.end <= bridgedGap else { return nil }
+        return previous
+    }
+
+    private static func coveringCue(
         at time: TimeInterval,
         cues: [ZoomCue]
     ) -> ZoomCue? {
@@ -764,99 +779,48 @@ nonisolated struct ViewportTimeline: Sendable {
 
 // MARK: - Helpers
 
-/// Hands shake when they close in on a target: the pointer trembles around
-/// the spot it is trying to settle on, and a camera following every sample
-/// trembles with it. This shapes only the target a Pointer zoom aims at,
-/// feeding the same spring:
+/// A Pointer zoom aims at the pointer, but it shouldn't chase every small
+/// move: a nudge of the hand, or a click on the button beside the last one,
+/// would pan the frame for nothing. This shapes only the target the zoom
+/// aims at, feeding the same spring:
 ///
-/// - Following: while the pointer really moves, the target is the pointer,
-///   exactly as without it.
-/// - Holding: once the pointer has stayed within a small area for a moment,
-///   the target locks where it is and ignores tremor around it.
-/// - The first target (pointer, or an upcoming click) outside the area
-///   goes back to following, with no offset or lag.
+/// - The camera holds its aim while the pointer (or an upcoming click) stays
+///   inside a comfort area around it: the middle of what is on screen.
+/// - When the pointer pushes past the edge of that area, the aim is drawn
+///   along just enough to keep it on the edge. The aim never jumps, so
+///   leaving the area is as smooth as moving inside it.
+/// - The hold carries across zooms that follow each other without zooming
+///   out, so a run of clicks in one place is one steady shot.
 nonisolated private struct PointerSteadier {
-    /// The area a settled hand trembles in, as a share of the viewport's
-    /// half extent: about 3% of what is on screen, either way.
-    static let reachOfHalfExtent = 0.06
-    /// How long the pointer must stay in a small area to count as settled.
-    static let settleTime: TimeInterval = 0.3
+    /// The comfort area, as a share of the viewport's half extent either
+    /// way: at 1.5x the pointer can wander about an eighth of the
+    /// recording's width before the frame moves.
+    static let reachOfHalfExtent = 0.4
 
     private var held: CGPoint?
-    private var cueID: UUID?
 
     mutating func reset() {
         held = nil
-        cueID = nil
     }
 
-    mutating func steadied(
-        _ target: CGPoint,
-        cueID: UUID,
-        restarts: Bool,
-        at time: TimeInterval,
-        samples: [PointerSample],
-        reach: (x: Double, y: Double)
-    ) -> CGPoint {
-        guard reach.x > 0, reach.y > 0 else { return target }
-        if restarts || cueID != self.cueID {
-            reset()
-            self.cueID = cueID
+    mutating func steadied(_ target: CGPoint, reach: (x: Double, y: Double)) -> CGPoint {
+        guard reach.x > 0, reach.y > 0, let held else {
+            held = target
+            return target
         }
-        if let held {
-            let dx = (target.x - held.x) / reach.x
-            let dy = (target.y - held.y) / reach.y
-            if dx * dx + dy * dy <= 1 { return held }
-            self.held = nil
-        }
-        if let settled = Self.settledPoint(at: time, samples: samples, reach: reach) {
-            // Lock on only where the target itself is resting; a click
-            // planned somewhere else keeps the camera following.
-            let dx = (target.x - settled.x) / reach.x
-            let dy = (target.y - settled.y) / reach.y
-            if dx * dx + dy * dy <= 1 {
-                // Lock where the camera is already aiming, never back on
-                // the area's center: that would pull it backwards.
-                held = target
-                return target
-            }
-        }
-        return target
-    }
-
-    /// The center of where the pointer has been over the last moment, if
-    /// all of it fits inside half the reach either way.
-    private static func settledPoint(
-        at time: TimeInterval,
-        samples: [PointerSample],
-        reach: (x: Double, y: Double)
-    ) -> CGPoint? {
-        let windowStart = time - settleTime
-        guard let first = samples.first, first.time <= windowStart else { return nil }
-        var low = 0
-        var high = samples.count
-        while low < high {
-            let middle = (low + high) / 2
-            if samples[middle].time <= windowStart { low = middle + 1 } else { high = middle }
-        }
-        // Where the pointer already was when the window opened, then every
-        // move inside it; a still pointer records nothing new.
-        var index = max(0, low - 1)
-        var minX = samples[index].point.x
-        var maxX = minX
-        var minY = samples[index].point.y
-        var maxY = minY
-        index += 1
-        while index < samples.count, samples[index].time <= time {
-            let point = samples[index].point
-            minX = min(minX, point.x)
-            maxX = max(maxX, point.x)
-            minY = min(minY, point.y)
-            maxY = max(maxY, point.y)
-            guard maxX - minX <= reach.x, maxY - minY <= reach.y else { return nil }
-            index += 1
-        }
-        return CGPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2)
+        let dx = (target.x - held.x) / reach.x
+        let dy = (target.y - held.y) / reach.y
+        let distance = (dx * dx + dy * dy).squareRoot()
+        guard distance > 1, distance.isFinite else { return held }
+        // Draw the aim along the line to the target until the target sits
+        // on the area's edge.
+        let pull = 1 - 1 / distance
+        let moved = CGPoint(
+            x: held.x + (target.x - held.x) * pull,
+            y: held.y + (target.y - held.y) * pull
+        )
+        self.held = moved
+        return moved
     }
 }
 

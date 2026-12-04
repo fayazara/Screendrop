@@ -2,11 +2,12 @@
 //  ViewportSteadyCheck.swift
 //  Screendrop
 //
-//  Debug-only headless check of the Pointer zoom's tremor hold. Launch the
+//  Debug-only headless check of the Pointer zoom's comfort hold. Launch the
 //  binary with `-viewportSteadyCheck <path to .screendroprec>` and it builds
 //  that project's camera with and without the hold and prints how much the
-//  camera wanders in each, second by second, and how far apart the two are
-//  while the pointer is really moving (which should be nowhere).
+//  camera wanders in each, second by second, and how far apart the two are.
+//  With the hold, the aim trails the pointer by up to the comfort area's
+//  reach, so they differ while the pointer moves too.
 //
 
 #if DEBUG
