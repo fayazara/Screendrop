@@ -171,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// file. `applicationDidFinishLaunching` is already too late.
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = RecordingExportNotificationDelegate.shared
+        RecordingExportNotifier.registerCategories()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -54,6 +54,24 @@ final class DockExportProgressCoordinator {
 /// Finder when the user clicks it.
 enum RecordingExportNotifier {
     private static let fileURLKey = "fileURL"
+    private static let categoryIdentifier = "RECORDING_EXPORT"
+    private static let showInFinderActionIdentifier = "SHOW_IN_FINDER"
+
+    /// Gives export notifications a "Show in Finder" button. Registered at
+    /// launch so the category exists before the first notification lands.
+    static func registerCategories() {
+        let showInFinder = UNNotificationAction(
+            identifier: showInFinderActionIdentifier,
+            title: "Show in Finder",
+            options: []
+        )
+        let category = UNNotificationCategory(
+            identifier: categoryIdentifier,
+            actions: [showInFinder],
+            intentIdentifiers: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([category])
+    }
 
     static func notifySuccess(fileURL: URL) {
         let center = UNUserNotificationCenter.current()
@@ -80,6 +98,7 @@ enum RecordingExportNotifier {
         content.body = "\(fileURL.lastPathComponent) has been saved."
         content.sound = .default
         content.userInfo = [fileURLKey: fileURL.path]
+        content.categoryIdentifier = categoryIdentifier
 
         let request = UNNotificationRequest(
             identifier: UUID().uuidString,
@@ -140,7 +159,8 @@ final class RecordingExportNotificationDelegate: NSObject, UNUserNotificationCen
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        // Swiping a banner away is not a request to open anything.
+        // Swiping a banner away is not a request to open anything. A click
+        // on the banner and its "Show in Finder" action both reveal the file.
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier,
               let path = RecordingExportNotifier.filePath(
                   in: response.notification.request.content.userInfo
