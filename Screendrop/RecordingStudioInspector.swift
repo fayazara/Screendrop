@@ -189,6 +189,7 @@ struct StudioInspector: View {
             }
 
             zoomSection
+            cinematicSection
 
             if model.pointerIsSynthesized {
                 cursorSection
@@ -280,6 +281,73 @@ struct StudioInspector: View {
             isExpanded: expansion("Zoom")
         ) {
             zoomControls
+        }
+    }
+
+    private var cinematicSection: some View {
+        InspectorSection(
+            "Cinematic",
+            summary: model.cinematicCamera.isEnabled ? cinematicSummary : nil,
+            isOn: $model.cinematicCamera.isEnabled,
+            toggleTitle: "Turn the screen in 3D",
+            isExpanded: expansion("Cinematic"),
+            accessory: {
+                if model.cinematicCamera.isEnabled, !usesDefaultCinematicLook {
+                    InspectorResetButton(help: "Reset angle, glide and drift") {
+                        withAnimation(.morphIfAllowed) {
+                            var reset = RecordingCinematicCamera()
+                            reset.isEnabled = true
+                            model.cinematicCamera = reset
+                        }
+                    }
+                    .transition(.blurPop)
+                }
+            }
+        ) {
+            cinematicControls
+        }
+    }
+
+    private var usesDefaultCinematicLook: Bool {
+        var defaults = RecordingCinematicCamera()
+        defaults.isEnabled = model.cinematicCamera.isEnabled
+        return model.cinematicCamera == defaults
+    }
+
+    private var cinematicSummary: String {
+        let degrees = Int(model.cinematicCamera.maxYaw.rounded())
+        return "\(degrees)° · \(model.cinematicCamera.drift > 0.01 ? "Drifting" : "Still")"
+    }
+
+    private func cinematicBinding(_ keyPath: WritableKeyPath<RecordingCinematicCamera, Double>) -> Binding<CGFloat> {
+        Binding(
+            get: { CGFloat(model.cinematicCamera[keyPath: keyPath]) },
+            set: { model.cinematicCamera[keyPath: keyPath] = Double($0) }
+        )
+    }
+
+    private var cinematicControls: some View {
+        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+            InspectorFieldPair {
+                InspectorSlider("Angle", value: cinematicBinding(\.angle), range: 0...1, format: .percent())
+                    .help("How far the screen turns towards each subject")
+            } trailing: {
+                InspectorSlider("Glide", value: cinematicBinding(\.glide), range: 0...1, format: .percent())
+                    .help("How slowly the camera settles into a new angle")
+            }
+            // Depth of field waits for the exported render; the preview's
+            // video layer can't be blurred by depth reliably.
+            InspectorFieldPair {
+                InspectorSlider("Drift", value: cinematicBinding(\.drift), range: 0...1, format: .percent())
+                    .help("A slow orbit while a shot holds; 0 keeps the camera still")
+            } trailing: {
+                Color.clear
+            }
+            InspectorHint(
+                model.zoomEnabled
+                    ? "Each zoom picks its angle from where it looks. Select a zoom to set its own."
+                    : "Turn on zooms for the camera to push in on each subject."
+            )
         }
     }
 
@@ -1070,6 +1138,47 @@ struct StudioInspector: View {
                     )
                     .help("How much of the frame's edge stays in view while zoomed")
                 }
+                .transition(AnyTransition(.blurReplace))
+            }
+
+            if model.cinematicCamera.isEnabled {
+                cinematicAngleControls(for: selected)
+                    .transition(AnyTransition(.blurReplace))
+            }
+        }
+    }
+
+    /// The zoom's cinematic angle: automatic, or one it keeps.
+    private func cinematicAngleControls(for selected: ZoomCue) -> some View {
+        VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
+            InspectorGroupLabel("Camera angle")
+
+            InspectorSegmented(
+                options: [false, true],
+                isSelected: { $0 == (selected.cinematicAngle != nil) },
+                onTap: { isCustom in
+                    var updated = selected
+                    updated.cinematicAngle = isCustom
+                        ? model.suggestedCinematicAngle(for: selected)
+                        : nil
+                    withAnimation(.morphIfAllowed) { model.updateZoomCue(updated) }
+                },
+                label: { Text($0 ? "Custom" : "Auto").font(.inspectorSegment) }
+            )
+
+            if let angle = selected.cinematicAngle {
+                CinematicAnglePad(
+                    angle: Binding(
+                        get: { angle },
+                        set: { newAngle in
+                            var updated = selected
+                            updated.cinematicAngle = newAngle
+                            model.updateZoomCue(updated)
+                        }
+                    ),
+                    settings: model.cinematicCamera
+                )
+                .padding(.top, InspectorMetrics.groupLabelSpacing)
                 .transition(AnyTransition(.blurReplace))
             }
         }

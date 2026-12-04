@@ -48,6 +48,9 @@ nonisolated struct ZoomCue: Identifiable, Codable, Equatable, Sendable {
     var isEnabled: Bool
     var isImplicit: Bool
     var skipsEasing: Bool
+    /// The cinematic camera's angle while this zoom holds; nil picks one
+    /// from where the zoom looks.
+    var cinematicAngle: CinematicAngle?
 
     init(
         id: UUID = UUID(),
@@ -59,7 +62,8 @@ nonisolated struct ZoomCue: Identifiable, Codable, Equatable, Sendable {
         boundsBias: Double = 0.25,
         isEnabled: Bool = true,
         isImplicit: Bool = false,
-        skipsEasing: Bool = false
+        skipsEasing: Bool = false,
+        cinematicAngle: CinematicAngle? = nil
     ) {
         self.id = id
         self.start = start
@@ -71,6 +75,7 @@ nonisolated struct ZoomCue: Identifiable, Codable, Equatable, Sendable {
         self.isEnabled = isEnabled
         self.isImplicit = isImplicit
         self.skipsEasing = skipsEasing
+        self.cinematicAngle = cinematicAngle
     }
 
     var duration: TimeInterval {
@@ -88,6 +93,7 @@ nonisolated struct ZoomCue: Identifiable, Codable, Equatable, Sendable {
         case isEnabled
         case isImplicit
         case skipsEasing
+        case cinematicAngle
     }
 
     init(from decoder: any Decoder) throws {
@@ -104,6 +110,7 @@ nonisolated struct ZoomCue: Identifiable, Codable, Equatable, Sendable {
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
         isImplicit = try container.decodeIfPresent(Bool.self, forKey: .isImplicit) ?? false
         skipsEasing = try container.decodeIfPresent(Bool.self, forKey: .skipsEasing) ?? false
+        cinematicAngle = try? container.decodeIfPresent(CinematicAngle.self, forKey: .cinematicAngle)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -118,6 +125,7 @@ nonisolated struct ZoomCue: Identifiable, Codable, Equatable, Sendable {
         try container.encode(isEnabled, forKey: .isEnabled)
         try container.encode(isImplicit, forKey: .isImplicit)
         try container.encode(skipsEasing, forKey: .skipsEasing)
+        try container.encodeIfPresent(cinematicAngle, forKey: .cinematicAngle)
     }
 
     private static func normalized(_ point: CGPoint) -> CGPoint {

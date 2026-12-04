@@ -737,18 +737,29 @@ private struct StudioCanvasComposition: View {
         // while it re-lays out. A scale animates with everything else.
         let playerSize = Self.playerLayerSize(for: model.videoSize)
         let fill = layout.contentFillSize
-        return StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
-            .frame(width: playerSize.width, height: playerSize.height)
-            .scaleEffect(
-                x: fill.width / playerSize.width,
-                y: fill.height / playerSize.height
+        let pose = zoomTargetCue == nil ? model.cinematicPose(at: time) : nil
+        let projection = pose.map { pose in
+            CinematicProjection.make(
+                pose: pose, cardRect: layout.cardRect, canvasSize: canvasSize,
+                pivot: cinematicPivot(for: pose, layout: layout, state: state)
             )
-            .frame(width: fill.width, height: fill.height)
-            .scaleEffect(state.magnification)
-            .offset(
-                x: (0.5 - state.anchor.x) * state.magnification * layout.contentFillSize.width,
-                y: (0.5 - state.anchor.y) * state.magnification * layout.contentFillSize.height
-            )
+        }
+        func picture() -> some View {
+            StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
+                .frame(width: playerSize.width, height: playerSize.height)
+                .scaleEffect(
+                    x: fill.width / playerSize.width,
+                    y: fill.height / playerSize.height
+                )
+                .frame(width: fill.width, height: fill.height)
+                .scaleEffect(state.magnification)
+                .offset(
+                    x: (0.5 - state.anchor.x) * state.magnification * layout.contentFillSize.width,
+                    y: (0.5 - state.anchor.y) * state.magnification * layout.contentFillSize.height
+                )
+                .frame(width: layout.cardRect.width, height: layout.cardRect.height)
+        }
+        return picture()
             .frame(width: layout.cardRect.width, height: layout.cardRect.height)
             .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius, style: .continuous))
             .shadow(
@@ -791,7 +802,27 @@ private struct StudioCanvasComposition: View {
                     )
                 }
             }
+            // The cinematic camera turns the finished card, pointer and
+            // captions with it, about its centre.
+            .projectionEffect(ProjectionTransform(projection?.transform3D ?? CATransform3DIdentity))
             .position(x: layout.cardRect.midX, y: layout.cardRect.midY)
+    }
+
+    /// Where the cinematic camera's subject sits on the card: its source
+    /// point carried through the zoom, kept off the card's edges so pushing
+    /// in about it still fills the frame without growing past reason.
+    private func cinematicPivot(for pose: CinematicPose, layout: RecordingStudioLayout, state: ViewportFrame) -> CGPoint? {
+        guard let subject = pose.subject else { return nil }
+        let card = layout.cardRect.size
+        let fill = layout.contentFillSize
+        let x = card.width / 2 + (subject.x - state.anchor.x) * state.magnification * fill.width
+        let y = card.height / 2 + (subject.y - state.anchor.y) * state.magnification * fill.height
+        guard x.isFinite, y.isFinite else { return nil }
+        let inset: CGFloat = 0.2
+        return CGPoint(
+            x: min(max(x, card.width * inset), card.width * (1 - inset)),
+            y: min(max(y, card.height * inset), card.height * (1 - inset))
+        )
     }
 
     /// The showing images whose files have been decoded. Reading the

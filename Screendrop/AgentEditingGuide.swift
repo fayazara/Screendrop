@@ -60,6 +60,11 @@ enum AgentEditingGuide {
         on the edited clock (sped-up clips get a natural-paced run of keys, never faster sounds). \
         {typing, clicks (bools), keyboard: \(values(RecordingKeyboardSound.self)), \
         mouse: \(values(RecordingMouseSound.self)), volume (0-2)}. Absent means off.
+        cinematicCamera: a 3D camera that turns the screen in perspective, pushes in until it fills \
+        the frame while zoomed, and softens what recedes. {isEnabled, angle, glide, drift, depth (each 0-1)}. \
+        Angles follow the zooms: the side of the screen a zoom looks at comes forward. A zoom item's \
+        cinematicAngle [x, y] (each -1...1; [-1, -1] brings the top-left forward) overrides it; omit it for \
+        the automatic angle. Absent means off.
         clips: the ordered list of {sourceStart, sourceEnd, speed} that makes up the edited movie. \
         Replacing it with one clip covering the whole recording undoes every cut.
         """)

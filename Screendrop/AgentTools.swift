@@ -245,7 +245,7 @@ enum AgentTools {
             tool(
                 "update_project",
                 title: "Update project",
-                description: "Applies a JSON merge patch (RFC 7386) to the project document from get_recording: objects merge, arrays replace, null removes. Use it for style (background, padding, cornerRadius, shadow, cursor, camera), toggles (zoomEnabled, showsSubtitles, showsKeystrokes, showsClickEffects, showsSpeedBadge), typing and click sounds (`inputSounds`: {typing, clicks, keyboard, mouse, volume 0-2}; see get_editing_guide), subtitle look, exportAspect/exportAspectMode, videoCropRect, audioVolume, exportSettings, or the `clips` list itself (source ranges with speeds, in order; each clip may also carry `volume` 0-2 and `isMuted` for its own sound). Changing `clips` cuts the video's own sound and any linked audio clips with it. Clips may be listed in any order (a clip can play before footage recorded earlier), but no moment of the recording may appear twice. Also `markers` (an array of {sourceTime, note}) for flags on the timeline, and `replacementAudioSync.offset` (seconds, -1 to 1) to slide an imported soundtrack against the picture. Rejected if the result is not a valid project.",
+                description: "Applies a JSON merge patch (RFC 7386) to the project document from get_recording: objects merge, arrays replace, null removes. Use it for style (background, padding, cornerRadius, shadow, cursor, camera), toggles (zoomEnabled, showsSubtitles, showsKeystrokes, showsClickEffects, showsSpeedBadge), typing and click sounds (`inputSounds`: {typing, clicks, keyboard, mouse, volume 0-2}; see get_editing_guide), the 3D camera (`cinematicCamera`: {isEnabled, angle, glide, drift, depth}, each 0-1; see get_editing_guide), subtitle look, exportAspect/exportAspectMode, videoCropRect, audioVolume, exportSettings, or the `clips` list itself (source ranges with speeds, in order; each clip may also carry `volume` 0-2 and `isMuted` for its own sound). Changing `clips` cuts the video's own sound and any linked audio clips with it. Clips may be listed in any order (a clip can play before footage recorded earlier), but no moment of the recording may appear twice. Also `markers` (an array of {sourceTime, note}) for flags on the timeline, and `replacementAudioSync.offset` (seconds, -1 to 1) to slide an imported soundtrack against the picture. Rejected if the result is not a valid project.",
                 properties: [
                     "recording": recordingProperty,
                     "patch": ["type": "object", "description": "Merge patch against get_recording's `document`."],
@@ -381,7 +381,7 @@ enum AgentTools {
     ]
 
     static let itemFieldsDescription: JSONValue = """
-    zoom: start, end, zoom (magnification, e.g. 1.5-3), anchorMode, pinnedPoint [x,y] (framed when anchorMode is \"pinnedAnchor\"), isEnabled. \
+    zoom: start, end, zoom (magnification, e.g. 1.5-3), anchorMode, pinnedPoint [x,y] (framed when anchorMode is \"pinnedAnchor\"), cinematicAngle [x,y] (-1...1, the part of the screen the 3D camera brings forward during this zoom; omit for automatic), isEnabled. \
     text: start, end, text, center [x,y], fontSize (fraction of canvas height, 0.02-0.3), font, color {red,green,blue,alpha 0-1}, isBold, hasBackground, backgroundColor, animationIn, animationOut. \
     redaction: start, end, rect [[x,y],[w,h]] in the recorded picture, style (pixelate|blur), amount 0-1, cornerRadius, fadeIn, fadeOut. \
     camera_layout: start, end, layout (see get_editing_guide). \

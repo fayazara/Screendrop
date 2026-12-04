@@ -207,7 +207,18 @@ final class RecordingStudioModel {
     /// edit that would change the exported crop.
     private(set) var previewReframe: ReframeTrack?
     /// Shared screen, clipping-card, and camera motion for preview and export.
-    private(set) var motionTimeline = RecordingStudioMotionTimeline.none
+    private(set) var motionTimeline = RecordingStudioMotionTimeline.none {
+        didSet { rebuildCinematicTimeline() }
+    }
+    /// The 3D camera over the screen card, eased along the zoom spring.
+    var cinematicCamera = RecordingCinematicCamera() {
+        didSet {
+            guard cinematicCamera != oldValue else { return }
+            scheduleProjectSave()
+            rebuildCinematicTimeline()
+        }
+    }
+    private(set) var cinematicTimeline = CinematicCameraTimeline.none
     private var reframeFocusTimeline: PointerTimeline?
     private var reframeFocusResolved = false
     private(set) var subtitleCues: [RecordingSubtitleCue] = []
@@ -232,7 +243,10 @@ final class RecordingStudioModel {
         didSet { memo.zoomTimelineBlocks = nil }
     }
     private(set) var viewportTimeline = ViewportTimeline.identity
-    private(set) var pointerTimeline = PointerTimeline.empty
+    private(set) var pointerTimeline = PointerTimeline.empty {
+        // The cinematic camera pushes in about the pointer.
+        didSet { rebuildCinematicTimeline() }
+    }
     private(set) var keystrokeTimeline = KeystrokeCaptionTimeline.empty
     var selectedCueID: UUID?
     /// Stretches of the recording in a layout other than the default.
@@ -804,6 +818,7 @@ final class RecordingStudioModel {
         showsKeystrokes = document.showsKeystrokes ?? true
         keystrokePlacement = document.keystrokePlacement ?? .bottomCenter
         inputSounds = document.inputSounds ?? RecordingInputSoundSettings()
+        cinematicCamera = document.cinematicCamera ?? RecordingCinematicCamera()
         showsSpeedBadge = document.showsSpeedBadge ?? false
         speedBadgePlacement = document.speedBadgePlacement ?? .topRight
         showsSubtitles = document.showsSubtitles ?? true
@@ -3251,7 +3266,8 @@ final class RecordingStudioModel {
             audioExportFormat: audioExportFormat,
             audioVolume: Double(audioVolume),
             // Written only once touched, so other projects stay as they were.
-            inputSounds: inputSounds == RecordingInputSoundSettings() ? nil : inputSounds
+            inputSounds: inputSounds == RecordingInputSoundSettings() ? nil : inputSounds,
+            cinematicCamera: cinematicCamera == RecordingCinematicCamera() ? nil : cinematicCamera
         )
     }
 
@@ -4114,6 +4130,67 @@ final class RecordingStudioModel {
             capture: pointerCapture,
             clipTimeline: clipTimeline
         )
+    }
+
+    /// Integrates the cinematic camera over the current motion. Zooms with
+    /// their own angle hold it across their edited span.
+    private func rebuildCinematicTimeline() {
+        guard cinematicCamera.isEnabled, sourceDuration > 0 else {
+            if !cinematicTimeline.isEmpty { cinematicTimeline = .none }
+            return
+        }
+        let clips = clipTimeline
+        let angles: [(range: Range<TimeInterval>, angle: CinematicAngle)] = zoomEnabled
+            ? zoomCues.compactMap { cue in
+                guard cue.isEnabled, let angle = cue.cinematicAngle,
+                      let span = clips.editorSpan(overlapping: cue.start, sourceEnd: cue.end) else { return nil }
+                return (span, angle)
+            }
+            : []
+        let zooms: [(range: Range<TimeInterval>, magnification: Double)] = zoomEnabled
+            ? zoomCues.compactMap { cue in
+                guard cue.isEnabled,
+                      let span = clips.editorSpan(overlapping: cue.start, sourceEnd: cue.end) else { return nil }
+                return (span, cue.zoom)
+            }
+            : []
+        let motion = motionTimeline
+        // The pointer is the subject; recordings without one turn about
+        // wherever the zoom looks.
+        let pointer: PointerTimeline? = pointerIsSynthesized ? pointerTimeline : nil
+        cinematicTimeline = CinematicCameraTimeline.build(
+            settings: cinematicCamera,
+            duration: clips.duration,
+            angles: angles,
+            zooms: zooms,
+            viewport: { time in motion.viewport(at: time) ?? .identity },
+            subject: { time in pointer?.location(at: time) }
+        )
+    }
+
+    /// The angle the automatic rule gives a zoom, as a starting point for
+    /// one it keeps: the side its subject sits on comes forward.
+    func suggestedCinematicAngle(for cue: ZoomCue) -> CinematicAngle {
+        let point: CGPoint
+        if cue.anchorMode == .pinnedAnchor {
+            point = cue.pinnedPoint
+        } else if let editorTime = clipTimeline.editorTime(forSourceTime: (cue.start + cue.end) / 2),
+                  let viewport = motionTimeline.viewport(at: editorTime) {
+            point = viewport.anchor
+        } else {
+            point = CGPoint(x: 0.5, y: 0.5)
+        }
+        func lean(_ value: CGFloat, floor: Double) -> Double {
+            let offset = min(max(Double(value - 0.5) / 0.3, -1), 1)
+            return (offset < 0 ? -1 : 1) * (floor + (1 - floor) * abs(offset))
+        }
+        return CinematicAngle(x: lean(point.x, floor: 0.45), y: lean(point.y, floor: 0.3))
+    }
+
+    /// The cinematic pose at an edited time, or nil while it is off.
+    func cinematicPose(at time: TimeInterval) -> CinematicPose? {
+        guard cinematicCamera.isEnabled, !isCroppingVideo else { return nil }
+        return cinematicTimeline.pose(at: time)
     }
 
     private func rebuildMotionTimeline() {

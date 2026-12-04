@@ -97,6 +97,8 @@ struct RecordingEditDocument: Codable, Equatable {
     var audioVolume: Double?
     /// Typing and click sounds. Nil (off) in projects that never set them.
     var inputSounds: RecordingInputSoundSettings?
+    /// The 3D camera over the screen. Nil in projects that never turned it on.
+    var cinematicCamera: RecordingCinematicCamera?
 
     private enum CodingKeys: String, CodingKey {
         case formatVersion
@@ -136,6 +138,7 @@ struct RecordingEditDocument: Codable, Equatable {
         case audioExportFormat
         case audioVolume
         case inputSounds
+        case cinematicCamera
     }
 
     init(
@@ -168,7 +171,8 @@ struct RecordingEditDocument: Codable, Equatable {
         markers: [RecordingMarker]? = nil,
         audioExportFormat: RecordingAudioFormat? = nil,
         audioVolume: Double? = nil,
-        inputSounds: RecordingInputSoundSettings? = nil
+        inputSounds: RecordingInputSoundSettings? = nil,
+        cinematicCamera: RecordingCinematicCamera? = nil
     ) {
         self.style = StoredRecordingStudioStyle(style)
         self.zoomEnabled = zoomEnabled
@@ -209,6 +213,7 @@ struct RecordingEditDocument: Codable, Equatable {
         self.audioExportFormat = audioExportFormat.map(\.rawValue)
         self.audioVolume = audioVolume
         self.inputSounds = inputSounds
+        self.cinematicCamera = cinematicCamera
     }
 
     var audioExportFormatValue: RecordingAudioFormat {
@@ -313,6 +318,7 @@ struct RecordingEditDocument: Codable, Equatable {
         audioExportFormat = try container.decodeIfPresent(String.self, forKey: .audioExportFormat)
         audioVolume = try container.decodeIfPresent(Double.self, forKey: .audioVolume)
         inputSounds = try? container.decodeIfPresent(RecordingInputSoundSettings.self, forKey: .inputSounds)
+        cinematicCamera = try? container.decodeIfPresent(RecordingCinematicCamera.self, forKey: .cinematicCamera)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -354,6 +360,7 @@ struct RecordingEditDocument: Codable, Equatable {
         try container.encodeIfPresent(audioExportFormat, forKey: .audioExportFormat)
         try container.encodeIfPresent(audioVolume, forKey: .audioVolume)
         try container.encodeIfPresent(inputSounds, forKey: .inputSounds)
+        try container.encodeIfPresent(cinematicCamera, forKey: .cinematicCamera)
     }
 }
 
