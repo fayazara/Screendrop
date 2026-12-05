@@ -155,15 +155,13 @@ struct CloudSettingsPane: View {
                 .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 10) {
-                    GlassActionCapsule(
-                        title: "Copy Setup Prompt",
-                        systemImage: "doc.on.doc",
-                        flash: promptCopied ? "Copied" : nil,
+                    SettingsButton(
+                        promptCopied ? "Copied" : "Copy Setup Prompt",
+                        systemImage: promptCopied ? "checkmark" : "doc.on.doc",
                         isProminent: true
                     ) {
                         copySetupPrompt()
                     }
-                    .fixedSize()
 
                     Button(showsPrompt ? "Hide Prompt" : "Show Prompt") {
                         withAnimation(.morphIfAllowed) {
