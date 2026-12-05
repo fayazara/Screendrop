@@ -27,6 +27,26 @@
     -->
 
     <item>
+      <title>Version 0.43.1</title>
+      <sparkle:version>52</sparkle:version>
+      <sparkle:shortVersionString>0.43.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 05 Dec 2026 10:00:19 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.43.1</h2>
+        <ul>
+          <li>Fixed the Copy Setup Prompt button in Settings → Cloud, which showed as a small circle instead of a labeled button.</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.43.1/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="PqLNiD+A+WXVI644/sX/MqnyHKGGwwG0paoAdOEn57p+oDGExFhP7onFSE6sY9/vAyO4+o5g1/4LXBmTcqrwCw=="
+        length="11687832"
+      />
+    </item>
+
+    <item>
       <title>Version 0.43.0</title>
       <sparkle:version>51</sparkle:version>
       <sparkle:shortVersionString>0.43.0</sparkle:shortVersionString>
