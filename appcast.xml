@@ -27,6 +27,28 @@
     -->
 
     <item>
+      <title>Version 0.43.0</title>
+      <sparkle:version>51</sparkle:version>
+      <sparkle:shortVersionString>0.43.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 05 Dec 2026 08:41:25 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.43.0</h2>
+        <ul>
+          <li>Set up cloud sharing by pasting a prompt into your coding agent (Claude Code, Codex, OpenCode). It deploys the share worker to your own Cloudflare account and keeps it up to date</li>
+          <li>Already set up with the Deploy to Cloudflare button? Run the prompt and it takes over your existing worker, keeping your links and token</li>
+          <li>Export notifications have a Show in Finder action</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.43.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="MIAgeTPexEaRO8EyZzmOQaicIrKeFOaTsL7l2jAqlX1WFv+cA9MQ0F452f4mL17GVpgS1m/Z6LhYH5qQWP++Aw=="
+        length="11687869"
+      />
+    </item>
+
+    <item>
       <title>Version 0.42.0</title>
       <sparkle:version>50</sparkle:version>
       <sparkle:shortVersionString>0.42.0</sparkle:shortVersionString>
