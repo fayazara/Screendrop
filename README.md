@@ -384,30 +384,26 @@ Shared recordings get a Loom-style page:
 
 Shared screenshots use a clean viewer with copy and download actions.
 
-The companion Worker lives at:
-
-[github.com/fayazara/screendrop-worker](https://github.com/fayazara/screendrop-worker)
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/fayazara/screendrop-worker)
+Screendrop doesn't run a server. You deploy the open-source share worker,
+[github.com/fayazara/screendrop-worker](https://github.com/fayazara/screendrop-worker),
+to your own Cloudflare account. It fits within the free plan.
 
 ### Cloud Setup
 
-The fastest setup is built into Screendrop:
+1. Open **Settings → Cloud** and click **Copy Setup Prompt**.
+2. Paste the prompt into a coding agent (Claude Code, Codex, OpenCode, …). It
+   forks or clones the worker, signs you in to Cloudflare, and deploys it with
+   an R2 bucket, a D1 database and a random upload token, following the
+   worker's [DEPLOY.md](https://github.com/fayazara/screendrop-worker/blob/main/DEPLOY.md).
+3. Paste the Worker URL and token it gives you into Settings → Cloud, and
+   click **Verify Connection**. The token is kept in your Keychain.
 
-1. Open **Settings → Cloud**.
-2. Copy the generated upload token.
-3. Click **Deploy to Cloudflare**.
-4. Paste the token when Cloudflare asks for the `UPLOAD_TOKEN` secret.
-5. After deployment, copy the Worker URL back into Screendrop.
-6. Click **Verify Connection**.
+To update the worker, run the same prompt again. Settings → Cloud tells you
+when there's a newer version, and the token stays the same.
 
-The deploy flow provisions the R2 and D1 bindings used by the Worker. For a manual deployment, configure the Worker with those bindings and store the token as a Worker secret:
-
-```bash
-npx wrangler secret put UPLOAD_TOKEN
-```
-
-Screendrop verifies the Worker URL and token before enabling uploads.
+If you made your worker with the old **Deploy to Cloudflare** button, run the
+prompt too. It includes your current Worker URL, so the agent takes that
+worker over and keeps its links, database, bucket and token.
 
 ### How Uploads Work
 
