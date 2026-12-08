@@ -41,6 +41,7 @@ enum ScreendropPreferences {
     static let annotationStartingToolKey = "annotationStartingTool"
     static let startingToolLastUsed = "lastUsed"
     static let trimFullscreenMenuBarKey = "trimFullscreenMenuBar"
+    static let screenshotFileNameTemplateKey = "screenshotFileNameTemplate"
     static let recordingCameraDeviceIDKey = "recordingCameraDeviceID"
     static let recordingMicrophoneDeviceIDKey = "recordingMicrophoneDeviceID"
     static let recordingSystemAudioKey = "recordingSystemAudio"
@@ -283,6 +284,11 @@ enum ScreendropPreferences {
             return true
         }
         return UserDefaults.standard.bool(forKey: trimFullscreenMenuBarKey)
+    }
+
+    /// The name pattern for new screenshots; see `ScreenshotFileNaming`.
+    static var screenshotFileNameTemplate: String {
+        UserDefaults.standard.string(forKey: screenshotFileNameTemplateKey) ?? ScreenshotFileNaming.defaultTemplate
     }
 
 }

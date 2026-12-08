@@ -12,6 +12,10 @@ struct ScreenshotsSettingsPane: View {
     @AppStorage(ScreendropPreferences.captureWindowShadowKey) private var captureWindowShadow = false
     @AppStorage(ScreendropPreferences.captureDelaySecondsKey) private var captureDelaySeconds = 0
     @AppStorage(ScreendropPreferences.trimFullscreenMenuBarKey) private var trimFullscreenMenuBar = true
+    @AppStorage(ScreendropPreferences.screenshotFileNameTemplateKey) private var fileNameTemplate = ScreenshotFileNaming.defaultTemplate
+
+    /// What the preview fills `{app}` and `{window}` with.
+    private static let sampleSource = CaptureSource(bundleIdentifier: nil, appName: "Safari", windowTitle: "Release Notes")
 
     private let delayOptions: [Int] = [0, 3, 5, 10]
 
@@ -23,6 +27,10 @@ struct ScreenshotsSettingsPane: View {
             exportFormatRawValue = newValue.rawValue
             autoCompress = newValue.usesLossyQuality
         }
+    }
+
+    private var fileNamePreview: String {
+        ScreenshotFileNaming.fileName(template: fileNameTemplate, source: Self.sampleSource, extension: "png")
     }
 
     var body: some View {
@@ -53,6 +61,36 @@ struct ScreenshotsSettingsPane: View {
                         "Trim menu bar from fullscreen captures",
                         detail: "On notched Macs, removes the empty black bar at the top of a fullscreen capture. A visible menu bar is kept."
                     )
+                }
+            }
+
+            Section("File Name") {
+                SettingsRow("Pattern") {
+                    TextField("Pattern", text: $fileNameTemplate, prompt: Text(ScreenshotFileNaming.defaultTemplate))
+                        .labelsHidden()
+                        .frame(width: 240)
+                }
+
+                SettingsRow("Insert") {
+                    HStack(spacing: Space.s) {
+                        ForEach(ScreenshotFileNaming.tokens) { token in
+                            SettingsButton(token.title) {
+                                fileNameTemplate += token.placeholder
+                            }
+                            .help("Insert \(token.placeholder)")
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(fileNamePreview)
+                        .font(.callout.monospaced())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Text("Names new screenshots. Tokens with nothing to fill in, like the app for a fullscreen capture of an empty desktop, are left out.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 

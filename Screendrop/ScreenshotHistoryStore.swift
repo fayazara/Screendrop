@@ -168,7 +168,7 @@ final class ScreenshotHistoryStore {
     func importScreenshot(from sourceURL: URL, source: CaptureSource? = nil) -> URL {
         do {
             try FileManager.default.createDirectory(at: Self.historyDirectory, withIntermediateDirectories: true)
-            let destinationURL = uniqueHistoryURL(for: sourceURL)
+            let destinationURL = uniqueHistoryURL(for: sourceURL, source: source)
 
             if sourceURL != destinationURL {
                 if FileManager.default.fileExists(atPath: destinationURL.path) {
@@ -473,9 +473,9 @@ final class ScreenshotHistoryStore {
         }
     }
 
-    private func uniqueHistoryURL(for sourceURL: URL) -> URL {
+    private func uniqueHistoryURL(for sourceURL: URL, source: CaptureSource? = nil) -> URL {
         let pathExtension = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension
-        let fileName = ScreenshotFileNaming.fileName(extension: pathExtension)
+        let fileName = ScreenshotFileNaming.fileName(source: source, extension: pathExtension)
         let initialURL = Self.historyDirectory.appendingPathComponent(fileName)
 
         guard FileManager.default.fileExists(atPath: initialURL.path) else {
