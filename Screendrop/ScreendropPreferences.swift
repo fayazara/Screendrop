@@ -42,6 +42,7 @@ enum ScreendropPreferences {
     static let annotationStartingToolKey = "annotationStartingTool"
     static let startingToolLastUsed = "lastUsed"
     static let trimFullscreenMenuBarKey = "trimFullscreenMenuBar"
+    static let hideDesktopIconsKey = "hideDesktopIcons"
     static let screenshotFileNameTemplateKey = "screenshotFileNameTemplate"
     /// The last area drawn for a screenshot, as `[x, y, width, height]` in
     /// global Quartz points (top-left origin), for Capture Previous Area.
@@ -288,6 +289,12 @@ enum ScreendropPreferences {
             return true
         }
         return UserDefaults.standard.bool(forKey: trimFullscreenMenuBarKey)
+    }
+
+    /// Whether fullscreen and area captures and recordings cover the desktop
+    /// icons (and widgets) with the wallpaper. Defaults to off.
+    static var hideDesktopIcons: Bool {
+        UserDefaults.standard.bool(forKey: hideDesktopIconsKey)
     }
 
     /// The name pattern for new screenshots; see `ScreenshotFileNaming`.

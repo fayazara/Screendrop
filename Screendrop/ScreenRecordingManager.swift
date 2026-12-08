@@ -37,6 +37,13 @@ struct ScreenRecordingSource {
 
     let kind: Kind
 
+    /// Whether the desktop shows in this recording, so the desktop-icons
+    /// cover applies. A window recording shows only its window.
+    var coversDesktop: Bool {
+        if case .window = kind { return false }
+        return true
+    }
+
     /// A window recording knows its app outright; a display or area falls
     /// back to the frontmost app's window on that display.
     var captureSource: CaptureSource? {
@@ -96,7 +103,17 @@ nonisolated struct ScreenRecordingCaptureOptions: Sendable {
 final class ScreenRecordingManager {
     static let shared = ScreenRecordingManager()
 
-    var state: ScreenRecordingState = .idle
+    var state: ScreenRecordingState = .idle {
+        didSet {
+            if state == .idle, holdsDesktopCover {
+                holdsDesktopCover = false
+                DesktopIconsCover.shared.release()
+            }
+        }
+    }
+    /// Set before the cover is raised, so a start torn down mid-raise still
+    /// releases it.
+    @ObservationIgnored private var holdsDesktopCover = false
     var elapsedTime: TimeInterval = 0
     var errorMessage: String?
     var onFinishRecording: ((RecordingSession, CGDirectDisplayID?) -> Void)?
@@ -174,6 +191,13 @@ final class ScreenRecordingManager {
                 // point must be able to remove or recover the directory.
                 self.session = session
                 startedSession = session
+                // Up before the shareable content is read, so the filter can
+                // keep the cover in a recording that leaves out Screendrop.
+                if source.coversDesktop, !holdsDesktopCover {
+                    holdsDesktopCover = true
+                    await DesktopIconsCover.shared.raise()
+                    guard isStarting(session: session) else { return }
+                }
                 let content = try await ScreenRecordingCapture.availableContent()
                 guard isStarting(session: session) else { return }
                 let target = try Self.captureTarget(for: source, content: content, options: options)
@@ -721,7 +745,8 @@ final class ScreenRecordingManager {
             filter = ScreenRecordingCapture.displayFilter(
                 display: freshDisplay,
                 content: content,
-                includesAppWindows: includesAppWindows
+                includesAppWindows: includesAppWindows,
+                keepingWindowIDs: DesktopIconsCover.shared.windowIDs
             )
             sourceSize = CGSize(width: freshDisplay.width, height: freshDisplay.height)
             // Input mapping rects are always Quartz top-left, the space
@@ -747,7 +772,8 @@ final class ScreenRecordingManager {
             filter = ScreenRecordingCapture.displayFilter(
                 display: freshDisplay,
                 content: content,
-                includesAppWindows: includesAppWindows
+                includesAppWindows: includesAppWindows,
+                keepingWindowIDs: DesktopIconsCover.shared.windowIDs
             )
             let mappedSourceRect = Self.sourceRect(
                 forAppKitSelectionRect: rect,
@@ -930,18 +956,24 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
     static func displayFilter(
         display: SCDisplay,
         content: SCShareableContent,
-        includesAppWindows: Bool
+        includesAppWindows: Bool,
+        keepingWindowIDs coverIDs: Set<CGWindowID> = []
     ) -> SCContentFilter {
         let excludedApps = includesAppWindows
             ? []
             : content.applications.filter { application in
                 application.bundleIdentifier == Bundle.main.bundleIdentifier
             }
+        // The desktop-icons cover is Screendrop's, but it stands in for the
+        // desktop, so it stays in when Screendrop's windows are left out.
+        let keptWindows = excludedApps.isEmpty || coverIDs.isEmpty
+            ? []
+            : content.windows.filter { coverIDs.contains($0.windowID) }
 
         return SCContentFilter(
             display: display,
             excludingApplications: excludedApps,
-            exceptingWindows: []
+            exceptingWindows: keptWindows
         )
     }
 

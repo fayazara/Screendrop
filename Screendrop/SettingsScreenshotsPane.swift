@@ -12,6 +12,7 @@ struct ScreenshotsSettingsPane: View {
     @AppStorage(ScreendropPreferences.captureWindowShadowKey) private var captureWindowShadow = false
     @AppStorage(ScreendropPreferences.captureDelaySecondsKey) private var captureDelaySeconds = 0
     @AppStorage(ScreendropPreferences.trimFullscreenMenuBarKey) private var trimFullscreenMenuBar = true
+    @AppStorage(ScreendropPreferences.hideDesktopIconsKey) private var hideDesktopIcons = false
     @AppStorage(ScreendropPreferences.screenshotFileNameTemplateKey) private var fileNameTemplate = ScreenshotFileNaming.defaultTemplate
 
     /// What the preview fills `{app}` and `{window}` with.
@@ -60,6 +61,13 @@ struct ScreenshotsSettingsPane: View {
                     SettingsControlLabel(
                         "Trim menu bar from fullscreen captures",
                         detail: "On notched Macs, removes the empty black bar at the top of a fullscreen capture. A visible menu bar is kept."
+                    )
+                }
+
+                Toggle(isOn: $hideDesktopIcons) {
+                    SettingsControlLabel(
+                        "Hide desktop icons",
+                        detail: "Covers desktop icons and widgets with your wallpaper during fullscreen and area screenshots and screen recordings."
                     )
                 }
             }

@@ -101,6 +101,8 @@ final class CaptureCoordinator {
             seconds: ScreendropPreferences.captureDelaySeconds,
             displayID: displayID
         ) else { return nil }
+        await DesktopIconsCover.shared.raise()
+        defer { DesktopIconsCover.shared.release() }
         let probe = CaptureSourceProbe(tracksPointer: false)
         let source = probe.finish(.display(displayID))
         guard let url = await ScreenshotManager.shared.captureFullscreen(displayID: displayID) else { return nil }
@@ -126,6 +128,8 @@ final class CaptureCoordinator {
     private func performCaptureArea() async -> URL? {
         // The self-timer is handled by screencapture's `-T` so the delay
         // happens *after* the area is drawn, not before.
+        await DesktopIconsCover.shared.raise()
+        defer { DesktopIconsCover.shared.release() }
         let probe = CaptureSourceProbe(tracksPointer: true)
         let captured = await ScreenshotManager.shared.captureArea(
             includeShadow: ScreendropPreferences.captureWindowShadow,
@@ -162,6 +166,8 @@ final class CaptureCoordinator {
             seconds: ScreendropPreferences.captureDelaySeconds,
             displayID: displayID
         ) else { return nil }
+        await DesktopIconsCover.shared.raise()
+        defer { DesktopIconsCover.shared.release() }
         let probe = CaptureSourceProbe(tracksPointer: false)
         let source = probe.finish(.region(area))
         guard let url = await ScreenshotManager.shared.captureRect(area) else { return nil }
