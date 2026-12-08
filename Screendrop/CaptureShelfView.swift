@@ -87,7 +87,14 @@ struct CaptureShelfView: View {
             }
 
             ForEach(Array(shelf.items.enumerated()), id: \.element.id) { index, item in
+                let gather = gatherOffset(for: item.id, at: index)
                 CaptureShelfCard(item: item, shelf: shelf)
+                    // While a stack is out, the other dragged cards sit
+                    // folded into the one it was picked up by.
+                    .offset(y: gather ?? 0)
+                    .scaleEffect(gather == nil ? 1 : 0.9)
+                    .opacity(gather == nil ? 1 : 0)
+                    .zIndex(item.id == shelf.dragAnchorID ? 1 : 0)
                     .offset(x: shelf.isAway ? CaptureShelfMetrics.panelWidth * outward : 0)
                     .animation(CaptureShelf.screenChange(leaving: shelf.isAway, index: index), value: shelf.isAway)
                     .transition(cardTransition)
@@ -101,8 +108,17 @@ struct CaptureShelfView: View {
         .motion(.morphQuick, value: showsHeader)
     }
 
+    /// How far a dragged card moves to sit on the drag's anchor card, or nil
+    /// when it stays put.
+    private func gatherOffset(for id: ShelfItem.ID, at index: Int) -> CGFloat? {
+        guard let anchor = shelf.dragAnchorID, id != anchor, shelf.draggingIDs.contains(id),
+              let anchorIndex = shelf.items.firstIndex(where: { $0.id == anchor }) else { return nil }
+        let pitch = CaptureShelfMetrics.cardSize.height + CaptureShelfMetrics.cardSpacing
+        return CGFloat(anchorIndex - index) * pitch
+    }
+
     private var showsHeader: Bool {
-        isShelfHovered && !shelf.isTucked && !shelf.isMoving && !shelf.items.isEmpty && shelf.draggingID == nil
+        isShelfHovered && !shelf.isTucked && !shelf.isMoving && !shelf.items.isEmpty && !shelf.isDragging
     }
 
     private func setShelfHovered(_ isHovered: Bool) {
@@ -286,3 +302,4 @@ private extension CGSize {
         width * width + height * height > distance * distance
     }
 }
+

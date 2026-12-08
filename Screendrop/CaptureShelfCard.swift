@@ -8,6 +8,8 @@
 //  middle. While it is busy (compressing, preparing a recording, uploading)
 //  or has just finished something, that state takes the actions' place.
 //  Every action is also in its context menu, and it drags out as a file.
+//  ⌘- or ⇧-click selects cards; dragging any selected card takes them all
+//  (see CaptureShelfDragSource).
 //
 //  The controls are light Liquid Glass. The shelf's panel is rarely key, so
 //  it reports itself active (see CaptureShelfPanel) or the glass would draw
@@ -40,6 +42,24 @@ struct CaptureShelfCard: View {
             .overlay { overlay }
             .clipShape(shape)
             .overlay { shape.strokeBorder(Palette.strongHairline, lineWidth: 1) }
+            .overlay {
+                if isSelected {
+                    shape.strokeBorder(Color.accentColor, lineWidth: 3)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if isSelected, !showsActions {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(Color.accentColor, in: .circle)
+                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                        .padding(7)
+                        .transition(.blurPop)
+                }
+            }
             // Flatten before the shadow, so the rounded clip and the stroke
             // move as one layer while the card slides.
             .compositingGroup()
@@ -54,28 +74,36 @@ struct CaptureShelfCard: View {
             .motion(.morphQuick, value: showsActions)
             .motion(.morphQuick, value: item.flash)
             .motion(.morphQuick, value: item.activity)
+            .motion(.morphQuick, value: isSelected)
             .simultaneousGesture(TapGesture(count: 2).onEnded { shelf.openEditor(id: item.id) })
-            .draggable(item.url) {
-                Image(nsImage: item.thumbnail)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: CaptureShelfMetrics.cardSize.width)
-                    .clipShape(shape)
-            }
-            .onDragSessionUpdated { session in
-                switch session.phase {
-                case .active: shelf.beginDrag(id: item.id)
-                case .ended: shelf.endDrag(id: item.id)
-                default: break
+            .simultaneousGesture(TapGesture().onEnded { click() })
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 4).onChanged { value in
+                    // The AppKit drag takes the mouse from here on; the
+                    // shelf's own flag keeps a second one from starting.
+                    CaptureShelfDragSource.shared.begin(anchor: item.id, grabPoint: value.startLocation)
                 }
-            }
+            )
             .contextMenu { contextMenu }
             .help(item.kind == .video ? "Double-click to edit" : "Double-click to annotate")
             .accessibilityElement(children: .contain)
             .accessibilityLabel(item.kind == .video ? "Recording" : "Screenshot")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var isDragging: Bool { shelf.draggingID == item.id }
+    /// ⌘- or ⇧-click adds the card to the selection or takes it out; a
+    /// plain click lets the selection go.
+    private func click() {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) || flags.contains(.shift) {
+            shelf.toggleSelection(item.id)
+        } else {
+            shelf.clearSelection()
+        }
+    }
+
+    private var isSelected: Bool { shelf.selectedIDs.contains(item.id) }
+    private var isDragging: Bool { shelf.draggingIDs.contains(item.id) }
     private var isUploading: Bool { uploader.uploadingItems.contains(item.id) }
     private var uploadedLink: String? { uploader.uploadedURLs[item.id] }
     /// Held back while the shelf moves, then shown if the pointer is still

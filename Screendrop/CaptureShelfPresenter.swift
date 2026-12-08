@@ -21,6 +21,9 @@ final class CaptureShelfPresenter {
     var onEditVideo: ((URL) -> Void)?
 
     private var panel: NSPanel?
+    /// The view a card's drag starts from: AppKit drags begin on a view, in
+    /// its coordinates.
+    private(set) weak var hostingView: NSView?
     private var targetDisplayID: CGDirectDisplayID?
     private var keyMonitor: Any?
     private var globalKeyMonitor: Any?
@@ -111,7 +114,7 @@ final class CaptureShelfPresenter {
     private func followPointerIfNeeded() {
         let shelf = CaptureShelf.shared
         guard let panel, panel.isVisible, relocationTask == nil,
-              shelf.draggingID == nil, !QuickLookPreviewPresenter.isShown,
+              !shelf.isDragging, !QuickLookPreviewPresenter.isShown,
               let displayID = pointerDisplayID(), displayID != targetDisplayID else { return }
 
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -168,7 +171,9 @@ final class CaptureShelfPresenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         PreviewWindowCaptureExclusion.shared.register(window: panel)
 
-        panel.setHostedContent(CaptureShelfHostingView(rootView: CaptureShelfView()))
+        let hostingView = CaptureShelfHostingView(rootView: CaptureShelfView())
+        panel.setHostedContent(hostingView)
+        self.hostingView = hostingView
 
         self.panel = panel
         installMonitors()

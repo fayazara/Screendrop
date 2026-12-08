@@ -72,7 +72,13 @@ final class CaptureShelf {
     private(set) var items: [ShelfItem] = []
     private(set) var tuckReasons: Set<TuckReason> = []
     var hoveredID: ShelfItem.ID?
-    private(set) var draggingID: ShelfItem.ID?
+    /// The cards out in the current drag: one, or the whole selection.
+    private(set) var draggingIDs: Set<ShelfItem.ID> = []
+    /// The card the drag was picked up by. The rest of the drag gathers
+    /// into it while the stack is out.
+    private(set) var dragAnchorID: ShelfItem.ID?
+    /// Cards picked with ⌘- or ⇧-click. Dragging any of them drags them all.
+    private(set) var selectedIDs: Set<ShelfItem.ID> = []
     /// True while cards slide in, out, or along the column. Cards hold
     /// their hover state until it settles: a card sliding under a resting
     /// pointer would otherwise flash its controls on and off.
@@ -94,6 +100,7 @@ final class CaptureShelf {
     private init() {}
 
     var isTucked: Bool { !tuckReasons.isEmpty }
+    var isDragging: Bool { !draggingIDs.isEmpty }
 
     var hoveredItem: ShelfItem? {
         hoveredID.flatMap(item(id:))
@@ -257,7 +264,9 @@ final class CaptureShelf {
         withAnimation(Self.slideIfAllowed) {
             items.remove(at: index)
             if hoveredID == id { hoveredID = nil }
-            if draggingID == id { draggingID = nil }
+            draggingIDs.remove(id)
+            selectedIDs.remove(id)
+            if dragAnchorID == id { dragAnchorID = nil }
             if items.isEmpty { tuckReasons.removeAll() }
         } completion: {
             CaptureShelfPresenter.shared.closeIfEmpty()
@@ -273,7 +282,9 @@ final class CaptureShelf {
             items.removeAll()
             tuckReasons.removeAll()
             hoveredID = nil
-            draggingID = nil
+            draggingIDs.removeAll()
+            dragAnchorID = nil
+            selectedIDs.removeAll()
         } completion: {
             CaptureShelfPresenter.shared.closeIfEmpty()
         }
@@ -314,18 +325,63 @@ final class CaptureShelf {
         }
     }
 
-    func beginDrag(id: ShelfItem.ID) {
-        QuickLookPreviewPresenter.dismiss()
-        draggingID = id
+    /// What a drag picked up by `id` carries, in shelf order: the whole
+    /// selection when the card is in it, else that card alone.
+    func dragIDs(startingAt id: ShelfItem.ID) -> [ShelfItem.ID] {
+        guard selectedIDs.contains(id) else { return [id] }
+        return items.map(\.id).filter(selectedIDs.contains)
     }
 
-    func endDrag(id: ShelfItem.ID) {
-        if ScreendropPreferences.previewCloseAfterDragging {
-            dismiss(id: id)
-        } else {
-            withAnimation(.morphQuickIfAllowed) { draggingID = nil }
+    /// The other cards spring into the anchor as one motion while the stack
+    /// lifts off it.
+    func beginDrag(anchor: ShelfItem.ID, ids: [ShelfItem.ID]) {
+        let ids = Set(ids).intersection(items.map(\.id))
+        guard ids.contains(anchor), draggingIDs.isEmpty else { return }
+        QuickLookPreviewPresenter.dismiss()
+        hoveredID = nil
+        withAnimation(.morphIfAllowed) {
+            dragAnchorID = anchor
+            draggingIDs = ids
         }
     }
+
+    /// A drop closes the cards when Settings says to. A cancelled drag (no
+    /// drop, or a refused one) springs them back out of the anchor with the
+    /// selection kept.
+    func endDrag(dropped: Bool) {
+        guard !draggingIDs.isEmpty else { return }
+        let ending = draggingIDs
+        if dropped, ScreendropPreferences.previewCloseAfterDragging {
+            for id in items.map(\.id) where ending.contains(id) {
+                dismiss(id: id)
+            }
+            return
+        }
+        withAnimation(.morphIfAllowed) {
+            draggingIDs.removeAll()
+            dragAnchorID = nil
+            if dropped { selectedIDs.subtract(ending) }
+        }
+    }
+
+    // MARK: - Selection
+
+    func toggleSelection(_ id: ShelfItem.ID) {
+        guard item(id: id) != nil else { return }
+        withAnimation(.morphQuickIfAllowed) {
+            if selectedIDs.contains(id) {
+                selectedIDs.remove(id)
+            } else {
+                selectedIDs.insert(id)
+            }
+        }
+    }
+
+    func clearSelection() {
+        guard !selectedIDs.isEmpty else { return }
+        withAnimation(.morphQuickIfAllowed) { selectedIDs.removeAll() }
+    }
+
 
     // MARK: - Actions
 
@@ -642,7 +698,8 @@ final class CaptureShelf {
     private func autoCloseIfIdle(id: ShelfItem.ID) {
         guard let item = item(id: id), !item.isEngaged else { return }
         let isBusy = hoveredID == id
-            || draggingID == id
+            || draggingIDs.contains(id)
+            || selectedIDs.contains(id)
             || item.activity != nil
             || CloudUploader.shared.uploadingItems.contains(id)
             || QuickLookPreviewPresenter.isShown
