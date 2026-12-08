@@ -90,6 +90,21 @@ nonisolated struct TakeAreaScreenshotIntent: AppIntent {
     }
 }
 
+nonisolated struct TakePreviousAreaScreenshotIntent: AppIntent {
+    static var title: LocalizedStringResource = "Take Previous Area Screenshot"
+    static var description = IntentDescription(
+        "Captures the area you last dragged out again, without selecting it, and adds it to Screendrop's history."
+    )
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
+        guard let url = await CaptureCoordinator.shared.capturePreviousAreaAwaiting() else {
+            throw ScreendropIntentError.captureCancelled
+        }
+        return .result(value: IntentFile(fileURL: url))
+    }
+}
+
 nonisolated struct CaptureTextIntent: AppIntent {
     static var title: LocalizedStringResource = "Capture Text"
     static var description = IntentDescription(
@@ -203,6 +218,14 @@ nonisolated struct ScreendropShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Take Area Screenshot",
             systemImageName: "crop"
+        )
+        AppShortcut(
+            intent: TakePreviousAreaScreenshotIntent(),
+            phrases: [
+                "Capture the previous area with \(.applicationName)"
+            ],
+            shortTitle: "Take Previous Area Screenshot",
+            systemImageName: "arrow.counterclockwise.square"
         )
         AppShortcut(
             intent: CaptureTextIntent(),

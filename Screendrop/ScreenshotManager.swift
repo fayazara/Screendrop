@@ -84,6 +84,19 @@ final class ScreenshotManager {
         return await runScreencapture(args: args)
     }
 
+    // MARK: - Fixed Area Capture
+
+    /// Captures a known area without any selection UI: Capture Previous Area.
+    /// `rect` is in global Quartz points (top-left origin of the main
+    /// display), which is what `screencapture -R` takes.
+    func captureRect(_ rect: CGRect) async -> URL? {
+        let rect = rect.integral
+        let value = [rect.minX, rect.minY, rect.width, rect.height]
+            .map { String(Int($0)) }
+            .joined(separator: ",")
+        return await runScreencapture(args: ["-R", value])
+    }
+
     /// Builds the `-T <seconds>` delay arguments, or none when the timer is off.
     private func delayArguments(_ seconds: Int) -> [String] {
         seconds > 0 ? ["-T", "\(seconds)"] : []

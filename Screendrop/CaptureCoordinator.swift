@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import OSLog
 import ScreenCaptureKit
 import SwiftUI
 
@@ -23,6 +24,7 @@ enum CaptureTextOutcome {
 final class CaptureCoordinator {
     
     static let shared = CaptureCoordinator()
+    private static let logger = Logger(subsystem: "com.fayazahmed.Screendrop", category: "Capture")
     
     /// Set by the App to open the preview window. Returns the URL the
     /// capture was imported to in history, so awaitable capture callers
@@ -49,6 +51,10 @@ final class CaptureCoordinator {
         Task { await performCaptureText() }
     }
 
+    func capturePreviousArea() {
+        Task { await performCapturePreviousArea() }
+    }
+
     // MARK: - Awaitable Capture Actions
 
     /// Awaitable variants for callers (App Intents / Shortcuts) that need the
@@ -69,6 +75,11 @@ final class CaptureCoordinator {
     @discardableResult
     func captureAreaAwaiting() async -> URL? {
         await performCaptureArea()
+    }
+
+    @discardableResult
+    func capturePreviousAreaAwaiting() async -> URL? {
+        await performCapturePreviousArea()
     }
 
     /// Returns the recognized text rather than a URL - Capture Text produces
@@ -122,8 +133,49 @@ final class CaptureCoordinator {
         )
         let source = probe.finish(.area)
         guard let url = captured else { return nil }
+        if let pixelSize = ScreenshotImageLoader.imageSize(at: url),
+           let area = probe.drawnArea(imagePixelSize: pixelSize) {
+            ScreendropPreferences.screenshotLastArea = area
+            Self.logger.debug("Saved previous area \(area.debugDescription, privacy: .public)")
+        } else {
+            Self.logger.notice("Couldn't work out the drawn area; Capture Previous Area keeps the last one")
+        }
         let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
         return finishCapture(url: url, displayID: displayID, source: source)
+    }
+
+    /// Captures the area last drawn with Capture Area again, with no
+    /// selection: for a series of shots of the same spot. Before any area
+    /// has been drawn, or once it's off every display, it falls back to
+    /// drawing one.
+    @discardableResult
+    private func performCapturePreviousArea() async -> URL? {
+        guard let area = ScreendropPreferences.screenshotLastArea,
+              let displayID = Self.display(containing: area) else {
+            return await performCaptureArea()
+        }
+        CaptureShelfPresenter.shared.setTargetDisplay(displayID)
+
+        // Nothing to pick, so the self-timer counts down first, like
+        // Fullscreen.
+        guard await CaptureCountdownPresenter.shared.runIfNeeded(
+            seconds: ScreendropPreferences.captureDelaySeconds,
+            displayID: displayID
+        ) else { return nil }
+        let probe = CaptureSourceProbe(tracksPointer: false)
+        let source = probe.finish(.region(area))
+        guard let url = await ScreenshotManager.shared.captureRect(area) else { return nil }
+        return finishCapture(url: url, displayID: displayID, source: source)
+    }
+
+    /// The display under the middle of a global Quartz rect, if any.
+    private static func display(containing rect: CGRect) -> CGDirectDisplayID? {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return nil }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        return displays.prefix(Int(count)).first { CGDisplayBounds($0).contains(center) }
     }
 
     /// Capture Text is the odd one out: it recognizes the text inside the drawn

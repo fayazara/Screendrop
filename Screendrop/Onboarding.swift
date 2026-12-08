@@ -154,6 +154,7 @@ extension CaptureHotkeyAction {
         case .fullscreen: "Capture screen"
         case .textCapture: "Copy text from screen"
         case .screenRecording: "Record screen"
+        case .previousArea: "Capture previous area"
         }
     }
 
@@ -164,6 +165,7 @@ extension CaptureHotkeyAction {
         case .fullscreen: "display"
         case .textCapture: "text.viewfinder"
         case .screenRecording: "record.circle"
+        case .previousArea: "arrow.counterclockwise.square"
         }
     }
 }

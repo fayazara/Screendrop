@@ -21,6 +21,7 @@ enum ScreendropPreferences {
     static let windowHotkeyKey = "captureHotkey.window"
     static let areaHotkeyKey = "captureHotkey.area"
     static let textCaptureHotkeyKey = "captureHotkey.textCapture"
+    static let previousAreaHotkeyKey = "captureHotkey.previousArea"
     static let screenRecordingHotkeyKey = "captureHotkey.screenRecording"
     static let playSoundsKey = "playSounds"
     static let showMenuBarIconKey = "showMenuBarIcon"
@@ -42,6 +43,9 @@ enum ScreendropPreferences {
     static let startingToolLastUsed = "lastUsed"
     static let trimFullscreenMenuBarKey = "trimFullscreenMenuBar"
     static let screenshotFileNameTemplateKey = "screenshotFileNameTemplate"
+    /// The last area drawn for a screenshot, as `[x, y, width, height]` in
+    /// global Quartz points (top-left origin), for Capture Previous Area.
+    static let screenshotLastAreaKey = "screenshotLastArea"
     static let recordingCameraDeviceIDKey = "recordingCameraDeviceID"
     static let recordingMicrophoneDeviceIDKey = "recordingMicrophoneDeviceID"
     static let recordingSystemAudioKey = "recordingSystemAudio"
@@ -289,6 +293,25 @@ enum ScreendropPreferences {
     /// The name pattern for new screenshots; see `ScreenshotFileNaming`.
     static var screenshotFileNameTemplate: String {
         UserDefaults.standard.string(forKey: screenshotFileNameTemplateKey) ?? ScreenshotFileNaming.defaultTemplate
+    }
+
+    /// Global Quartz points, top-left origin.
+    static var screenshotLastArea: CGRect? {
+        get {
+            guard let values = UserDefaults.standard.array(forKey: screenshotLastAreaKey) as? [Double],
+                  values.count == 4, values.allSatisfy(\.isFinite), values[2] >= 1, values[3] >= 1 else { return nil }
+            return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+        }
+        set {
+            guard let rect = newValue?.standardized, rect.width >= 1, rect.height >= 1 else {
+                UserDefaults.standard.removeObject(forKey: screenshotLastAreaKey)
+                return
+            }
+            UserDefaults.standard.set(
+                [rect.minX, rect.minY, rect.width, rect.height].map(Double.init),
+                forKey: screenshotLastAreaKey
+            )
+        }
     }
 
 }

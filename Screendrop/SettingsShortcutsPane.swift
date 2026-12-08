@@ -7,10 +7,10 @@ import AppKit
 import SwiftUI
 
 /// Settings → Shortcuts: every global capture shortcut in one list, in the
-/// order of their default keys (⌥1 to ⌥5). One recorder serves every row,
+/// order of their default keys (⌥1 to ⌥6). One recorder serves every row,
 /// so only one well can listen at a time.
 struct ShortcutsSettingsPane: View {
-    private let actions: [CaptureHotkeyAction] = [.fullscreen, .window, .area, .screenRecording, .textCapture]
+    private let actions: [CaptureHotkeyAction] = [.fullscreen, .window, .area, .screenRecording, .textCapture, .previousArea]
 
     @State private var shortcuts = CaptureHotkeyPreferences.shortcuts()
     @State private var recorder = HotkeyShortcutRecorder()
@@ -93,6 +93,7 @@ struct ShortcutsSettingsPane: View {
         case .fullscreen: "Capture Fullscreen"
         case .textCapture: "Capture Text"
         case .screenRecording: "Record Screen"
+        case .previousArea: "Capture Previous Area"
         }
     }
 

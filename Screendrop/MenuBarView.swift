@@ -36,6 +36,12 @@ struct MenuBarView: View {
             }
 
             Button {
+                CaptureCoordinator.shared.capturePreviousArea()
+            } label: {
+                Label("Capture Previous Area", systemImage: "arrow.counterclockwise.square")
+            }
+
+            Button {
                 CaptureCoordinator.shared.captureText()
             } label: {
                 Label("Capture Text", systemImage: "text.viewfinder")
