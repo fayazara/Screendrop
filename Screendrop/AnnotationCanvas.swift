@@ -752,11 +752,14 @@ struct AnnotationCanvas: View {
 
         if hasActiveInteraction {
             setCursor(model.isTransformingExistingAnnotation ? .closedHand : .placement)
-        } else if model.hoveredAnnotation(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) != nil {
-            setCursor(.openHand)
         } else if model.selectedTool == .select {
-            setCursor(.arrow)
+            let isOverAnnotation = model.hoveredAnnotation(
+                at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame
+            ) != nil
+            setCursor(isOverAnnotation ? .openHand : .arrow)
         } else {
+            // A drawing tool adds a new shape even on top of an existing one (a pasted image
+            // included), so it keeps the crosshair rather than offering to grab what's under it.
             setCursor(.placement)
         }
     }
