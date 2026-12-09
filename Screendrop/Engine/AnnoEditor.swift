@@ -306,12 +306,18 @@ final class AnnoEditor {
         notifyChanged()
     }
 
+    /// Pasted images move freely: the content grows to take them in rather than stopping them at
+    /// the boundary.
+    var selectionContainsImage: Bool {
+        selectedShapes.contains { $0.isImage }
+    }
+
     func nudgeSelected(dx: Double, dy: Double) {
         guard !selectedIds.isEmpty else { return }
         var dx = dx
         var dy = dy
         // Arrow keys stop at the boundary too.
-        if let limits = pageLimits {
+        if let limits = pageLimits, !selectionContainsImage {
             let boxes = selectedIds.compactMap { document.pageBounds($0) }
             if !boxes.isEmpty {
                 let box = Box.common(boxes)

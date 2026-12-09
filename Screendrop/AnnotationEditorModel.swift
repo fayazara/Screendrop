@@ -34,7 +34,12 @@ final class AnnotationEditorModel {
     /// Whether the currently displayed `previewImage` is a downscaled copy of
     /// the source (low-resolution preview preference). Exports are unaffected.
     var isPreviewDownscaled = false
-    var imageSize: CGSize = .zero
+    var imageSize: CGSize = .zero {
+        didSet { refreshContentExtent() }
+    }
+    /// The page area the canvas and the export cover (`AnnoContentExtent`): the screenshot, grown
+    /// to take in pasted images.
+    private(set) var contentExtent: CGRect = .zero
 
     var selectedTool: AnnotationTool = .rectangle
     var selectedSwatch: AnnotationSwatch = .red
@@ -102,7 +107,24 @@ final class AnnotationEditorModel {
     init() {
         engine.onChange = { [weak self] in
             self?.revision &+= 1
+            self?.refreshContentExtent()
         }
+    }
+
+    // MARK: - Content extent
+
+    /// Held still while a shape is being moved or resized: the canvas refits to the extent, and
+    /// refitting under the pointer would move the shape being dragged. It catches up on release.
+    private func refreshContentExtent() {
+        guard !isTransformingExistingAnnotation else { return }
+        let extent = AnnoContentExtent.rect(imageSize: imageSize, shapes: engine.shapes)
+        guard extent != contentExtent else { return }
+        withAnimation(.canvasMoveIfAllowed) { contentExtent = extent }
+    }
+
+    /// Where the screenshot sits inside the content's displayed frame.
+    func screenshotFrame(inContentFrame contentFrame: CGRect) -> CGRect {
+        AnnoContentExtent.screenshotFrame(in: contentFrame, extent: contentExtent, imageSize: imageSize)
     }
 
     // MARK: - Engine surface

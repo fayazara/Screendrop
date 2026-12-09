@@ -64,19 +64,23 @@ struct AnnotationCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
+            // The layout frames the content (the screenshot plus any pasted image reaching past
+            // it); the screenshot keeps its own frame inside that.
             let backgroundLayout = AnnotationBackgroundLayout.make(
-                contentSize: model.imageSize,
+                contentSize: model.contentExtent.size,
                 settings: model.backgroundSettings
             )
             let viewport = configuredViewport(in: proxy.size)
             let canvasFrame = viewport.frame
             let displayLayout = backgroundLayout.scaled(to: canvasFrame)
-            let imageFrame = displayLayout.imageFrame
-            let boundaryFrame = model.backgroundSettings.usesCanvasLayout ? displayLayout.canvasFrame : imageFrame
+            let contentFrame = displayLayout.imageFrame
+            let imageFrame = model.screenshotFrame(inContentFrame: contentFrame)
+            let boundaryFrame = model.backgroundSettings.usesCanvasLayout ? displayLayout.canvasFrame : contentFrame
             let allowedBounds = model.annotationBounds(for: imageFrame, boundaryFrame: boundaryFrame)
+            let borderInset = contentFrame.minX - displayLayout.cardFrame.minX
             let screenshotGeometry = AnnotationScreenshotFrameGeometry(
                 imageRect: imageFrame,
-                cardRect: displayLayout.cardFrame,
+                cardRect: imageFrame.insetBy(dx: -borderInset, dy: -borderInset),
                 settings: model.backgroundSettings
             )
             let clipCorners = swiftUICornerRadii(screenshotGeometry.imageCornerRadii)
