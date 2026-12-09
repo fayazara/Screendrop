@@ -91,6 +91,7 @@ struct AnnotationEditorWindow: View {
                 onUndo: model.undo,
                 onRedo: model.redo,
                 onSelectAll: model.selectAllAnnotations,
+                onPaste: model.pasteImage,
                 onSelectTool: model.selectTool,
                 onZoomIn: model.zoomIn,
                 onZoomOut: model.zoomOut,

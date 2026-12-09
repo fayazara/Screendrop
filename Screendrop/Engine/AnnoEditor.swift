@@ -282,6 +282,21 @@ final class AnnoEditor {
         notifyChanged()
     }
 
+    /// Adds a pasted image on top of every shape and selects it, ready to move or resize.
+    func insertImage(_ props: ImageProps, centeredAt center: Vec) {
+        stopEditingText()
+        markUndo()
+        let shape = AnnoShape(
+            x: center.x - props.w / 2,
+            y: center.y - props.h / 2,
+            kind: .image(props)
+        )
+        document.add(shape)
+        tool = .select
+        selectedIds = [shape.id]
+        notifyChanged()
+    }
+
     func deleteSelected() {
         guard !selectedIds.isEmpty else { return }
         markUndo()

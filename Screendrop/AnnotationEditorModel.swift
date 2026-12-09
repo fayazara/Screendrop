@@ -442,7 +442,7 @@ final class AnnotationEditorModel {
             case var .arrow(p): p.swatch = swatch; shape.kind = .arrow(p)
             case var .text(p): p.swatch = swatch; shape.kind = .text(p)
             case var .numbered(p): p.swatch = swatch; shape.kind = .numbered(p)
-            case .redaction, .highlight: break
+            case .redaction, .highlight, .image: break
             }
         }
     }
@@ -505,6 +505,29 @@ final class AnnotationEditorModel {
 
     func deleteSelectedAnnotation() {
         engine.deleteSelected()
+    }
+
+    /// Pastes the clipboard's image over the screenshot, selected so it can be moved and resized
+    /// straight away. Returns false when there is no image, so Command-V falls through.
+    @discardableResult
+    func pasteImage() -> Bool {
+        guard !isCropping, imageSize.width > 0, imageSize.height > 0,
+              let payload = AnnotationPastedImage.read(from: .general) else { return false }
+        // Page space is the screenshot's pixels, so the paste keeps its own pixel size unless it
+        // wouldn't fit comfortably inside the screenshot.
+        let fit = min(
+            1,
+            imageSize.width * 0.8 / payload.pixelSize.width,
+            imageSize.height * 0.8 / payload.pixelSize.height
+        )
+        let props = ImageProps(
+            data: payload.data,
+            w: Double(payload.pixelSize.width * fit),
+            h: Double(payload.pixelSize.height * fit)
+        )
+        selectedTool = .select
+        engine.insertImage(props, centeredAt: Vec(Double(imageSize.width) / 2, Double(imageSize.height) / 2))
+        return true
     }
 
     func selectAllAnnotations() {
@@ -782,6 +805,9 @@ extension AnnotationEditorModel {
         case var .numbered(p):
             p.diameter *= uniform
             shape.kind = .numbered(p)
+        case var .image(p):
+            p.w *= sx; p.h *= sy
+            shape.kind = .image(p)
         case var .draw(p):
             p.points = p.points.map { Vec($0.x * sx, $0.y * sy, $0.z) }
             p.strokeWidth *= uniform
