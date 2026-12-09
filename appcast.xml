@@ -27,6 +27,29 @@
     -->
 
     <item>
+      <title>Version 0.44.0</title>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>0.44.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 09 Dec 2026 05:15:14 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.44.0</h2>
+        <ul>
+          <li>Capture Previous Area: grab the same region as your last area capture with one shortcut (⌥6 by default)</li>
+          <li>Hide desktop icons while capturing, in Settings → Screenshots</li>
+          <li>File name template for screenshots, with date, time, app and window tokens</li>
+          <li>Select several shelf cards with ⌘- or ⇧-click and drag them out together</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.44.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="t6FMTbM6ELPPi8VJOw47B+qxyUl4XdBB1rQa6kwZElqb2kH3l5ZnBriFHB4L9cUNI/6qnKV+iv6Ytgz2HW3yAA=="
+        length="11732095"
+      />
+    </item>
+
+    <item>
       <title>Version 0.43.1</title>
       <sparkle:version>52</sparkle:version>
       <sparkle:shortVersionString>0.43.1</sparkle:shortVersionString>
