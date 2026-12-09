@@ -26,6 +26,9 @@ enum ImageTextRecognizer {
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
                 request.usesLanguageCorrection = true
+                // Without this, Vision reads only English and turns other
+                // scripts, such as Arabic, into Latin garbage.
+                request.automaticallyDetectsLanguage = true
 
                 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                 do {
