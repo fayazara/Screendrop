@@ -2,7 +2,7 @@ import CoreGraphics
 
 extension AnnotationEditorModel {
     var canvasPixelSize: CGSize {
-        AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings).canvasSize
+        AnnotationBackgroundLayout.make(contentSize: contentExtent.size, settings: backgroundSettings).canvasSize
     }
 
     var zoomPercent: Int { canvasViewport.zoomPercent }
@@ -14,18 +14,19 @@ extension AnnotationEditorModel {
     /// Where the image sits in the viewport right now, in viewport points.
     var displayedImageFrame: CGRect? {
         guard canvasViewport.layout != nil else { return nil }
-        return AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings)
+        let contentFrame = AnnotationBackgroundLayout.make(contentSize: contentExtent.size, settings: backgroundSettings)
             .scaled(to: canvasViewport.frame)
             .imageFrame
+        return screenshotFrame(inContentFrame: contentFrame)
     }
 
     /// Leaving crop mode: shows the current image at `imageRect` under the
     /// layout without the crop handle margin, then asks the canvas to animate
     /// to the fit. A crop thereby grows out of the box it was cut from.
     func revealCanvasLeavingCrop(imageAt imageRect: CGRect?) {
-        let background = AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings)
+        let background = AnnotationBackgroundLayout.make(contentSize: contentExtent.size, settings: backgroundSettings)
         guard let imageRect, var layout = canvasViewport.layout,
-              background.imageRect.width > 0 else {
+              background.imageRect.width > 0, imageSize.width > 0 else {
             resetZoom()
             return
         }
@@ -33,10 +34,15 @@ extension AnnotationEditorModel {
         layout.fitInsets = CGSize(width: layout.fitInsets.width - Self.cropHandleMargin,
                                   height: layout.fitInsets.height - Self.cropHandleMargin)
         layout.overscroll = 0
-        let scale = imageRect.width / background.imageRect.width
+        // The screenshot's corner in canvas pixels; the content can reach past it.
+        let screenshotOrigin = CGPoint(
+            x: background.imageRect.minX - contentExtent.minX,
+            y: background.imageRect.minY - contentExtent.minY
+        )
+        let scale = imageRect.width / imageSize.width
         canvasViewport.show(CGRect(
-            x: imageRect.minX - background.imageRect.minX * scale,
-            y: imageRect.minY - background.imageRect.minY * scale,
+            x: imageRect.minX - screenshotOrigin.x * scale,
+            y: imageRect.minY - screenshotOrigin.y * scale,
             width: background.canvasSize.width * scale,
             height: background.canvasSize.height * scale
         ), in: layout)

@@ -23,6 +23,8 @@ struct RenderElement {
         case numbered(NumberedProps)
         /// Glyph outlines, already positioned in the shape's local space.
         case glyphs(CGPath)
+        /// A pasted image, filling the shape's local rect.
+        case image(ImageProps)
     }
 
     var content: Content
@@ -62,6 +64,8 @@ enum AnnoShapeRenderer {
             [RenderElement(content: .spotlight(CGSize(width: props.w, height: props.h)))]
         case let .numbered(props):
             [RenderElement(content: .numbered(props))]
+        case let .image(props):
+            [RenderElement(content: .image(props))]
         }
     }
 

@@ -85,12 +85,17 @@ enum AnnotationRenderer {
             // wide-gamut colors survive the export instead of being pulled
             // down to device RGB. Previews already render this way.
             let colorSpace = exportColorSpace(for: sourceImage)
+            let extent = AnnoContentExtent.rect(
+                imageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
+                shapes: shapes
+            )
             let renderedImage: CGImage
             if backgroundSettings.hasRenderableContent {
                 renderedImage = try AnnotationBackgroundRenderer.compose(
                     contentImage: sourceImage,
                     settings: backgroundSettings,
                     colorSpace: colorSpace,
+                    contentExtent: extent,
                     foregroundOverlay: { context, layout, imageRect, imageClipPath in
                         drawAnnotations(
                             shapes,
@@ -111,7 +116,7 @@ enum AnnotationRenderer {
                     }
                 )
             } else {
-                renderedImage = try renderAnnotatedImage(sourceImage, shapes: shapes, colorSpace: colorSpace)
+                renderedImage = try renderAnnotatedImage(sourceImage, shapes: shapes, extent: extent, colorSpace: colorSpace)
             }
 
             if FileManager.default.fileExists(atPath: destinationURL.path) {
@@ -178,13 +183,16 @@ enum AnnotationRenderer {
         return colorSpace
     }
 
+    /// `extent` is the content in page space; anywhere it reaches past the screenshot (pasted
+    /// images dragged off its edge) is left transparent.
     nonisolated private static func renderAnnotatedImage(
         _ cgImage: CGImage,
         shapes: [AnnoShape],
+        extent: CGRect,
         colorSpace: CGColorSpace
     ) throws -> CGImage {
-        let width = cgImage.width
-        let height = cgImage.height
+        let width = Int(extent.width)
+        let height = Int(extent.height)
 
         guard let context = CGContext(
             data: nil,
@@ -198,13 +206,20 @@ enum AnnotationRenderer {
             throw CocoaError(.fileWriteUnknown)
         }
 
-        let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
-        context.draw(cgImage, in: fullRect)
+        // The bitmap is y-up and starts at the extent's corner, so the screenshot's top-left sits at
+        // (-minX, maxY - height).
+        let screenshotRect = CGRect(
+            x: -extent.minX,
+            y: extent.maxY - CGFloat(cgImage.height),
+            width: CGFloat(cgImage.width),
+            height: CGFloat(cgImage.height)
+        )
+        context.draw(cgImage, in: screenshotRect)
         drawAnnotations(
             shapes,
-            in: fullRect,
-            pageSize: fullRect.size,
-            canvasSize: fullRect.size,
+            in: screenshotRect,
+            pageSize: screenshotRect.size,
+            canvasSize: CGSize(width: width, height: height),
             context: context,
             colorSpace: colorSpace,
             highlightClipPath: nil

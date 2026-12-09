@@ -34,7 +34,12 @@ final class AnnotationEditorModel {
     /// Whether the currently displayed `previewImage` is a downscaled copy of
     /// the source (low-resolution preview preference). Exports are unaffected.
     var isPreviewDownscaled = false
-    var imageSize: CGSize = .zero
+    var imageSize: CGSize = .zero {
+        didSet { refreshContentExtent() }
+    }
+    /// The page area the canvas and the export cover (`AnnoContentExtent`): the screenshot, grown
+    /// to take in pasted images.
+    private(set) var contentExtent: CGRect = .zero
 
     var selectedTool: AnnotationTool = .rectangle
     var selectedSwatch: AnnotationSwatch = .red
@@ -102,7 +107,24 @@ final class AnnotationEditorModel {
     init() {
         engine.onChange = { [weak self] in
             self?.revision &+= 1
+            self?.refreshContentExtent()
         }
+    }
+
+    // MARK: - Content extent
+
+    /// Held still while a shape is being moved or resized: the canvas refits to the extent, and
+    /// refitting under the pointer would move the shape being dragged. It catches up on release.
+    private func refreshContentExtent() {
+        guard !isTransformingExistingAnnotation else { return }
+        let extent = AnnoContentExtent.rect(imageSize: imageSize, shapes: engine.shapes)
+        guard extent != contentExtent else { return }
+        withAnimation(.canvasMoveIfAllowed) { contentExtent = extent }
+    }
+
+    /// Where the screenshot sits inside the content's displayed frame.
+    func screenshotFrame(inContentFrame contentFrame: CGRect) -> CGRect {
+        AnnoContentExtent.screenshotFrame(in: contentFrame, extent: contentExtent, imageSize: imageSize)
     }
 
     // MARK: - Engine surface
@@ -422,6 +444,31 @@ final class AnnotationEditorModel {
         boundaryFrame.contains(location)
     }
 
+    /// The resize direction for the pointer: the handle being dragged, or the one under the
+    /// pointer while selecting. Expressed as a crop handle, which already maps to the system's
+    /// frame-resize cursors, and turned with the shape so a rotated frame shows the right arrows.
+    func selectionResizeDirection(at location: CGPoint, imageFrame: CGRect) -> CropHandle? {
+        updateViewport(imageFrame: imageFrame)
+        let handle: AnnoSelectionHandle
+        switch engine.interaction {
+        case let .resizing(active, _, _):
+            handle = active
+        case .idle:
+            guard engine.tool == .select, let hovered = engine.handle(at: Vec(location)) else { return nil }
+            handle = hovered
+        default:
+            return nil
+        }
+        guard let anchor = handle.anchor, let bounds = engine.selectionBounds else { return nil }
+
+        // From the anchor to the handle, in the frame's own axes, then onto the screen.
+        let angle = atan2(0.5 - anchor.y, 0.5 - anchor.x) + bounds.transform.rotation
+        let octant = Int((angle / (.pi / 4)).rounded()) & 7
+        // Screen space is y-down, so a positive angle turns clockwise from the right.
+        let directions: [CropHandle] = [.right, .bottomRight, .bottom, .bottomLeft, .left, .topLeft, .top, .topRight]
+        return directions[octant]
+    }
+
     // MARK: - Tools and style
 
     func selectTool(_ tool: AnnotationTool) {
@@ -442,7 +489,7 @@ final class AnnotationEditorModel {
             case var .arrow(p): p.swatch = swatch; shape.kind = .arrow(p)
             case var .text(p): p.swatch = swatch; shape.kind = .text(p)
             case var .numbered(p): p.swatch = swatch; shape.kind = .numbered(p)
-            case .redaction, .highlight: break
+            case .redaction, .highlight, .image: break
             }
         }
     }
@@ -505,6 +552,29 @@ final class AnnotationEditorModel {
 
     func deleteSelectedAnnotation() {
         engine.deleteSelected()
+    }
+
+    /// Pastes the clipboard's image over the screenshot, selected so it can be moved and resized
+    /// straight away. Returns false when there is no image, so Command-V falls through.
+    @discardableResult
+    func pasteImage() -> Bool {
+        guard !isCropping, imageSize.width > 0, imageSize.height > 0,
+              let payload = AnnotationPastedImage.read(from: .general) else { return false }
+        // Page space is the screenshot's pixels, so the paste keeps its own pixel size unless it
+        // wouldn't fit comfortably inside the screenshot.
+        let fit = min(
+            1,
+            imageSize.width * 0.8 / payload.pixelSize.width,
+            imageSize.height * 0.8 / payload.pixelSize.height
+        )
+        let props = ImageProps(
+            data: payload.data,
+            w: Double(payload.pixelSize.width * fit),
+            h: Double(payload.pixelSize.height * fit)
+        )
+        selectedTool = .select
+        engine.insertImage(props, centeredAt: Vec(Double(imageSize.width) / 2, Double(imageSize.height) / 2))
+        return true
     }
 
     func selectAllAnnotations() {
@@ -782,6 +852,9 @@ extension AnnotationEditorModel {
         case var .numbered(p):
             p.diameter *= uniform
             shape.kind = .numbered(p)
+        case var .image(p):
+            p.w *= sx; p.h *= sy
+            shape.kind = .image(p)
         case var .draw(p):
             p.points = p.points.map { Vec($0.x * sx, $0.y * sy, $0.z) }
             p.strokeWidth *= uniform

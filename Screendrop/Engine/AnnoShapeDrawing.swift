@@ -100,11 +100,27 @@ enum AnnoShapeDrawing {
                 }
             case let .numbered(props):
                 drawNumbered(props, in: context)
+            case let .image(props):
+                drawImage(props, in: context)
             case .redaction, .spotlight:
                 // Handled by their own passes, which need the screenshot underneath.
                 break
             }
         }
+        context.restoreGState()
+    }
+
+    // MARK: - Pasted image
+
+    private static func drawImage(_ props: ImageProps, in context: CGContext) {
+        guard let image = AnnoImageCache.image(for: props) else { return }
+        // Local space is y-down for the canvas and the export alike, while Core Graphics lays an
+        // image out y-up, so flip it within its own rect.
+        context.saveGState()
+        context.interpolationQuality = .high
+        context.translateBy(x: 0, y: props.h)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: props.w, height: props.h))
         context.restoreGState()
     }
 
