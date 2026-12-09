@@ -740,6 +740,11 @@ struct AnnotationCanvas: View {
             setCursor(cropCursor(at: location))
             return
         }
+        // Selection handles can sit just outside the boundary, so they come first.
+        if let direction = model.selectionResizeDirection(at: location, imageFrame: imageFrame) {
+            setCursor(.resize(direction))
+            return
+        }
         guard model.containsInteractionPoint(location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) else {
             setCursor(.arrow)
             return

@@ -444,6 +444,31 @@ final class AnnotationEditorModel {
         boundaryFrame.contains(location)
     }
 
+    /// The resize direction for the pointer: the handle being dragged, or the one under the
+    /// pointer while selecting. Expressed as a crop handle, which already maps to the system's
+    /// frame-resize cursors, and turned with the shape so a rotated frame shows the right arrows.
+    func selectionResizeDirection(at location: CGPoint, imageFrame: CGRect) -> CropHandle? {
+        updateViewport(imageFrame: imageFrame)
+        let handle: AnnoSelectionHandle
+        switch engine.interaction {
+        case let .resizing(active, _, _):
+            handle = active
+        case .idle:
+            guard engine.tool == .select, let hovered = engine.handle(at: Vec(location)) else { return nil }
+            handle = hovered
+        default:
+            return nil
+        }
+        guard let anchor = handle.anchor, let bounds = engine.selectionBounds else { return nil }
+
+        // From the anchor to the handle, in the frame's own axes, then onto the screen.
+        let angle = atan2(0.5 - anchor.y, 0.5 - anchor.x) + bounds.transform.rotation
+        let octant = Int((angle / (.pi / 4)).rounded()) & 7
+        // Screen space is y-down, so a positive angle turns clockwise from the right.
+        let directions: [CropHandle] = [.right, .bottomRight, .bottom, .bottomLeft, .left, .topLeft, .top, .topRight]
+        return directions[octant]
+    }
+
     // MARK: - Tools and style
 
     func selectTool(_ tool: AnnotationTool) {
