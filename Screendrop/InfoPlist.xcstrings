@@ -1,0 +1,46 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSCameraUsageDescription": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screendrop 会在录制屏幕的同时录制摄像头，以便为录屏添加摄像头气泡。"
+          }
+        }
+      }
+    },
+    "NSInputMonitoringUsageDescription": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screendrop 需要输入监控权限，以便在录制时显示按键字幕。"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screendrop 会采集麦克风，以便录屏包含旁白。"
+          }
+        }
+      }
+    },
+    "NSScreenCaptureUsageDescription": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screendrop 需要屏幕录制权限才能截屏。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
