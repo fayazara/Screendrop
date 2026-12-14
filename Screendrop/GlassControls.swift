@@ -322,7 +322,7 @@ struct GlassActionCapsule: View {
     }
 
     private var runningTitle: String {
-        if isHovering { return "Cancel" }
+        if isHovering { return String(localized: "Cancel") }
         let percent = (progress ?? 0).formatted(.percent.precision(.fractionLength(0)))
         guard let stage else { return percent }
         return "\(stage) \(percent)"
@@ -348,7 +348,7 @@ struct GlassActionCapsule: View {
     }
 
     private var helpText: String {
-        if isRunning { return "Cancel \(title)" }
+        if isRunning { return String(localized: "Cancel \(title)") }
         return title
     }
 }

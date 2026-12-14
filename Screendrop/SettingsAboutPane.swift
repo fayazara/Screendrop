@@ -46,16 +46,16 @@ struct SettingsAboutPane: View {
 
                     GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
                         HStack(spacing: GlassMetrics.gap) {
-                            SettingsButton("Check for Updates", systemImage: "arrow.down.circle", isProminent: true) {
+                            SettingsButton(String(localized: "Check for Updates"), systemImage: "arrow.down.circle", isProminent: true) {
                                 updaterManager.checkForUpdates()
                             }
                             .disabled(!updaterManager.canCheckForUpdates)
 
-                            SettingsButton("GitHub", systemImage: "chevron.left.forwardslash.chevron.right") {
+                            SettingsButton(String(localized: "GitHub"), systemImage: "chevron.left.forwardslash.chevron.right") {
                                 open("https://github.com/fayazara/screendrop")
                             }
 
-                            SettingsButton("@fayazara", avatar: Image("AuthorAvatar")) {
+                            SettingsButton(String(localized: "@fayazara"), avatar: Image("AuthorAvatar")) {
                                 open("https://x.com/fayazara")
                             }
                         }
@@ -72,8 +72,8 @@ struct SettingsAboutPane: View {
                     set: { updaterManager.automaticallyChecksForUpdates = $0 }
                 )) {
                     SettingsControlLabel(
-                        "Check for updates automatically",
-                        detail: "Screendrop looks for a new version in the background and asks before installing it."
+                        String(localized: "Check for updates automatically"),
+                        detail: String(localized: "Screendrop looks for a new version in the background and asks before installing it.")
                     )
                 }
             }

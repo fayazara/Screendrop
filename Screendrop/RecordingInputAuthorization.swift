@@ -28,9 +28,9 @@ enum RecordingInputAuthorization {
         fileprivate var title: String {
             switch self {
             case .camera:
-                "Camera"
+                String(localized: "Camera")
             case .microphone:
-                "Microphone"
+                String(localized: "Microphone")
             }
         }
 
@@ -82,18 +82,18 @@ enum RecordingInputAuthorization {
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "\(input.title) access needed"
+        alert.messageText = String(localized: "\(input.title) access needed")
 
         if isRestricted {
-            alert.informativeText = "Screendrop can't use the \(input.title.lowercased()) because access is restricted on this Mac."
-            alert.addButton(withTitle: "OK")
+            alert.informativeText = String(localized: "Screendrop can't use the \(input.title) because access is restricted on this Mac.")
+            alert.addButton(withTitle: String(localized: "OK"))
             alert.runModal()
             return
         }
 
-        alert.informativeText = "Allow Screendrop to use the \(input.title.lowercased()) in Privacy & Security, then select it again."
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Cancel")
+        alert.informativeText = String(localized: "Allow Screendrop to use the \(input.title) in Privacy & Security, then select it again.")
+        alert.addButton(withTitle: String(localized: "Open System Settings"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
 
         if alert.runModal() == .alertFirstButtonReturn,
            let settingsURL = input.settingsURL {

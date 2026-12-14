@@ -62,7 +62,7 @@ enum RecordingExportNotifier {
     static func registerCategories() {
         let showInFinder = UNNotificationAction(
             identifier: showInFinderActionIdentifier,
-            title: "Show in Finder",
+            title: String(localized: "Show in Finder"),
             options: []
         )
         let category = UNNotificationCategory(
@@ -94,7 +94,7 @@ enum RecordingExportNotifier {
 
     private static func deliver(fileURL: URL) {
         let content = UNMutableNotificationContent()
-        content.title = "Export Complete"
+        content.title = String(localized: "Export Complete")
         content.body = "\(fileURL.lastPathComponent) has been saved."
         content.sound = .default
         content.userInfo = [fileURLKey: fileURL.path]

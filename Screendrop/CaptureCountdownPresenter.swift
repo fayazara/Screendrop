@@ -182,7 +182,7 @@ private struct CaptureCountdownView: View {
 
             Button(action: onCancel) {
                 HStack(spacing: 5) {
-                    KeyCap(label: "esc", isSmall: true)
+                    KeyCap(label: String(localized: "esc"), isSmall: true)
                     Text("to cancel")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Palette.secondaryLabel)

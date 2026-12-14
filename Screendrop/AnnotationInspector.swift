@@ -86,7 +86,7 @@ struct AnnotationEditorInspector: View {
                     "Frame",
                     accessory: {
                         if !usesDefaultFrame {
-                            sectionResetButton("Reset padding, corners, shadow and alignment") {
+                            sectionResetButton(String(localized: "Reset padding, corners, shadow and alignment")) {
                                 let defaults = AnnotationBackgroundSettings()
                                 model.backgroundSettings.padding = defaults.padding
                                 model.backgroundSettings.cornerRadius = defaults.cornerRadius
@@ -114,11 +114,11 @@ struct AnnotationEditorInspector: View {
                     "Border",
                     summary: AnnotationInspectorSummary.border(model.backgroundSettings.border),
                     isOn: featureBinding(\.border.isEnabled),
-                    toggleTitle: "Enable border",
+                    toggleTitle: String(localized: "Enable border"),
                     accessory: {
                         if model.backgroundSettings.border != AnnotationScreenshotBorderSettings(),
                            model.backgroundSettings.border.isEnabled {
-                            sectionResetButton("Reset border") {
+                            sectionResetButton(String(localized: "Reset border")) {
                                 var border = AnnotationScreenshotBorderSettings()
                                 border.isEnabled = true
                                 model.backgroundSettings.border = border
@@ -142,7 +142,7 @@ struct AnnotationEditorInspector: View {
                     isExpanded: expansionBinding(for: .camera),
                     accessory: {
                         if !model.backgroundSettings.camera.isDefault {
-                            InspectorResetButton(help: "Reset camera") {
+                            InspectorResetButton(help: String(localized: "Reset camera")) {
                                 onEditorAction()
                                 withAnimation(.canvasMoveIfAllowed) {
                                     model.backgroundSettings.camera = AnnotationCameraSettings()
@@ -165,11 +165,11 @@ struct AnnotationEditorInspector: View {
                     "Progressive Blur",
                     summary: AnnotationInspectorSummary.progressiveBlur(model.backgroundSettings.progressiveBlur),
                     isOn: featureBinding(\.progressiveBlur.isEnabled),
-                    toggleTitle: "Enable progressive blur",
+                    toggleTitle: String(localized: "Enable progressive blur"),
                     accessory: {
                         if model.backgroundSettings.progressiveBlur != AnnotationProgressiveBlurSettings(),
                            model.backgroundSettings.progressiveBlur.isEnabled {
-                            sectionResetButton("Reset progressive blur") {
+                            sectionResetButton(String(localized: "Reset progressive blur")) {
                                 var blur = AnnotationProgressiveBlurSettings()
                                 blur.isEnabled = true
                                 model.backgroundSettings.progressiveBlur = blur
@@ -191,11 +191,11 @@ struct AnnotationEditorInspector: View {
                     "Watermark",
                     summary: AnnotationInspectorSummary.watermark(model.backgroundSettings.watermark),
                     isOn: featureBinding(\.watermark.isEnabled),
-                    toggleTitle: "Enable watermark",
+                    toggleTitle: String(localized: "Enable watermark"),
                     accessory: {
                         if model.backgroundSettings.watermark != AnnotationWatermarkSettings(),
                            model.backgroundSettings.watermark.isEnabled {
-                            sectionResetButton("Reset watermark") {
+                            sectionResetButton(String(localized: "Reset watermark")) {
                                 var watermark = AnnotationWatermarkSettings()
                                 watermark.isEnabled = true
                                 model.backgroundSettings.watermark = watermark
@@ -298,7 +298,7 @@ struct AnnotationEditorInspector: View {
             AnnotationTextStyleControls(model: model)
         } else {
             if model.isColorStyleAvailable {
-                InspectorRow("Color") {
+                InspectorRow(String(localized: "Color")) {
                     AnnotationSwatchStrip(selectedSwatch: model.selectedSwatch) { swatch in
                         onEditorAction()
                         model.setSwatch(swatch)
@@ -307,7 +307,7 @@ struct AnnotationEditorInspector: View {
             }
 
             if model.isStrokeStyleAvailable {
-                InspectorRow("Stroke") {
+                InspectorRow(String(localized: "Stroke")) {
                     AnnotationStrokePicker(strokeWidth: model.strokeWidth) { strokeWidth in
                         onEditorAction()
                         model.setStrokeWidth(strokeWidth)

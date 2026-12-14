@@ -536,7 +536,7 @@ final class RecordingClipTimelineControl: NSView {
 
         let menu = NSMenu()
         let split = NSMenuItem(
-            title: "Split Clip Here",
+            title: String(localized: "Split Clip Here"),
             action: #selector(splitFromContextMenu),
             keyEquivalent: ""
         )
@@ -550,7 +550,7 @@ final class RecordingClipTimelineControl: NSView {
         let speedMenu = NSMenu()
         for preset in RecordingClipSegment.speedPresets {
             let item = NSMenuItem(
-                title: preset == 1 ? "Normal (1×)" : RecordingClipSegment.speedTitle(preset),
+                title: preset == 1 ? String(localized: "Normal (1×)") : RecordingClipSegment.speedTitle(preset),
                 action: #selector(speedFromContextMenu(_:)),
                 keyEquivalent: ""
             )
@@ -563,7 +563,7 @@ final class RecordingClipTimelineControl: NSView {
             }
         }
         let speed = NSMenuItem(
-            title: currentSpeed == 1 ? "Speed" : "Speed (\(RecordingClipSegment.speedTitle(currentSpeed)))",
+            title: currentSpeed == 1 ? String(localized: "Speed") : String(localized: "Speed (\(RecordingClipSegment.speedTitle(currentSpeed)))"),
             action: nil,
             keyEquivalent: ""
         )
@@ -572,12 +572,12 @@ final class RecordingClipTimelineControl: NSView {
         menu.addItem(speed)
 
         if reorderRequested != nil, timeline.segments.count > 1 {
-            let earlier = NSMenuItem(title: "Move Clip Earlier", action: #selector(moveEarlierFromContextMenu), keyEquivalent: "")
+            let earlier = NSMenuItem(title: String(localized: "Move Clip Earlier"), action: #selector(moveEarlierFromContextMenu), keyEquivalent: "")
             earlier.target = self
             earlier.image = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)
             earlier.isEnabled = location.segmentIndex > 0
             menu.addItem(earlier)
-            let later = NSMenuItem(title: "Move Clip Later", action: #selector(moveLaterFromContextMenu), keyEquivalent: "")
+            let later = NSMenuItem(title: String(localized: "Move Clip Later"), action: #selector(moveLaterFromContextMenu), keyEquivalent: "")
             later.target = self
             later.image = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)
             later.isEnabled = location.segmentIndex < timeline.segments.count - 1
@@ -588,7 +588,7 @@ final class RecordingClipTimelineControl: NSView {
 
         let isMuted = timeline.segments.first { $0.id == location.segmentID }?.isMuted ?? false
         let mute = NSMenuItem(
-            title: isMuted ? "Unmute Clip Audio" : "Mute Clip Audio",
+            title: isMuted ? String(localized: "Unmute Clip Audio") : String(localized: "Mute Clip Audio"),
             action: #selector(muteFromContextMenu),
             keyEquivalent: ""
         )
@@ -601,7 +601,7 @@ final class RecordingClipTimelineControl: NSView {
         menu.addItem(mute)
 
         let detach = NSMenuItem(
-            title: "Detach Audio",
+            title: String(localized: "Detach Audio"),
             action: #selector(detachFromContextMenu),
             keyEquivalent: ""
         )
@@ -613,7 +613,7 @@ final class RecordingClipTimelineControl: NSView {
         menu.addItem(.separator())
 
         let delete = NSMenuItem(
-            title: "Delete Clip",
+            title: String(localized: "Delete Clip"),
             action: #selector(deleteFromContextMenu),
             keyEquivalent: ""
         )
@@ -625,7 +625,7 @@ final class RecordingClipTimelineControl: NSView {
         if resetRequested != nil {
             menu.addItem(.separator())
             let reset = NSMenuItem(
-                title: "Reset All Clip Edits…",
+                title: String(localized: "Reset All Clip Edits…"),
                 action: #selector(resetFromContextMenu),
                 keyEquivalent: ""
             )

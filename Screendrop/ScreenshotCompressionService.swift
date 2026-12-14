@@ -25,7 +25,7 @@ struct ScreenshotCompressionResult: Equatable, Sendable {
 
     var displaySummary: String {
         if savingsPercent > 0 {
-            return "↓\(savingsPercent)% · \(formattedCompressedSize)"
+            return String(localized: "↓\(savingsPercent)% · \(formattedCompressedSize)")
         }
 
         return formattedCompressedSize

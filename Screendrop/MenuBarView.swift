@@ -189,10 +189,10 @@ struct MenuBarView: View {
 
     private func showOpenScreenshotsFolderError(directory: URL, errorDescription: String?) {
         let alert = NSAlert()
-        alert.messageText = "Could not open screenshots folder."
+        alert.messageText = String(localized: "Could not open screenshots folder.")
         alert.informativeText = errorDescription ?? directory.path
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
 

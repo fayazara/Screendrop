@@ -43,7 +43,7 @@ struct ShortcutsSettingsPane: View {
         SettingsRow {
             HStack(spacing: Space.m) {
                 if shortcut(for: action) != action.defaultShortcut, !isRecording(action) {
-                    InspectorResetButton(help: "Restore the default shortcut") {
+                    InspectorResetButton(help: String(localized: "Restore the default shortcut")) {
                         resetShortcut(for: action)
                     }
                     .transition(.blurPop)
@@ -137,7 +137,7 @@ struct ShortcutsSettingsPane: View {
 
     private func apply(_ shortcut: HotkeyShortcut, to action: CaptureHotkeyAction) {
         if let conflict = CaptureHotkeyPreferences.conflictingAction(for: shortcut, excluding: action) {
-            errorMessage = "\(shortcut.displayString) is already assigned to \(title(for: conflict))."
+            errorMessage = String(localized: "\(shortcut.displayString) is already assigned to \(title(for: conflict)).")
             NSSound.beep()
             recorder.stop()
             recordingAction = nil
@@ -149,7 +149,7 @@ struct ShortcutsSettingsPane: View {
             shortcuts[action] = shortcut
             errorMessage = nil
         } catch {
-            errorMessage = "\(error.localizedDescription) Your previous shortcut has been kept."
+            errorMessage = String(localized: "\(error.localizedDescription) Your previous shortcut has been kept.")
             NSSound.beep()
         }
         recordingAction = nil

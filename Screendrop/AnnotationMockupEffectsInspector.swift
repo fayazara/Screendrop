@@ -12,7 +12,7 @@ struct AnnotationProgressiveBlurInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.groupSpacing) {
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                InspectorGroupLabel("Apply to")
+                InspectorGroupLabel(String(localized: "Apply to"))
 
                 InspectorSegmented(
                     options: AnnotationProgressiveBlurEdgeMode.allCases,
@@ -40,7 +40,7 @@ struct AnnotationProgressiveBlurInspector: View {
             }
 
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                InspectorGroupLabel("Mode")
+                InspectorGroupLabel(String(localized: "Mode"))
 
                 InspectorSegmented(
                     options: AnnotationProgressiveBlurMode.allCases,
@@ -103,7 +103,7 @@ struct AnnotationProgressiveBlurInspector: View {
 
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
                 HStack(spacing: 8) {
-                    InspectorGroupLabel("Focus position")
+                    InspectorGroupLabel(String(localized: "Focus position"))
                     Spacer(minLength: 0)
                     Text(focusPositionText)
                         .font(.inspectorNumeric)

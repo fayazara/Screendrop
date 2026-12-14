@@ -169,12 +169,12 @@ enum CaptureHotkeyAction: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .fullscreen: "Fullscreen"
-        case .window: "Window"
-        case .area: "Area"
-        case .screenRecording: "Screen Recording"
-        case .textCapture: "Capture Text"
-        case .previousArea: "Previous Area"
+        case .fullscreen: String(localized: "Fullscreen")
+        case .window: String(localized: "Window")
+        case .area: String(localized: "Area")
+        case .screenRecording: String(localized: "Screen Recording")
+        case .textCapture: String(localized: "Capture Text")
+        case .previousArea: String(localized: "Previous Area")
         }
     }
 

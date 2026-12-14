@@ -36,8 +36,8 @@ struct RecordingAreaBarPill: View {
         HStack(spacing: 0) {
             RecordingAreaDimensionField(
                 id: .areaWidth,
-                title: "Width in pixels",
-                prompt: "Width",
+                title: String(localized: "Width in pixels"),
+                prompt: String(localized: "Width"),
                 value: area.selection?.pixelSize.width
             ) { area.setPixelWidth($0) }
 
@@ -45,8 +45,8 @@ struct RecordingAreaBarPill: View {
 
             RecordingAreaDimensionField(
                 id: .areaHeight,
-                title: "Height in pixels",
-                prompt: "Height",
+                title: String(localized: "Height in pixels"),
+                prompt: String(localized: "Height"),
                 value: area.selection?.pixelSize.height
             ) { area.setPixelHeight($0) }
 
@@ -177,7 +177,7 @@ private struct RecordingAreaSwapButton: View {
                 }
                 .animation(.hover, value: isHovering)
                 .contentShape(Rectangle())
-                .modifier(RecordingAreaBarHover(id: .areaSwap, title: "Swap width and height", isHovering: $isHovering))
+                .modifier(RecordingAreaBarHover(id: .areaSwap, title: String(localized: "Swap width and height"), isHovering: $isHovering))
         }
         .buttonStyle(BarButtonStyle())
         .disabled(!isEnabled)
@@ -250,7 +250,7 @@ private struct RecordingAreaAspectMenu: View {
         .contentShape(AreaPillMetrics.boxShape)
         .modifier(RecordingAreaBarHover(
             id: .areaAspect,
-            title: area.aspect.map { "Locked to \($0.title)" } ?? "Aspect ratio",
+            title: area.aspect.map { String(localized: "Locked to \($0.title)") } ?? String(localized: "Aspect ratio"),
             isHovering: $isHovering
         ))
     }

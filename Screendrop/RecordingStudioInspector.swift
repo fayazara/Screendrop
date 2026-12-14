@@ -18,9 +18,9 @@ import UniformTypeIdentifiers
 private extension ZoomAnchorMode {
     var inspectorTitle: String {
         switch self {
-        case .pointerAnchor: "Pointer"
-        case .smartAnchor: "Smart"
-        case .pinnedAnchor: "Fixed"
+        case .pointerAnchor: String(localized: "Pointer")
+        case .smartAnchor: String(localized: "Smart")
+        case .pinnedAnchor: String(localized: "Fixed")
         }
     }
 }
@@ -34,7 +34,7 @@ private enum StudioTranscriptTab: Hashable {
 private enum StudioInspectorPage: Hashable {
     case captions
 
-    var title: String { "Captions" }
+    var title: String { String(localized: "Captions") }
     var systemImage: String { "captions.bubble" }
 }
 
@@ -235,7 +235,7 @@ struct StudioInspector: View {
             isExpanded: expansion("Frame"),
             accessory: {
                 if !usesDefaultLayout {
-                    InspectorResetButton(help: "Reset padding, corners and shadow") {
+                    InspectorResetButton(help: String(localized: "Reset padding, corners and shadow")) {
                         withAnimation(.morphIfAllowed) {
                             model.style.padding = 0.06
                             model.style.cornerRadius = 0.02
@@ -264,7 +264,7 @@ struct StudioInspector: View {
             "Camera",
             summary: model.style.camera.isVisible ? cameraSummary : nil,
             isOn: $model.style.camera.isVisible,
-            toggleTitle: "Show camera",
+            toggleTitle: String(localized: "Show camera"),
             isExpanded: expansion("Camera")
         ) {
             cameraControls
@@ -276,7 +276,7 @@ struct StudioInspector: View {
             "Zoom",
             summary: model.zoomEnabled ? zoomSummary : nil,
             isOn: $model.zoomEnabled,
-            toggleTitle: "Enable zooms",
+            toggleTitle: String(localized: "Enable zooms"),
             isExpanded: expansion("Zoom")
         ) {
             zoomControls
@@ -291,12 +291,12 @@ struct StudioInspector: View {
                 get: { !model.style.hidesCursor },
                 set: { model.style.hidesCursor = !$0 }
             ),
-            toggleTitle: "Show mouse pointer",
+            toggleTitle: String(localized: "Show mouse pointer"),
             isExpanded: expansion("Cursor"),
             accessory: {
                 if model.style.cursorScale != RecordingStudioStyle.defaultCursorScale,
                    !model.style.hidesCursor {
-                    InspectorResetButton(help: "Reset cursor size") {
+                    InspectorResetButton(help: String(localized: "Reset cursor size")) {
                         withAnimation(.morphIfAllowed) {
                             model.style.cursorScale = RecordingStudioStyle.defaultCursorScale
                         }
@@ -314,7 +314,7 @@ struct StudioInspector: View {
             "Keystrokes",
             summary: model.showsKeystrokes ? placementSummary(model.keystrokePlacement) : nil,
             isOn: $model.showsKeystrokes,
-            toggleTitle: "Show keystrokes",
+            toggleTitle: String(localized: "Show keystrokes"),
             isExpanded: expansion("Keystrokes")
         ) {
             keystrokeControls
@@ -334,7 +334,7 @@ struct StudioInspector: View {
                     model.inputSounds = settings
                 }
             ),
-            toggleTitle: "Play typing and click sounds",
+            toggleTitle: String(localized: "Play typing and click sounds"),
             isExpanded: expansion("Sounds")
         ) {
             inputSoundControls
@@ -346,7 +346,7 @@ struct StudioInspector: View {
             "Speed Badge",
             summary: model.showsSpeedBadge ? placementSummary(model.speedBadgePlacement) : nil,
             isOn: $model.showsSpeedBadge,
-            toggleTitle: "Show speed badge",
+            toggleTitle: String(localized: "Show speed badge"),
             isExpanded: expansion("Speed Badge")
         ) {
             speedBadgeControls
@@ -361,7 +361,7 @@ struct StudioInspector: View {
             isExpanded: expansion("Clip"),
             accessory: {
                 if model.canDeleteSelectedClip, model.selectedClipID == clip.id {
-                    InspectorIconButton(systemName: "trash", help: "Delete Clip") {
+                    InspectorIconButton(systemName: "trash", help: String(localized: "Delete Clip")) {
                         withAnimation(.morphIfAllowed) { model.deleteSelectedClip() }
                     }
                     .transition(.blurPop)
@@ -379,7 +379,7 @@ struct StudioInspector: View {
             "Captions",
             summary: captionsToggle?.wrappedValue == false ? nil : captionsSummary,
             isOn: captionsToggle,
-            toggleTitle: "Show subtitles",
+            toggleTitle: String(localized: "Show subtitles"),
             isExpanded: expansion("Captions"),
             accessory: {
                 if model.transcriptionState.isTranscribing {
@@ -392,11 +392,11 @@ struct StudioInspector: View {
         ) {
             switch model.transcriptionState {
             case .transcribing:
-                InspectorHint("Transcribing narration on this Mac…")
+                InspectorHint(String(localized: "Transcribing narration on this Mac…"))
             case .failed(let message):
                 VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
                     InspectorHint(message, tint: .orange)
-                    InspectorActionButton("Try Again", systemImage: "waveform") {
+                    InspectorActionButton(String(localized: "Try Again"), systemImage: "waveform") {
                         model.transcribe()
                     }
                 }
@@ -410,7 +410,7 @@ struct StudioInspector: View {
                     }
                     .help("Fix lines, style the captions, or cut the video by its transcript")
                 } else {
-                    InspectorActionButton("Transcribe Narration", systemImage: "waveform") {
+                    InspectorActionButton(String(localized: "Transcribe Narration"), systemImage: "waveform") {
                         withAnimation(.morphIfAllowed) { model.transcribe() }
                     }
                     .help("Turn your microphone narration into subtitles, transcribed on this Mac")
@@ -533,7 +533,7 @@ struct StudioInspector: View {
         systemImage: String,
         backTitle: String = "Look",
         isOn: Binding<Bool>? = nil,
-        toggleTitle: String = "",
+        toggleTitle: String = String(localized: ""),
         onBack: @escaping () -> Void,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }
     ) -> some View {
@@ -613,7 +613,7 @@ struct StudioInspector: View {
                 page.title,
                 systemImage: page.systemImage,
                 isOn: captionsToggle,
-                toggleTitle: "Show subtitles",
+                toggleTitle: String(localized: "Show subtitles"),
                 onBack: backToLook
             ) {
                 if model.transcriptionState.isTranscribing {
@@ -637,11 +637,11 @@ struct StudioInspector: View {
                 if model.replacementAudio != nil {
                     Group {
                         if model.hasRecordedAudio {
-                            InspectorResetButton(help: "Use the recorded audio again") {
+                            InspectorResetButton(help: String(localized: "Use the recorded audio again")) {
                                 withAnimation(.morphIfAllowed) { model.removeReplacementAudio() }
                             }
                         } else {
-                            InspectorClearButton(help: "Remove this audio") {
+                            InspectorClearButton(help: String(localized: "Remove this audio")) {
                                 withAnimation(.morphIfAllowed) { model.removeReplacementAudio() }
                             }
                         }
@@ -696,7 +696,7 @@ struct StudioInspector: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.title = "Choose Video Background Wallpaper"
+        panel.title = String(localized: "Choose Video Background Wallpaper")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             wallpaperStore.addRecentWallpaper(url)
@@ -750,7 +750,7 @@ struct StudioInspector: View {
             }
 
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                InspectorGroupLabel("Touch up")
+                InspectorGroupLabel(String(localized: "Touch up"))
                 InspectorFieldPair {
                     InspectorSlider(
                         "Face light",
@@ -784,7 +784,7 @@ struct StudioInspector: View {
                     model.selectedLayoutCueID = nil
                 }
             ) {
-                InspectorIconButton(systemName: "trash", help: "Remove Layout") {
+                InspectorIconButton(systemName: "trash", help: String(localized: "Remove Layout")) {
                     withAnimation(.morphIfAllowed) { model.removeLayoutCue(id: selected.id) }
                 }
             }
@@ -792,7 +792,7 @@ struct StudioInspector: View {
             pageBody(isActive: model.showsCameraLayer) {
                 VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
                     if !model.showsCameraLayer {
-                        InspectorHint("The camera is turned off for this recording.")
+                        InspectorHint(String(localized: "The camera is turned off for this recording."))
                     }
                     StudioCameraLayoutPicker(model: model, layout: selected.layout) { layout, isContinuous in
                         var updated = selected
@@ -800,10 +800,10 @@ struct StudioInspector: View {
                         if isContinuous {
                             model.resizeLayoutCue(updated)
                         } else {
-                            model.updateLayoutCue(updated, actionName: "Change Layout")
+                            model.updateLayoutCue(updated, actionName: String(localized: "Change Layout"))
                         }
                     }
-                    InspectorHint("Morphs in at the start of this stretch and back to the default at its end.")
+                    InspectorHint(String(localized: "Morphs in at the start of this stretch and back to the default at its end."))
                 }
             }
         }
@@ -819,7 +819,7 @@ struct StudioInspector: View {
                 backTitle: page?.title ?? "Look",
                 onBack: { model.selectedTextID = nil }
             ) {
-                InspectorIconButton(systemName: "trash", help: "Remove Text") {
+                InspectorIconButton(systemName: "trash", help: String(localized: "Remove Text")) {
                     withAnimation(.morphIfAllowed) { model.removeText(id: text.id) }
                 }
             }
@@ -838,7 +838,7 @@ struct StudioInspector: View {
                 backTitle: page?.title ?? "Look",
                 onBack: { model.selectedRedactionID = nil }
             ) {
-                InspectorIconButton(systemName: "trash", help: "Remove \(redaction.style.title)") {
+                InspectorIconButton(systemName: "trash", help: String(localized: "Remove \(redaction.style.title)")) {
                     withAnimation(.morphIfAllowed) { model.removeRedaction(id: redaction.id) }
                 }
             }
@@ -857,7 +857,7 @@ struct StudioInspector: View {
                 backTitle: page?.title ?? "Look",
                 onBack: { model.selectedImageID = nil }
             ) {
-                InspectorIconButton(systemName: "trash", help: "Remove Image") {
+                InspectorIconButton(systemName: "trash", help: String(localized: "Remove Image")) {
                     withAnimation(.morphIfAllowed) { model.removeImage(id: image.id) }
                 }
             }
@@ -876,7 +876,7 @@ struct StudioInspector: View {
                 backTitle: page?.title ?? "Look",
                 onBack: { model.selectedAudioClipID = nil }
             ) {
-                InspectorIconButton(systemName: "trash", help: "Remove Audio") {
+                InspectorIconButton(systemName: "trash", help: String(localized: "Remove Audio")) {
                     withAnimation(.morphIfAllowed) { model.removeAudioClip(id: clip.id) }
                 }
             }
@@ -893,7 +893,7 @@ struct StudioInspector: View {
         let pressCount = model.recordedPressTimes.count
         return VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
             HStack(spacing: InspectorMetrics.rowSpacing) {
-                InspectorActionButton("Auto Zoom", systemImage: "pointer.arrow.rays") {
+                InspectorActionButton(String(localized: "Auto Zoom"), systemImage: "pointer.arrow.rays") {
                     withAnimation(.morphIfAllowed) { model.resynthesizeZoomCues() }
                 }
                 .disabled(pressCount == 0)
@@ -903,7 +903,7 @@ struct StudioInspector: View {
                         : "Turn the \(pressCount == 1 ? "recorded click" : "\(pressCount) recorded clicks") into smooth camera moves"
                 )
 
-                InspectorActionButton("Add Zoom", systemImage: "plus.viewfinder") {
+                InspectorActionButton(String(localized: "Add Zoom"), systemImage: "plus.viewfinder") {
                     withAnimation(.morphIfAllowed) { model.addZoomCue(at: model.currentTime) }
                 }
                 .help("Add a zoom at the playhead, or drag across the zoom lane")
@@ -928,7 +928,7 @@ struct StudioInspector: View {
             )
 
             if let shape = model.style.cursorStyle.shape, !shape.isCircle {
-                InspectorToggleRow("Invert colors", isOn: $model.style.invertsCursor)
+                InspectorToggleRow(String(localized: "Invert colors"), isOn: $model.style.invertsCursor)
             }
 
             if model.canShowPressEffects {
@@ -965,12 +965,12 @@ struct StudioInspector: View {
                     model.updateZoomCue(updated)
                 }
             ),
-            toggleTitle: "Use this zoom",
+            toggleTitle: String(localized: "Use this zoom"),
             onBack: {
                 model.selectedCueID = nil
             }
         ) {
-            InspectorIconButton(systemName: "trash", help: "Remove Zoom") {
+            InspectorIconButton(systemName: "trash", help: String(localized: "Remove Zoom")) {
                 withAnimation(.morphIfAllowed) { model.removeZoomCue(id: selected.id) }
             }
         }
@@ -978,7 +978,7 @@ struct StudioInspector: View {
         if !model.zoomEnabled {
             pageBody {
                 HStack(spacing: InspectorMetrics.rowSpacing) {
-                    InspectorHint("Zooms are off for this recording.")
+                    InspectorHint(String(localized: "Zooms are off for this recording."))
                     Spacer(minLength: 0)
                     Button("Turn On") {
                         withAnimation(.morphIfAllowed) { model.zoomEnabled = true }
@@ -998,7 +998,7 @@ struct StudioInspector: View {
     private func selectedZoomControls(for selected: ZoomCue) -> some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.groupSpacing) {
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                InspectorGroupLabel("Camera focus")
+                InspectorGroupLabel(String(localized: "Camera focus"))
 
                 InspectorSegmented(
                     options: ZoomAnchorMode.allCases,
@@ -1022,7 +1022,7 @@ struct StudioInspector: View {
 
                     VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
                         HStack(spacing: 8) {
-                            InspectorGroupLabel("Target position")
+                            InspectorGroupLabel(String(localized: "Target position"))
                             Spacer(minLength: 0)
                             Text(zoomTargetPositionText(selected.pinnedPoint))
                                 .font(.inspectorNumeric)
@@ -1042,7 +1042,7 @@ struct StudioInspector: View {
                         )
                     }
 
-                    InspectorActionButton("Target Pointer", systemImage: "scope") {
+                    InspectorActionButton(String(localized: "Target Pointer"), systemImage: "scope") {
                         guard let pointer = model.pointerLocation(at: model.currentTime) else { return }
                         var updated = selected
                         updated.pinnedPoint = pointer
@@ -1101,7 +1101,7 @@ struct StudioInspector: View {
                 value: Binding(
                     get: { CGFloat(clip.volume) },
                     set: { value in
-                        model.editClipSound(id: clip.id, actionName: "Change Clip Volume") {
+                        model.editClipSound(id: clip.id, actionName: String(localized: "Change Clip Volume")) {
                             $0.volume = Double(value)
                         }
                     }
@@ -1120,7 +1120,7 @@ struct StudioInspector: View {
             .help("Silence this clip's own sound (V)")
         }
 
-        InspectorActionButton("Detach Audio", systemImage: "waveform.badge.minus") {
+        InspectorActionButton(String(localized: "Detach Audio"), systemImage: "waveform.badge.minus") {
             withAnimation(.morphIfAllowed) { model.detachAudio(fromClipID: clip.id) }
         }
         .disabled(!model.canDetachAudio(fromClipID: clip.id))
@@ -1178,7 +1178,7 @@ struct StudioInspector: View {
     private var inputSoundControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
             if model.hasTypingForSounds {
-                InspectorToggleRow("Typing", isOn: $model.inputSounds.typing)
+                InspectorToggleRow(String(localized: "Typing"), isOn: $model.inputSounds.typing)
                 if model.inputSounds.typing {
                     InspectorSegmented(
                         options: RecordingKeyboardSound.allCases,
@@ -1191,13 +1191,13 @@ struct StudioInspector: View {
                     )
                     .help("Every key you pressed, at the pace you typed it")
                     if model.pointerCapture.keyPresses.isEmpty {
-                        InspectorHint("This recording kept only shortcuts and special keys. New recordings keep the timing of all your typing.")
+                        InspectorHint(String(localized: "This recording kept only shortcuts and special keys. New recordings keep the timing of all your typing."))
                     }
                 }
             }
 
             if model.hasClicksForSounds {
-                InspectorToggleRow("Clicks", isOn: $model.inputSounds.clicks)
+                InspectorToggleRow(String(localized: "Clicks"), isOn: $model.inputSounds.clicks)
                 if model.inputSounds.clicks {
                     InspectorSegmented(
                         options: RecordingMouseSound.allCases,
@@ -1235,12 +1235,12 @@ struct StudioInspector: View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
             switch model.transcriptionState {
             case .transcribing:
-                InspectorHint("Transcribing narration on this Mac…")
+                InspectorHint(String(localized: "Transcribing narration on this Mac…"))
                     .transition(AnyTransition(.blurReplace))
             case .failed(let message):
                 InspectorHint(message, tint: .orange)
 
-                InspectorActionButton("Try Again", systemImage: "waveform") {
+                InspectorActionButton(String(localized: "Try Again"), systemImage: "waveform") {
                     model.transcribe()
                 }
             case .idle:
@@ -1248,7 +1248,7 @@ struct StudioInspector: View {
                     subtitleEditor
                     transcriptionActions
                 } else {
-                    InspectorActionButton("Transcribe Narration", systemImage: "waveform") {
+                    InspectorActionButton(String(localized: "Transcribe Narration"), systemImage: "waveform") {
                         withAnimation(.morphIfAllowed) { model.transcribe() }
                     }
                     .help("Turn your microphone narration into subtitles, transcribed on this Mac")
@@ -1260,12 +1260,12 @@ struct StudioInspector: View {
     private var transcriptionActions: some View {
         HStack(spacing: InspectorMetrics.rowSpacing) {
             if model.canTranscribe {
-                InspectorActionButton("Transcribe Again", systemImage: "arrow.clockwise") {
+                InspectorActionButton(String(localized: "Transcribe Again"), systemImage: "arrow.clockwise") {
                     withAnimation(.morphIfAllowed) { model.transcribe() }
                 }
             }
 
-            InspectorActionButton("Remove", systemImage: "trash", role: .destructive) {
+            InspectorActionButton(String(localized: "Remove"), systemImage: "trash", role: .destructive) {
                 withAnimation(.morphIfAllowed) { model.removeTranscription() }
             }
             .help("Remove the subtitles")
@@ -1372,9 +1372,9 @@ struct StudioInspector: View {
                     }
                 }
 
-                InspectorHint("Click a word to jump there. Shift-click to select a passage, then cut it.")
+                InspectorHint(String(localized: "Click a word to jump there. Shift-click to select a passage, then cut it."))
             } else {
-                InspectorHint("This transcription predates editing by text. Transcribe again to cut the video from its transcript.")
+                InspectorHint(String(localized: "This transcription predates editing by text. Transcribe again to cut the video from its transcript."))
             }
         }
     }
@@ -1436,14 +1436,14 @@ struct StudioInspector: View {
             // both are levels of the video's own sound.
             if model.replacementAudio != nil {
                 InspectorFieldPair {
-                    InspectorSlider("Master", value: $model.audioVolume, range: 0...2, format: .percent())
+                    InspectorSlider(String(localized: "Master"), value: $model.audioVolume, range: 0...2, format: .percent())
                         .help("The level of the whole video's sound, on top of each clip's own volume")
                 } trailing: {
                     soundtrackSyncSlider
                 }
             } else if model.hasAudio {
                 InspectorHalfField {
-                    InspectorSlider("Master", value: $model.audioVolume, range: 0...2, format: .percent())
+                    InspectorSlider(String(localized: "Master"), value: $model.audioVolume, range: 0...2, format: .percent())
                         .help("The level of the whole video's sound, on top of each clip's own volume")
                 }
             }
@@ -1468,7 +1468,7 @@ struct StudioInspector: View {
 
             if model.replacementAudio != nil {
                 if model.replacementAudioDrift != nil {
-                    InspectorHint("It was made for a different cut. Export the audio again after your edits for a full-length replacement.")
+                    InspectorHint(String(localized: "It was made for a different cut. Export the audio again after your edits for a full-length replacement."))
                 }
             }
 
@@ -1481,7 +1481,7 @@ struct StudioInspector: View {
                             : "\(pastEndCount) audio clips start after the video ends.",
                         tint: .orange
                     )
-                    InspectorActionButton("Remove", systemImage: "trash") {
+                    InspectorActionButton(String(localized: "Remove"), systemImage: "trash") {
                         model.removeAudioClipsPastEnd()
                     }
                 }
@@ -1503,7 +1503,7 @@ struct StudioInspector: View {
         Group {
             switch model.audioExportState {
             case .idle:
-                InspectorActionButton("Export Audio…", systemImage: "arrow.down.circle") {
+                InspectorActionButton(String(localized: "Export Audio…"), systemImage: "arrow.down.circle") {
                     isAudioExportOptionsPresented = true
                 }
                 .help("Export just the soundtrack of the current cut")
@@ -1517,7 +1517,7 @@ struct StudioInspector: View {
                     }
                 }
             case .exporting(let progress):
-                audioExportChrome(help: "Cancel") {
+                audioExportChrome(help: String(localized: "Cancel")) {
                     model.cancelAudioExport()
                 } label: {
                     StudioProgressRing(progress: progress, size: 12)
@@ -1526,7 +1526,7 @@ struct StudioInspector: View {
                         .contentTransition(.numericText())
                 }
             case .finished(let url):
-                audioExportChrome(help: "Reveal \(url.lastPathComponent) in Finder") {
+                audioExportChrome(help: String(localized: "Reveal \(url.lastPathComponent) in Finder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                     model.audioExportState = .idle
                 } label: {
@@ -1633,7 +1633,7 @@ struct StudioInspector: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.title = "Choose Replacement Audio"
+        panel.title = String(localized: "Choose Replacement Audio")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             model.replaceAudio(with: url)
@@ -1841,7 +1841,7 @@ private struct StudioTranscriptEditPanel: View {
                 action: cutSelection
             )
 
-            InspectorClearButton(help: "Clear selection") {
+            InspectorClearButton(help: String(localized: "Clear selection")) {
                 self.selection = nil
             }
         }
@@ -1966,7 +1966,7 @@ private struct StudioAudioExportOptions: View {
 
     var body: some View {
         InspectorPopover(
-            title: "Export Audio",
+            title: String(localized: "Export Audio"),
             confirmTitle: "Export",
             width: 260,
             onCancel: { dismiss() },
@@ -1986,7 +1986,7 @@ private struct StudioAudioExportOptions: View {
                         : "Uncompressed, for tools that accept nothing else."
                 )
 
-                InspectorToggleRow("Include added audio", isOn: $includesAddedAudio)
+                InspectorToggleRow(String(localized: "Include added audio"), isOn: $includesAddedAudio)
                 InspectorHint(
                     includesAddedAudio
                         ? "Music and sound on the audio lanes are mixed in."

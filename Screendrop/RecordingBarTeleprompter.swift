@@ -64,7 +64,7 @@ struct RecordingBarTeleprompter: View {
 
             Spacer(minLength: 8)
 
-            InspectorToggle("Show while recording", isOn: $isEnabled)
+            InspectorToggle(String(localized: "Show while recording"), isOn: $isEnabled)
         }
         .motion(.morphQuick, value: isEnabled)
     }

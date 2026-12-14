@@ -58,8 +58,8 @@ struct CloudUploadOptionsPopover: View {
 
     var body: some View {
         InspectorPopover(
-            title: "Share Options",
-            message: "Uploads to your cloud and copies a share link.",
+            title: String(localized: "Share Options"),
+            message: String(localized: "Uploads to your cloud and copies a share link."),
             confirmTitle: "Upload",
             onCancel: { dismiss() },
             onConfirm: {
@@ -71,14 +71,14 @@ struct CloudUploadOptionsPopover: View {
         ) {
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
                 VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                    InspectorGroupLabel("Title")
+                    InspectorGroupLabel(String(localized: "Title"))
                     TextField("Title", text: $title, prompt: Text("Untitled"))
                         .labelsHidden()
                         .lineLimit(1)
                         .inspectorTextField()
                 }
 
-                InspectorToggleRow("Allow comments & likes", isOn: $socialEnabled)
+                InspectorToggleRow(String(localized: "Allow comments & likes"), isOn: $socialEnabled)
             }
         }
     }

@@ -114,7 +114,7 @@ struct StudioImageEditingLayer: View {
             }
             .onEnded { _ in
                 dragBase = nil
-                model.endImageEdit(actionName: "Move Image")
+                model.endImageEdit(actionName: String(localized: "Move Image"))
             }
     }
 
@@ -139,7 +139,7 @@ struct StudioImageEditingLayer: View {
             }
             .onEnded { _ in
                 dragBase = nil
-                model.endImageEdit(actionName: "Resize Image")
+                model.endImageEdit(actionName: String(localized: "Resize Image"))
             }
     }
 }
@@ -208,7 +208,7 @@ struct StudioTextEditingLayer: View {
             }
             .onEnded { _ in
                 dragBase = nil
-                model.endTextEdit(actionName: "Move Text")
+                model.endTextEdit(actionName: String(localized: "Move Text"))
             }
     }
 }

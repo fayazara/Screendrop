@@ -120,7 +120,7 @@ struct UnsplashBackgroundSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
             HStack(spacing: 8) {
-                InspectorGroupLabel("Unsplash")
+                InspectorGroupLabel(String(localized: "Unsplash"))
                 Spacer(minLength: 0)
                 Link(destination: UnsplashClient.unsplashURL) {
                     HStack(spacing: 3) {
@@ -246,7 +246,7 @@ private struct UnsplashPhotoTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             InspectorTile(
-                title: "Photo by \(photo.user.name) on Unsplash",
+                title: String(localized: "Photo by \(photo.user.name) on Unsplash"),
                 aspectRatio: 1.35,
                 isSelected: isSelected,
                 action: action

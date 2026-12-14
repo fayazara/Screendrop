@@ -172,7 +172,7 @@ private struct RecordingStudioContent: View {
                         onApply: {
                             withAnimation(.canvasMoveIfAllowed) { model.applyVideoCrop() }
                         },
-                        resetHelp: "Reset the selection to the whole video"
+                        resetHelp: String(localized: "Reset the selection to the whole video")
                     )
                     .padding(.bottom, 18)
                     .transition(.rise)
@@ -248,7 +248,7 @@ private struct RecordingStudioContent: View {
     private func configureCloseGuard() {
         closeGuard.hasUnsavedChanges = { [weak model] in model?.hasUnsavedChanges ?? false }
         closeGuard.offersDelete = { [weak model] in model?.hasNeverBeenSaved ?? false }
-        closeGuard.projectName = { [weak model] in model?.projectDisplayName ?? "this recording" }
+        closeGuard.projectName = { [weak model] in model?.projectDisplayName ?? String(localized: "this recording") }
         closeGuard.onDecision = { [weak model] decision, done in
             guard let model else { return }
             switch decision {
@@ -687,7 +687,7 @@ private struct StudioCanvasComposition: View {
             from.cameraRect = dropped
             startMorph(from: from)
         }
-        model.editLayout(atEditorTime: model.displayTime, actionName: "Move Camera") { $0.corner = corner }
+        model.editLayout(atEditorTime: model.displayTime, actionName: String(localized: "Move Camera")) { $0.corner = corner }
     }
 
     private func startMorph(from: RecordingCameraLayoutFrame) {
@@ -918,7 +918,7 @@ private struct StudioZoomTargetOverlay: View {
             }
             .onEnded { _ in
                 dragStartPoint = nil
-                model.endZoomCueEdit(actionName: "Aim Zoom")
+                model.endZoomCueEdit(actionName: String(localized: "Aim Zoom"))
             }
     }
 }

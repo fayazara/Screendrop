@@ -25,10 +25,10 @@ struct ContentView: View {
                 .frame(width: 200)
             
             VStack(alignment: .leading, spacing: 8) {
-                ShortcutRow(label: "Fullscreen", shortcut: "Option+1")
-                ShortcutRow(label: "Window", shortcut: "Option+2")
-                ShortcutRow(label: "Area", shortcut: "Option+3")
-                ShortcutRow(label: "Record", shortcut: "Option+4")
+                ShortcutRow(label: String(localized: "Fullscreen"), shortcut: "Option+1")
+                ShortcutRow(label: String(localized: "Window"), shortcut: "Option+2")
+                ShortcutRow(label: String(localized: "Area"), shortcut: "Option+3")
+                ShortcutRow(label: String(localized: "Record"), shortcut: "Option+4")
             }
         }
         .padding(40)

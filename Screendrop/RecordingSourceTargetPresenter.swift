@@ -141,7 +141,7 @@ final class RecordingSourceTargetPresenter {
             source: .display(displayID),
             frame: screen.frame,
             title: screen.localizedName,
-            detail: fps > 0 ? "\(size) · \(fps) FPS" : size,
+            detail: fps > 0 ? String(localized: "\(size) · \(fps) FPS") : size,
             icon: nil
         )
     }

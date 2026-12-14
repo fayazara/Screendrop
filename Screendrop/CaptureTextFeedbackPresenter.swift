@@ -53,8 +53,8 @@ final class CaptureTextFeedbackPresenter {
     func showNoTextFound(displayID: CGDirectDisplayID?) {
         present(
             symbol: "text.viewfinder",
-            title: "No text found",
-            detail: "Nothing was recognized in that area.",
+            title: String(localized: "No text found"),
+            detail: String(localized: "Nothing was recognized in that area."),
             displayID: displayID
         )
     }

@@ -306,8 +306,8 @@ struct AnnotationStyleStrip: View {
 
     private var nameEditor: some View {
         InspectorPopover(
-            title: "New Style",
-            message: "Saves the background, frame, camera, blur, border and watermark. New screenshots start with it.",
+            title: String(localized: "New Style"),
+            message: String(localized: "Saves the background, frame, camera, blur, border and watermark. New screenshots start with it."),
             confirmTitle: "Save",
             isConfirmDisabled: !canSaveName,
             width: 292,
@@ -378,8 +378,8 @@ struct AnnotationStyleStrip: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.title = "Import Screenshot Styles"
-        panel.prompt = "Import"
+        panel.title = String(localized: "Import Screenshot Styles")
+        panel.prompt = String(localized: "Import")
 
         panel.begin { response in
             guard response == .OK else { return }
@@ -427,8 +427,8 @@ struct AnnotationStyleStrip: View {
             panel.allowedContentTypes = [.screendropPreset]
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            panel.title = "Export Screenshot Style"
-            panel.prompt = "Export"
+            panel.title = String(localized: "Export Screenshot Style")
+            panel.prompt = String(localized: "Export")
             panel.nameFieldStringValue = "\(Self.safeFilename(for: preset.name)).\(AnnotationBackgroundPresetTransferFile.filenameExtension)"
 
             panel.begin { response in
@@ -440,14 +440,14 @@ struct AnnotationStyleStrip: View {
                         try data.write(to: url, options: .atomic)
                         let omittedWallpaper = transferFile.presets.first?.omitted.contains(.wallpaper) == true
                         transferAlert = PresetTransferAlert(
-                            title: "Style Exported",
+                            title: String(localized: "Style Exported"),
                             message: omittedWallpaper
                                 ? "The local wallpaper was not included. The imported style will use no background."
-                                : "“\(preset.name)” is ready to share."
+                                : String(localized: "“\(preset.name)” is ready to share.")
                         )
                     } catch {
                         transferAlert = PresetTransferAlert(
-                            title: "Export Failed",
+                            title: String(localized: "Export Failed"),
                             message: error.localizedDescription
                         )
                     }
@@ -455,7 +455,7 @@ struct AnnotationStyleStrip: View {
             }
         } catch {
             transferAlert = PresetTransferAlert(
-                title: "Export Failed",
+                title: String(localized: "Export Failed"),
                 message: error.localizedDescription
             )
         }
@@ -468,24 +468,24 @@ struct AnnotationStyleStrip: View {
     ) -> PresetTransferAlert {
         guard importedCount > 0 else {
             return PresetTransferAlert(
-                title: "Import Failed",
+                title: String(localized: "Import Failed"),
                 message: failures.joined(separator: "\n")
             )
         }
 
-        let presetNoun = importedCount == 1 ? "style" : "styles"
-        var messages = ["Imported \(importedCount) \(presetNoun)."]
+        var messages = [importedCount == 1
+            ? String(localized: "Imported 1 style.")
+            : String(localized: "Imported \(importedCount) styles.")]
         if omittedWallpaperCount > 0 {
-            let wallpaperNoun = omittedWallpaperCount == 1 ? "wallpaper was" : "wallpapers were"
-            messages.append(
-                "\(omittedWallpaperCount) local \(wallpaperNoun) not included and will use no background."
-            )
+            messages.append(omittedWallpaperCount == 1
+                ? String(localized: "1 local wallpaper was not included and will use no background.")
+                : String(localized: "\(omittedWallpaperCount) local wallpapers were not included and will use no background."))
         }
         if !failures.isEmpty {
-            messages.append("Some files could not be imported:\n\(failures.joined(separator: "\n"))")
+            messages.append(String(localized: "Some files could not be imported:\n\(failures.joined(separator: "\n"))"))
         }
         return PresetTransferAlert(
-            title: importedCount == 1 ? "Style Imported" : "Styles Imported",
+            title: importedCount == 1 ? String(localized: "Style Imported") : String(localized: "Styles Imported"),
             message: messages.joined(separator: "\n\n")
         )
     }

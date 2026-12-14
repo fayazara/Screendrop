@@ -107,21 +107,21 @@ private struct OnboardingColumn: View {
 
             case .permissions:
                 Header(
-                    title: "Permissions",
-                    subtitle: "Screen Recording is the one Screendrop needs. The others are for recordings."
+                    title: String(localized: "Permissions"),
+                    subtitle: String(localized: "Screen Recording is the one Screendrop needs. The others are for recordings.")
                 )
                 .reveal(0, model)
                 PermissionsGroup(model: model)
                     .padding(.top, 24)
                     .reveal(1, model)
-                Footnote("After you allow Screen Recording, macOS may ask to quit and reopen Screendrop. You'll land back on this page.")
+                Footnote(String(localized: "After you allow Screen Recording, macOS may ask to quit and reopen Screendrop. You'll land back on this page."))
                     .padding(.top, 12)
                     .reveal(2, model)
 
             case .shortcuts:
                 Header(
-                    title: "Shortcuts",
-                    subtitle: "They work in every app. Press one now to try it, or click it to change it."
+                    title: String(localized: "Shortcuts"),
+                    subtitle: String(localized: "They work in every app. Press one now to try it, or click it to change it.")
                 )
                 .reveal(0, model)
                 ShortcutsGroup(model: model)
@@ -130,8 +130,8 @@ private struct OnboardingColumn: View {
 
             case .defaults:
                 Header(
-                    title: "Defaults",
-                    subtitle: "What happens after every capture, and how Screendrop runs."
+                    title: String(localized: "Defaults"),
+                    subtitle: String(localized: "What happens after every capture, and how Screendrop runs.")
                 )
                 .reveal(0, model)
                 AfterCaptureGroup(model: model)
@@ -144,14 +144,14 @@ private struct OnboardingColumn: View {
             case .done:
                 let area = model.shortcut(for: .area).displayTokens.joined()
                 Header(
-                    title: "You're set",
-                    subtitle: "Screendrop lives in the menu bar. Press \(area) in any app to capture an area."
+                    title: String(localized: "You're set"),
+                    subtitle: String(localized: "Screendrop lives in the menu bar. Press \(area) in any app to capture an area.")
                 )
                 .reveal(0, model)
                 SummaryGroup(model: model)
                     .padding(.top, 24)
                     .reveal(1, model)
-                Footnote("All of this is in Settings too.")
+                Footnote(String(localized: "All of this is in Settings too."))
                     .padding(.top, 12)
                     .reveal(2, model)
             }
@@ -445,7 +445,7 @@ private struct PermissionStatus: View {
                     .foregroundStyle(Palette.success)
                     .transition(.blurPop)
             } else {
-                SettingsButton("Allow", isProminent: kind.isRequired) {
+                SettingsButton(String(localized: "Allow"), isProminent: kind.isRequired) {
                     permissions.request(kind)
                 }
                 .transition(.blurPop)
@@ -519,7 +519,7 @@ private struct ShortcutsGroup: View {
         ) {
             HStack(spacing: Space.m) {
                 if shortcut != action.defaultShortcut, !isRecording {
-                    InspectorResetButton(help: "Restore the default shortcut") {
+                    InspectorResetButton(help: String(localized: "Restore the default shortcut")) {
                         apply(action.defaultShortcut, to: action)
                     }
                     .transition(.blurPop)
@@ -558,7 +558,7 @@ private struct ShortcutsGroup: View {
             recordingAction = nil
         }
         if let conflict = CaptureHotkeyPreferences.conflictingAction(for: shortcut, excluding: action) {
-            errorMessage = "\(shortcut.displayString) is already set for \(conflict.onboardingTitle)."
+            errorMessage = String(localized: "\(shortcut.displayString) is already set for \(conflict.onboardingTitle).")
             NSSound.beep()
             return
         }
@@ -566,7 +566,7 @@ private struct ShortcutsGroup: View {
             try HotkeyManager.shared.setShortcut(shortcut, for: action)
             errorMessage = nil
         } catch {
-            errorMessage = "\(error.localizedDescription) The previous shortcut is kept."
+            errorMessage = String(localized: "\(error.localizedDescription) The previous shortcut is kept.")
             NSSound.beep()
         }
         model.reloadShortcuts()
@@ -579,7 +579,7 @@ private struct AfterCaptureGroup: View {
     let model: OnboardingModel
 
     var body: some View {
-        OnboardingGroup(title: "After a capture") {
+        OnboardingGroup(title: String(localized: "After a capture")) {
             ForEach(OnboardingModel.routeOrder) { action in
                 if action == .save {
                     OnboardingRow(
@@ -588,7 +588,7 @@ private struct AfterCaptureGroup: View {
                         detail: model.exportFolder.abbreviatedPath
                     ) {
                         HStack(spacing: Space.m) {
-                            SettingsButton("Choose…") { model.chooseExportFolder() }
+                            SettingsButton(String(localized: "Choose…")) { model.chooseExportFolder() }
                             RowToggle(isOn: model.isOn(action)) { model.set(action, $0) }
                         }
                     }
@@ -606,14 +606,14 @@ private struct AppGroup: View {
     let model: OnboardingModel
 
     var body: some View {
-        OnboardingGroup(title: "App") {
-            OnboardingRow(symbol: "power", title: "Open at login") {
+        OnboardingGroup(title: String(localized: "App")) {
+            OnboardingRow(symbol: "power", title: String(localized: "Open at login")) {
                 RowToggle(isOn: model.launchAtLogin) { model.setLaunchAtLogin($0) }
             }
-            OnboardingRow(symbol: "dock.rectangle", title: "Hide Dock icon") {
+            OnboardingRow(symbol: "dock.rectangle", title: String(localized: "Hide Dock icon")) {
                 RowToggle(isOn: model.hideDockIcon) { model.setHideDockIcon($0) }
             }
-            OnboardingRow(symbol: "point.3.connected.trianglepath.dotted", title: "MCP server for agents") {
+            OnboardingRow(symbol: "point.3.connected.trianglepath.dotted", title: String(localized: "MCP server for agents")) {
                 RowToggle(isOn: model.agentServer) { model.setAgentServer($0) }
             }
             .help("Let Claude Code, Codex and other MCP clients edit and export your recordings. Everything stays on this Mac.")
@@ -629,16 +629,16 @@ private struct SummaryGroup: View {
     var body: some View {
         let routes = OnboardingModel.routeOrder.filter { model.isOn($0) }
         OnboardingGroup {
-            OnboardingRow(symbol: "rectangle.dashed", title: "Screen Recording") {
+            OnboardingRow(symbol: "rectangle.dashed", title: String(localized: "Screen Recording")) {
                 PermissionStatus(kind: .screenRecording, permissions: model.permissions)
             }
-            OnboardingRow(symbol: "keyboard", title: "Shortcuts") {
+            OnboardingRow(symbol: "keyboard", title: String(localized: "Shortcuts")) {
                 Text("\(model.tried.count) of \(OnboardingModel.shortcutOrder.count) tried")
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.secondaryLabel)
                     .monospacedDigit()
             }
-            OnboardingRow(symbol: "arrow.triangle.branch", title: "After a capture") {
+            OnboardingRow(symbol: "arrow.triangle.branch", title: String(localized: "After a capture")) {
                 Text(routes.isEmpty ? "Nothing" : routes.map(\.onboardingShortTitle).joined(separator: ", "))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.secondaryLabel)
@@ -651,13 +651,13 @@ private struct SummaryGroup: View {
 private extension AfterCaptureAction {
     var onboardingShortTitle: String {
         switch self {
-        case .showOverlay: "Card"
-        case .copy: "Copy"
-        case .save: "Save"
-        case .annotate: "Edit"
-        case .pin: "Pin"
-        case .upload: "Upload"
-        case .openVideoEditor: "Studio"
+        case .showOverlay: String(localized: "Card")
+        case .copy: String(localized: "Copy")
+        case .save: String(localized: "Save")
+        case .annotate: String(localized: "Edit")
+        case .pin: String(localized: "Pin")
+        case .upload: String(localized: "Upload")
+        case .openVideoEditor: String(localized: "Studio")
         }
     }
 }

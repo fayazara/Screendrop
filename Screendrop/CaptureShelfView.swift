@@ -151,7 +151,7 @@ private struct CaptureShelfHeader: View {
             HStack(spacing: GlassMetrics.gap) {
                 if isLeft { tuckButton }
 
-                GlassCapsuleButton(title: "Clear All", height: CaptureShelfMetrics.headerHeight, action: onClearAll)
+                GlassCapsuleButton(title: String(localized: "Clear All"), height: CaptureShelfMetrics.headerHeight, action: onClearAll)
                     .catchesClicks(in: Capsule())
                     .help("Dismiss \(title.lowercased())")
                     .glassEffectID("clear", in: glass)
@@ -167,7 +167,7 @@ private struct CaptureShelfHeader: View {
     private var tuckButton: some View {
         GlassIconButton(
             systemImage: isLeft ? "chevron.left" : "chevron.right",
-            help: "Tuck into the edge",
+            help: String(localized: "Tuck into the edge"),
             size: CaptureShelfMetrics.headerHeight,
             symbolSize: 10,
             action: onTuck
@@ -177,8 +177,10 @@ private struct CaptureShelfHeader: View {
     }
 
     private var title: String {
-        let noun = hasRecordings ? "Capture" : "Screenshot"
-        return count == 1 ? "1 \(noun)" : "\(count) \(noun)s"
+        if count == 1 {
+            return hasRecordings ? String(localized: "1 capture") : String(localized: "1 screenshot")
+        }
+        return hasRecordings ? String(localized: "\(count) captures") : String(localized: "\(count) screenshots")
     }
 }
 

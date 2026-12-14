@@ -207,27 +207,27 @@ extension RecordingCameraLayout {
 
     var title: String {
         switch kind {
-        case .screen: "Screen"
-        case .camera: "Camera"
+        case .screen: String(localized: "Screen")
+        case .camera: String(localized: "Camera")
         case .pictureInPicture:
             switch shape {
-            case .circle: "Circle"
-            case .square: "Bubble"
-            case .portrait: "Portrait"
+            case .circle: String(localized: "Circle")
+            case .square: String(localized: "Bubble")
+            case .portrait: String(localized: "Portrait")
             }
-        case .split: "Split"
-        case .cutout: "Cutout"
+        case .split: String(localized: "Split")
+        case .cutout: String(localized: "Cutout")
         }
     }
 
     /// Spelled out for help tags and menus.
     var detailedTitle: String {
         switch kind {
-        case .screen: "Screen only"
-        case .camera: "Camera full frame"
-        case .pictureInPicture: "Screen with \(title.lowercased()) camera"
-        case .split: "Screen and camera side by side"
-        case .cutout: "Screen with you cut out of the camera"
+        case .screen: String(localized: "Screen only")
+        case .camera: String(localized: "Camera full frame")
+        case .pictureInPicture: String(localized: "Screen with \(title.lowercased()) camera")
+        case .split: String(localized: "Screen and camera side by side")
+        case .cutout: String(localized: "Screen with you cut out of the camera")
         }
     }
 

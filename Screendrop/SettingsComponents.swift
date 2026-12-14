@@ -121,17 +121,17 @@ final class SettingsPermissions {
 
         var title: String {
             switch self {
-            case .screenRecording: "Screen Recording"
-            case .microphone: "Microphone"
-            case .camera: "Camera"
+            case .screenRecording: String(localized: "Screen Recording")
+            case .microphone: String(localized: "Microphone")
+            case .camera: String(localized: "Camera")
             }
         }
 
         var detail: String {
             switch self {
-            case .screenRecording: "Required for screenshots and recordings."
-            case .microphone: "Narrate recordings and transcribe captions."
-            case .camera: "Add a camera bubble to recordings."
+            case .screenRecording: String(localized: "Required for screenshots and recordings.")
+            case .microphone: String(localized: "Narrate recordings and transcribe captions.")
+            case .camera: String(localized: "Add a camera bubble to recordings.")
             }
         }
 
@@ -237,7 +237,7 @@ struct SettingsPermissionRow: View {
                         .foregroundStyle(.secondary)
                         .transition(.blurPop)
                 } else {
-                    SettingsButton("Allow", isProminent: kind.isRequired) {
+                    SettingsButton(String(localized: "Allow"), isProminent: kind.isRequired) {
                         permissions.request(kind)
                     }
                     .transition(.blurPop)
@@ -262,7 +262,7 @@ struct SettingsStatusFooter: View {
                 Text(missing == nil ? "Ready to capture" : "Needs attention")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Palette.label)
-                Text(missing.map { "Allow \($0.title)" } ?? SettingsStatusFooter.versionString)
+                Text(missing.map { String(localized: "Allow \($0.title)") } ?? SettingsStatusFooter.versionString)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Palette.secondaryLabel)
                     .lineLimit(1)

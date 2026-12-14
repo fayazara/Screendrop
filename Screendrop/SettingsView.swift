@@ -22,16 +22,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: "General"
-        case .shortcuts: "Shortcuts"
-        case .screenshots: "Screenshots"
-        case .video: "Screen Recording"
-        case .annotate: "Annotate"
-        case .overlay: "Capture Cards"
-        case .library: "Library"
-        case .cloud: "Cloud"
-        case .mcp: "MCP"
-        case .about: "About"
+        case .general: String(localized: "General")
+        case .shortcuts: String(localized: "Shortcuts")
+        case .screenshots: String(localized: "Screenshots")
+        case .video: String(localized: "Screen Recording")
+        case .annotate: String(localized: "Annotate")
+        case .overlay: String(localized: "Capture Cards")
+        case .library: String(localized: "Library")
+        case .cloud: String(localized: "Cloud")
+        case .mcp: String(localized: "MCP")
+        case .about: String(localized: "About")
         }
     }
 
@@ -120,7 +120,7 @@ struct SettingsView: View {
             SettingsDetailView(tab: activeTab)
                 .environment(permissions)
         }
-        .searchable(text: $searchText, placement: .sidebar, prompt: "Search Settings")
+        .searchable(text: $searchText, placement: .sidebar, prompt: String(localized: "Search Settings"))
         .navigationTitle("Settings")
         .navigationSplitViewStyle(.balanced)
         .frame(

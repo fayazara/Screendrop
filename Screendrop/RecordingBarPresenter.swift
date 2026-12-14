@@ -432,7 +432,7 @@ private struct RecordingBarView: View {
             Text("Screendrop windows will be captured")
                 .foregroundStyle(BarMetrics.activeTint)
             Spacer(minLength: 8)
-            InspectorToggle("Include Screendrop windows in captures", isOn: $includeAppWindowsInCaptures)
+            InspectorToggle(String(localized: "Include Screendrop windows in captures"), isOn: $includeAppWindowsInCaptures)
                 .accessibilityHint("Turn off to hide Screendrop windows from screenshots and recordings")
         }
         .font(.system(size: 11, weight: .medium))

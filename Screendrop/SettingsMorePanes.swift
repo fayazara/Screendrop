@@ -25,8 +25,8 @@ struct AnnotateSettingsPane: View {
                     }
                 } label: {
                     SettingsControlLabel(
-                        "Starting tool",
-                        detail: "The tool picked when the editor opens."
+                        String(localized: "Starting tool"),
+                        detail: String(localized: "The tool picked when the editor opens.")
                     )
                 }
             }
@@ -34,8 +34,8 @@ struct AnnotateSettingsPane: View {
             Section("Performance") {
                 Toggle(isOn: $lowResolutionEditorPreview) {
                     SettingsControlLabel(
-                        "Use low-resolution preview to save memory",
-                        detail: "Shows a downscaled image while editing to reduce memory use. Saved and exported screenshots are always full resolution."
+                        String(localized: "Use low-resolution preview to save memory"),
+                        detail: String(localized: "Shows a downscaled image while editing to reduce memory use. Saved and exported screenshots are always full resolution.")
                     )
                 }
             }
@@ -54,16 +54,16 @@ struct LibrarySettingsPane: View {
             Section("Smart Library") {
                 Toggle(isOn: $analyzeCaptures) {
                     SettingsControlLabel(
-                        "Analyze captures",
-                        detail: "Read the text in screenshots and recordings so search can find it, and sort new captures into categories. Everything runs on this Mac."
+                        String(localized: "Analyze captures"),
+                        detail: String(localized: "Read the text in screenshots and recordings so search can find it, and sort new captures into categories. Everything runs on this Mac.")
                     )
                 }
 
                 if analyzeCaptures, CaptureLibraryAnalyzer.isModelAvailable {
                     Toggle(isOn: $sortExistingCaptures) {
                         SettingsControlLabel(
-                            "Sort existing captures",
-                            detail: "Use Apple Intelligence on captures taken before sorting was turned on. It works in the background and can take an hour or more for a large Library."
+                            String(localized: "Sort existing captures"),
+                            detail: String(localized: "Use Apple Intelligence on captures taken before sorting was turned on. It works in the background and can take an hour or more for a large Library.")
                         )
                     }
                     .transition(.blurPop)
@@ -75,13 +75,13 @@ struct LibrarySettingsPane: View {
 
             Section {
                 SettingsRow {
-                    SettingsButton("Open Library", systemImage: "square.grid.2x2") {
+                    SettingsButton(String(localized: "Open Library"), systemImage: "square.grid.2x2") {
                         CaptureLibraryModel.shared.show(filter: .all)
                     }
                 } label: {
                     SettingsControlLabel(
-                        "Your captures",
-                        detail: "Every screenshot and recording, searchable by the text inside it."
+                        String(localized: "Your captures"),
+                        detail: String(localized: "Every screenshot and recording, searchable by the text inside it.")
                     )
                 }
             }

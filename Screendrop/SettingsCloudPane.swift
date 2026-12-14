@@ -94,7 +94,7 @@ struct CloudSettingsPane: View {
 
                     // Progress and the result show in the toolbar status badge,
                     // so this row never changes width while a check runs.
-                    SettingsButton("Verify Connection") {
+                    SettingsButton(String(localized: "Verify Connection")) {
                         Task { await testWorkerConnection() }
                     }
                     .disabled(!isWorkerConfigured || workerStatus == .checking)
@@ -185,7 +185,7 @@ struct CloudSettingsPane: View {
                 HStack {
                     Text("Set Up or Update")
                     Spacer()
-                    SettingsButton("View on GitHub") {
+                    SettingsButton(String(localized: "View on GitHub")) {
                         NSWorkspace.shared.open(CloudWorkerSetup.repository)
                     }
                 }
@@ -276,7 +276,7 @@ struct CloudSettingsPane: View {
 
         guard let setupURL = URL(string: "\(base)/api/setup"),
               let pingURL = URL(string: "\(base)/api/ping") else {
-            workerStatus = .failed("Invalid URL")
+            workerStatus = .failed(String(localized: "Invalid URL"))
             return
         }
 
@@ -294,10 +294,10 @@ struct CloudSettingsPane: View {
                 case 200, 404:
                     break
                 case 401, 403:
-                    workerStatus = .failed("Invalid token")
+                    workerStatus = .failed(String(localized: "Invalid token"))
                     return
                 default:
-                    workerStatus = .failed("Setup failed (HTTP \(http.statusCode))")
+                    workerStatus = .failed(String(localized: "Setup failed (HTTP \(http.statusCode))"))
                     return
                 }
             }
@@ -315,7 +315,7 @@ struct CloudSettingsPane: View {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                workerStatus = .failed("No response")
+                workerStatus = .failed(String(localized: "No response"))
                 return
             }
 
@@ -325,9 +325,9 @@ struct CloudSettingsPane: View {
                 deployedWorkerVersion = Self.decodeVersion(from: data)
                 await fetchLatestWorkerInfo()
             case 401, 403:
-                workerStatus = .failed("Invalid token")
+                workerStatus = .failed(String(localized: "Invalid token"))
             default:
-                workerStatus = .failed("HTTP \(http.statusCode)")
+                workerStatus = .failed(String(localized: "HTTP \(http.statusCode)"))
             }
         } catch {
             workerStatus = .failed(error.localizedDescription)
@@ -391,7 +391,7 @@ struct CloudSettingsPane: View {
 
     private var overallStatusText: String {
         if !isWorkerConfigured {
-            return "Not configured"
+            return String(localized: "Not configured")
         }
         switch workerStatus {
         case .checking: return "Verifying…"

@@ -59,15 +59,15 @@ struct GeneralSettingsPane: View {
 
                 Toggle(isOn: $showMenuBarIcon) {
                     SettingsControlLabel(
-                        "Show menu bar icon",
-                        detail: "When hidden, reopen Screendrop to get back to Settings."
+                        String(localized: "Show menu bar icon"),
+                        detail: String(localized: "When hidden, reopen Screendrop to get back to Settings.")
                     )
                 }
 
                 Toggle(isOn: $hideDockIcon) {
                     SettingsControlLabel(
-                        "Hide Dock icon",
-                        detail: "Keep Screendrop out of the Dock and Cmd-Tab, even while its windows are open. The menu bar won't show Screendrop's menus."
+                        String(localized: "Hide Dock icon"),
+                        detail: String(localized: "Keep Screendrop out of the Dock and Cmd-Tab, even while its windows are open. The menu bar won't show Screendrop's menus.")
                     )
                 }
             }
@@ -75,8 +75,8 @@ struct GeneralSettingsPane: View {
             Section("Capture") {
                 Toggle(isOn: $includeAppWindowsInCaptures) {
                     SettingsControlLabel(
-                        "Include Screendrop windows in captures",
-                        detail: "Show capture cards, recording controls, Settings, and other Screendrop windows in screenshots and screen recordings."
+                        String(localized: "Include Screendrop windows in captures"),
+                        detail: String(localized: "Show capture cards, recording controls, Settings, and other Screendrop windows in screenshots and screen recordings.")
                     )
                 }
             }
@@ -84,8 +84,8 @@ struct GeneralSettingsPane: View {
             Section("Sounds") {
                 Toggle(isOn: $playSounds) {
                     SettingsControlLabel(
-                        "Play sounds",
-                        detail: "Play the camera shutter sound when a screenshot is taken."
+                        String(localized: "Play sounds"),
+                        detail: String(localized: "Play the camera shutter sound when a screenshot is taken.")
                     )
                 }
             }
@@ -109,13 +109,13 @@ struct GeneralSettingsPane: View {
                     .help(ScreendropPreferences.exportDirectory.abbreviatedPath)
 
                     if !exportDirectoryPath.isEmpty {
-                        InspectorResetButton(help: "Use the default folder") {
+                        InspectorResetButton(help: String(localized: "Use the default folder")) {
                             exportDirectoryPath = ""
                         }
                         .transition(.blurPop)
                     }
 
-                    SettingsButton("Choose…") {
+                    SettingsButton(String(localized: "Choose…")) {
                         chooseExportDirectory()
                     }
                 }
@@ -123,8 +123,8 @@ struct GeneralSettingsPane: View {
 
                 Toggle(isOn: saveButtonUsesFolderBinding) {
                     SettingsControlLabel(
-                        "Save without choosing a location",
-                        detail: "When you click Save, write straight to the export folder instead of asking where to put it."
+                        String(localized: "Save without choosing a location"),
+                        detail: String(localized: "When you click Save, write straight to the export folder instead of asking where to put it.")
                     )
                 }
             }
@@ -142,8 +142,8 @@ struct GeneralSettingsPane: View {
 
     private func chooseExportDirectory() {
         let panel = NSOpenPanel()
-        panel.title = "Choose Save Location"
-        panel.prompt = "Choose"
+        panel.title = String(localized: "Choose Save Location")
+        panel.prompt = String(localized: "Choose")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false

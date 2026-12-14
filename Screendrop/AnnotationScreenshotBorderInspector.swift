@@ -11,7 +11,7 @@ struct AnnotationScreenshotBorderInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorRow("Color") {
+            InspectorRow(String(localized: "Color")) {
                 AnnotationSwatchStrip(selectedSwatch: settings.color) { color in
                     onEditorAction()
                     settings.color = color

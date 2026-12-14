@@ -41,33 +41,33 @@ struct ScreenshotsSettingsPane: View {
                     SettingsSegmented(
                         options: delayOptions,
                         selection: $captureDelaySeconds,
-                        title: { $0 == 0 ? "Off" : "\($0)s" }
+                        title: { $0 == 0 ? String(localized: "Off") : "\($0)s" }
                     )
                 } label: {
                     SettingsControlLabel(
-                        "Self-timer",
-                        detail: "Show a countdown before the capture is taken."
+                        String(localized: "Self-timer"),
+                        detail: String(localized: "Show a countdown before the capture is taken.")
                     )
                 }
 
                 Toggle(isOn: $captureWindowShadow) {
                     SettingsControlLabel(
-                        "Capture window shadow",
-                        detail: "Include the window's drop shadow when capturing a window."
+                        String(localized: "Capture window shadow"),
+                        detail: String(localized: "Include the window's drop shadow when capturing a window.")
                     )
                 }
 
                 Toggle(isOn: $trimFullscreenMenuBar) {
                     SettingsControlLabel(
-                        "Trim menu bar from fullscreen captures",
-                        detail: "On notched Macs, removes the empty black bar at the top of a fullscreen capture. A visible menu bar is kept."
+                        String(localized: "Trim menu bar from fullscreen captures"),
+                        detail: String(localized: "On notched Macs, removes the empty black bar at the top of a fullscreen capture. A visible menu bar is kept.")
                     )
                 }
 
                 Toggle(isOn: $hideDesktopIcons) {
                     SettingsControlLabel(
-                        "Hide desktop icons",
-                        detail: "Covers desktop icons and widgets with your wallpaper during fullscreen and area screenshots and screen recordings."
+                        String(localized: "Hide desktop icons"),
+                        detail: String(localized: "Covers desktop icons and widgets with your wallpaper during fullscreen and area screenshots and screen recordings.")
                     )
                 }
             }
@@ -102,7 +102,7 @@ struct ScreenshotsSettingsPane: View {
                 }
             }
 
-            AfterCaptureActionsSection(type: .screenshot, title: "After Capture")
+            AfterCaptureActionsSection(type: .screenshot, title: String(localized: "After Capture"))
 
             Section("File Format") {
                 SettingsRow("Format") {

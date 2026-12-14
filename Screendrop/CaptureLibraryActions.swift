@@ -143,9 +143,11 @@ extension CaptureLibraryModel {
 
     private func export(_ items: [CaptureLibraryItem]) {
         let panel = NSOpenPanel()
-        panel.title = "Export Captures"
-        panel.message = "Choose a folder for \(items.count == 1 ? "this capture" : "these \(items.count) captures")."
-        panel.prompt = "Export"
+        panel.title = String(localized: "Export Captures")
+        panel.message = items.count == 1
+            ? String(localized: "Choose a folder for this capture.")
+            : String(localized: "Choose a folder for these \(items.count) captures.")
+        panel.prompt = String(localized: "Export")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true

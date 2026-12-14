@@ -29,7 +29,7 @@ struct AnnotationActionFooter: View {
             HStack(spacing: GlassMetrics.gap) {
                 if canShare {
                     GlassActionCapsule(
-                        title: isUploading ? "Uploading…" : "Share",
+                        title: isUploading ? String(localized: "Uploading…") : String(localized: "Share"),
                         systemImage: isUploading ? "arrow.up.circle" : "link",
                         flash: didCopyLink ? "Link Copied" : nil
                     ) {
@@ -44,7 +44,7 @@ struct AnnotationActionFooter: View {
 
                 GlassIconButton(
                     systemImage: "square.and.arrow.down.on.square",
-                    help: "Save a Copy As…",
+                    help: String(localized: "Save a Copy As…"),
                     size: GlassMetrics.actionHeight
                 ) {
                     onSaveAs()
@@ -53,7 +53,7 @@ struct AnnotationActionFooter: View {
                 .glassEffectID("saveAs", in: glass)
 
                 GlassActionCapsule(
-                    title: isFinishing ? "Saving…" : "Done",
+                    title: isFinishing ? String(localized: "Saving…") : String(localized: "Done"),
                     systemImage: "checkmark",
                     isProminent: true
                 ) {

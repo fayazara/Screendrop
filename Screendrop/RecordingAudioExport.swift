@@ -30,8 +30,8 @@ nonisolated enum RecordingAudioFormat: String, CaseIterable, Identifiable, Codab
 
     var title: String {
         switch self {
-        case .m4a: "M4A"
-        case .wav: "WAV"
+        case .m4a: String(localized: "M4A")
+        case .wav: String(localized: "WAV")
         }
     }
 

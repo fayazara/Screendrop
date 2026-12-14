@@ -632,7 +632,7 @@ final class RecordingStudioModel {
             hasRecordedAudio = !audioSources.recording.isEmpty
         } catch {
             guard !isTornDown, !Task.isCancelled else { return }
-            loadError = "Could not open the recording: \(error.localizedDescription)"
+            loadError = String(localized: "Could not open the recording: \(error.localizedDescription)")
             return
         }
 
@@ -741,7 +741,7 @@ final class RecordingStudioModel {
         do {
             try rebuildScreenPlayerItem(preserving: 0)
         } catch {
-            loadError = "Could not prepare the recording timeline: \(error.localizedDescription)"
+            loadError = String(localized: "Could not prepare the recording timeline: \(error.localizedDescription)")
             return
         }
         rebuildPointerTimeline()
@@ -991,7 +991,7 @@ final class RecordingStudioModel {
     /// "2×", "◀ 1×".
     static func shuttleTitle(_ rate: Float) -> String {
         let speed = RecordingClipSegment.speedTitle(Double(abs(rate)))
-        return rate < 0 ? "◀ \(speed)" : speed
+        return rate < 0 ? String(localized: "◀ \(speed)") : speed
     }
 
     /// Moves the paused playhead by whole frames of the recording.
@@ -1052,7 +1052,7 @@ final class RecordingStudioModel {
     func deleteRange() {
         guard let range = rangeSelection else { return }
         guard let next = clipTimeline.removingEditorRange(range) else {
-            showNotice("Can't remove the whole video")
+            showNotice(String(localized: "Can't remove the whole video"))
             return
         }
         rangeSelection = nil
@@ -1061,7 +1061,7 @@ final class RecordingStudioModel {
             selectedID: nil,
             selectsClip: false,
             playheadTime: range.lowerBound,
-            actionName: "Delete Range"
+            actionName: String(localized: "Delete Range")
         )
     }
 
@@ -1084,12 +1084,12 @@ final class RecordingStudioModel {
         guard isLoaded else { return }
         let tolerance = max(frameDuration, 0.02)
         if let existing = markerEditorTimes.first(where: { abs($0.time - currentTime) <= tolerance }) {
-            applyMarkers(markers.filter { $0.id != existing.marker.id }, actionName: "Remove Marker")
-            showNotice("Marker Removed")
+            applyMarkers(markers.filter { $0.id != existing.marker.id }, actionName: String(localized: "Remove Marker"))
+            showNotice(String(localized: "Marker Removed"))
         } else {
             let marker = RecordingMarker(sourceTime: clipTimeline.sourceTime(at: currentTime))
-            applyMarkers(markers + [marker], actionName: "Add Marker")
-            showNotice("Marker")
+            applyMarkers(markers + [marker], actionName: String(localized: "Add Marker"))
+            showNotice(String(localized: "Marker"))
         }
     }
 
@@ -1303,7 +1303,7 @@ final class RecordingStudioModel {
             result.timeline,
             selectedID: result.selectedID,
             playheadTime: min(max(editorTime, 0), duration),
-            actionName: "Split Clip"
+            actionName: String(localized: "Split Clip")
         )
     }
 
@@ -1320,7 +1320,7 @@ final class RecordingStudioModel {
             next,
             selectedID: nextSelection,
             playheadTime: seekTime,
-            actionName: "Delete Clip"
+            actionName: String(localized: "Delete Clip")
         )
     }
 
@@ -1332,7 +1332,7 @@ final class RecordingStudioModel {
             next,
             selectedID: replacement.id,
             playheadTime: min(currentTime, next.duration),
-            actionName: "Trim Clip",
+            actionName: String(localized: "Trim Clip"),
             hoverTime: editorTime
         )
     }
@@ -1348,7 +1348,7 @@ final class RecordingStudioModel {
             next,
             selectedID: id,
             playheadTime: min(currentTime, next.duration),
-            actionName: "Change Clip Speed"
+            actionName: String(localized: "Change Clip Speed")
         )
     }
 
@@ -1362,12 +1362,12 @@ final class RecordingStudioModel {
         let time = min(max(editorTime, 0), duration)
         if !everything, let clip = selectedAudioClip, clip.start < time, time < clip.end {
             guard let halves = StudioAudioConform.split(clip, at: time) else {
-                showNotice("Too close to the end of the clip")
+                showNotice(String(localized: "Too close to the end of the clip"))
                 return
             }
             applyAudioClips(
                 audioClips.flatMap { $0.id == clip.id ? [halves.leading, halves.trailing] : [$0] },
-                actionName: "Split Audio"
+                actionName: String(localized: "Split Audio")
             )
             selectAudioClip(id: halves.trailing.id)
             return
@@ -1375,7 +1375,7 @@ final class RecordingStudioModel {
 
         let video = clipTimeline.split(at: time)
         if video == nil, !everything {
-            showNotice(clipTimeline.editPoints.contains { abs($0 - time) < 0.01 } ? "Already a cut here" : "Too close to a cut")
+            showNotice(clipTimeline.editPoints.contains { abs($0 - time) < 0.01 } ? String(localized: "Already a cut here") : String(localized: "Too close to a cut"))
             return
         }
         var audio: [RecordingAudioClip]?
@@ -1393,7 +1393,7 @@ final class RecordingStudioModel {
             selectedID: video?.selectedID ?? selectedClipID,
             selectsClip: video != nil || selectedClipID != nil,
             playheadTime: time,
-            actionName: everything ? "Split All" : "Split Clip"
+            actionName: everything ? String(localized: "Split All") : String(localized: "Split Clip")
         )
     }
 
@@ -1414,7 +1414,7 @@ final class RecordingStudioModel {
             if edge == .start { kept.fadeIn = clip.fadeIn } else { kept.fadeOut = clip.fadeOut }
             applyAudioClips(
                 audioClips.map { $0.id == clip.id ? kept : $0 },
-                actionName: edge == .start ? "Trim Audio Start" : "Trim Audio End"
+                actionName: edge == .start ? String(localized: "Trim Audio Start") : String(localized: "Trim Audio End")
             )
             return
         }
@@ -1437,7 +1437,7 @@ final class RecordingStudioModel {
             selectedID: segment.id,
             // Either way the playhead ends on the new cut.
             playheadTime: edge == .start ? location.editorStart : time,
-            actionName: edge == .start ? "Trim Start" : "Trim End"
+            actionName: edge == .start ? String(localized: "Trim Start") : String(localized: "Trim End")
         )
     }
 
@@ -1503,7 +1503,7 @@ final class RecordingStudioModel {
         clipSoundCoalesceTask?.cancel()
         pendingActionNames["clipSound"] = nil
         endClipSoundEdit(actionName: segment.isMuted ? "Unmute Clip" : "Mute Clip")
-        showNotice(segment.isMuted ? "Clip Unmuted" : "Clip Muted")
+        showNotice(segment.isMuted ? String(localized: "Clip Unmuted") : String(localized: "Clip Muted"))
     }
 
     /// True when the clip still plays its own sound, so there is something
@@ -1585,7 +1585,7 @@ final class RecordingStudioModel {
             selectedID: nil,
             selectsClip: false,
             playheadTime: currentTime,
-            actionName: "Detach Audio"
+            actionName: String(localized: "Detach Audio")
         )
         selectedAudioClipID = detached.first?.id
     }
@@ -1600,7 +1600,7 @@ final class RecordingStudioModel {
             next,
             selectedID: id,
             playheadTime: playhead,
-            actionName: "Move Clip"
+            actionName: String(localized: "Move Clip")
         )
     }
 
@@ -1624,7 +1624,7 @@ final class RecordingStudioModel {
             full,
             selectedID: full.segments.first?.id,
             playheadTime: 0,
-            actionName: "Reset Clips"
+            actionName: String(localized: "Reset Clips")
         )
     }
 
@@ -1700,7 +1700,7 @@ final class RecordingStudioModel {
                 hoverPreviewTime = min(max(hoverTime, 0), duration)
             }
         } catch {
-            loadError = "Could not update the recording timeline: \(error.localizedDescription)"
+            loadError = String(localized: "Could not update the recording timeline: \(error.localizedDescription)")
         }
         updateActiveTranscriptWord()
         scheduleProjectSave()
@@ -1868,7 +1868,7 @@ final class RecordingStudioModel {
     func resynthesizeZoomCues() {
         applyZoomCues(
             ZoomCueSynthesizer.cues(from: pointerCapture, duration: sourceDuration),
-            actionName: "Reset Zooms"
+            actionName: String(localized: "Reset Zooms")
         )
     }
 
@@ -1955,13 +1955,13 @@ final class RecordingStudioModel {
         )
         var cues = zoomCues
         cues.append(cue)
-        applyZoomCues(cues, actionName: "Add Zoom")
+        applyZoomCues(cues, actionName: String(localized: "Add Zoom"))
         clearTimelineSelection()
         selectedCueID = cue.id
     }
 
     func removeZoomCue(id: UUID) {
-        applyZoomCues(zoomCues.filter { $0.id != id }, actionName: "Remove Zoom")
+        applyZoomCues(zoomCues.filter { $0.id != id }, actionName: String(localized: "Remove Zoom"))
         if selectedCueID == id {
             selectedCueID = nil
         }
@@ -2161,12 +2161,12 @@ final class RecordingStudioModel {
         )
         var cues = cameraLayoutCues
         cues.append(cue)
-        applyLayoutCues(cues, actionName: "Add Layout")
+        applyLayoutCues(cues, actionName: String(localized: "Add Layout"))
         selectLayoutCue(id: cue.id)
     }
 
     func removeLayoutCue(id: UUID) {
-        applyLayoutCues(cameraLayoutCues.filter { $0.id != id }, actionName: "Remove Layout")
+        applyLayoutCues(cameraLayoutCues.filter { $0.id != id }, actionName: String(localized: "Remove Layout"))
         if selectedLayoutCueID == id {
             selectedLayoutCueID = nil
         }
@@ -2251,12 +2251,12 @@ final class RecordingStudioModel {
     }
 
     private func insertText(_ overlay: RecordingTextOverlay) {
-        applyTexts(textOverlays + [overlay], actionName: "Add Text")
+        applyTexts(textOverlays + [overlay], actionName: String(localized: "Add Text"))
         selectText(id: overlay.id)
     }
 
     func removeText(id: UUID) {
-        applyTexts(textOverlays.filter { $0.id != id }, actionName: "Remove Text")
+        applyTexts(textOverlays.filter { $0.id != id }, actionName: String(localized: "Remove Text"))
         if selectedTextID == id { selectedTextID = nil }
     }
 
@@ -2359,7 +2359,7 @@ final class RecordingStudioModel {
     }
 
     func removeRedaction(id: UUID) {
-        applyRedactions(redactions.filter { $0.id != id }, actionName: "Remove Pixelate")
+        applyRedactions(redactions.filter { $0.id != id }, actionName: String(localized: "Remove Pixelate"))
         if selectedRedactionID == id { selectedRedactionID = nil }
     }
 
@@ -2578,7 +2578,7 @@ final class RecordingStudioModel {
         let heightLimitedWidth = canvas.width > 0 ? 0.5 * canvas.height * decoded.aspect / canvas.width : 0.4
         overlay.width = min(0.4, heightLimitedWidth)
         overlayImageRevision &+= 1
-        applyImages(imageOverlays + [overlay], actionName: "Add Image")
+        applyImages(imageOverlays + [overlay], actionName: String(localized: "Add Image"))
         selectImage(id: overlay.id)
         return clipTimeline.editorTime(forSourceTime: range.upperBound) ?? time + RecordingImageOverlay.defaultDuration
     }
@@ -2612,7 +2612,7 @@ final class RecordingStudioModel {
             fileDuration: fileDuration
         )
         clip.trimEnd = min(fileDuration, max(RecordingAudioClip.minimumDuration, duration - start))
-        applyAudioClips(audioClips + [clip], actionName: "Add Audio")
+        applyAudioClips(audioClips + [clip], actionName: String(localized: "Add Audio"))
         selectAudioClip(id: clip.id)
         return clip.end
     }
@@ -2699,7 +2699,7 @@ final class RecordingStudioModel {
     }
 
     func removeImage(id: UUID) {
-        applyImages(imageOverlays.filter { $0.id != id }, actionName: "Remove Image")
+        applyImages(imageOverlays.filter { $0.id != id }, actionName: String(localized: "Remove Image"))
         if selectedImageID == id { selectedImageID = nil }
     }
 
@@ -2772,7 +2772,7 @@ final class RecordingStudioModel {
     func removeAudioClipsPastEnd() {
         let ids = Set(audioClipsPastEnd.map(\.id))
         guard !ids.isEmpty else { return }
-        applyAudioClips(audioClips.filter { !ids.contains($0.id) }, actionName: "Remove Audio After the End")
+        applyAudioClips(audioClips.filter { !ids.contains($0.id) }, actionName: String(localized: "Remove Audio After the End"))
     }
 
     /// How many audio lanes the timeline shows: every lane in use, and
@@ -2893,7 +2893,7 @@ final class RecordingStudioModel {
             clip.isMuted = clip.lane != lane
             return clip
         }
-        applyAudioClips(next, actionName: "Solo Lane")
+        applyAudioClips(next, actionName: String(localized: "Solo Lane"))
         return before
     }
 
@@ -2903,7 +2903,7 @@ final class RecordingStudioModel {
             if let muted = mutes[clip.id] { clip.isMuted = muted }
             return clip
         }
-        applyAudioClips(next, actionName: "Unsolo Lane")
+        applyAudioClips(next, actionName: String(localized: "Unsolo Lane"))
     }
 
     func isAudioLaneMuted(_ lane: Int) -> Bool {
@@ -2970,7 +2970,7 @@ final class RecordingStudioModel {
             if ids.contains(other.id) { other.isMuted = muted }
             return other
         }, actionName: muted ? "Mute Audio" : "Unmute Audio")
-        showNotice(muted ? "Muted" : "Unmuted")
+        showNotice(muted ? String(localized: "Muted") : String(localized: "Unmuted"))
     }
 
     /// Whether the clip is cut along with the video above it.
@@ -2985,7 +2985,7 @@ final class RecordingStudioModel {
 
     /// Plays an unlinked clip faster or slower; it keeps its start.
     func setAudioClipSpeed(_ speed: Double, id: UUID) {
-        changeAudioClip(id: id, actionName: "Change Audio Speed") { $0.speed = speed }
+        changeAudioClip(id: id, actionName: String(localized: "Change Audio Speed")) { $0.speed = speed }
     }
 
     /// Moves a clip a lane up or down. Whatever is in the way there makes
@@ -3000,7 +3000,7 @@ final class RecordingStudioModel {
                 if clip.id == id { clip.lane = lane }
                 return clip
             },
-            actionName: "Move Audio to Lane \(lane + 1)",
+            actionName: String(localized: "Move Audio to Lane \(lane + 1)"),
             keeping: id
         )
     }
@@ -3011,13 +3011,13 @@ final class RecordingStudioModel {
         // A copy past the end of the video would never play.
         guard clip.end < duration - RecordingAudioClip.minimumDuration else {
             NSSound.beep()
-            showNotice("No room after the video ends")
+            showNotice(String(localized: "No room after the video ends"))
             return
         }
         var copy = clip
         copy.id = UUID()
         copy.start = clip.end
-        applyAudioClips(audioClips + [copy], actionName: "Duplicate Audio")
+        applyAudioClips(audioClips + [copy], actionName: String(localized: "Duplicate Audio"))
         selectAudioClip(id: copy.id)
     }
 
@@ -3403,8 +3403,8 @@ final class RecordingStudioModel {
             flashSaveConfirmation()
             return true
         } catch {
-            FailureAlert.present(message: "The recording project could not be saved", error: error,
-                                 detail: "Your editor will stay open. Try saving again after resolving the problem.")
+            FailureAlert.present(message: String(localized: "The recording project could not be saved"), error: error,
+                                 detail: String(localized: "Your editor will stay open. Try saving again after resolving the problem."))
             return false
         }
     }
@@ -3694,14 +3694,14 @@ final class RecordingStudioModel {
     func removeFillerWords() {
         cutSourceRanges(
             TranscriptEditPlanner.fillerCutRanges(in: transcriptWords, sourceDuration: sourceDuration),
-            actionName: "Remove Filler Words"
+            actionName: String(localized: "Remove Filler Words")
         )
     }
 
     func trimNarrationSilences() {
         cutSourceRanges(
             TranscriptEditPlanner.silenceCutRanges(in: transcriptWords, sourceDuration: sourceDuration),
-            actionName: "Trim Silences"
+            actionName: String(localized: "Trim Silences")
         )
     }
 
@@ -4020,7 +4020,7 @@ final class RecordingStudioModel {
         isCroppingVideo = false
         videoCropAspect = .freeform
         workingVideoCropRect = next
-        applyVideoCrop(next, actionName: "Crop Video")
+        applyVideoCrop(next, actionName: String(localized: "Crop Video"))
     }
 
     private func applyVideoCrop(_ requested: CGRect, actionName: String) {
@@ -4436,7 +4436,7 @@ final class RecordingStudioModel {
                 defer { if accessing { pickedURL.stopAccessingSecurityScopedResource() } }
                 try FileManager.default.copyItem(at: pickedURL, to: destination)
             } catch {
-                replacementAudioError = "Could not import that file: \(error.localizedDescription)"
+                replacementAudioError = String(localized: "Could not import that file: \(error.localizedDescription)")
                 return
             }
             storedURL = destination
@@ -4463,7 +4463,7 @@ final class RecordingStudioModel {
             // it follows the picture.
             self.setSoundtrack(
                 SoundtrackState(audio: resolved, sync: .flat(over: self.clipTimeline), clips: self.audioClips),
-                actionName: "Replace Audio"
+                actionName: String(localized: "Replace Audio")
             )
         }
     }
@@ -4532,7 +4532,7 @@ final class RecordingStudioModel {
         // Sound detached from the soundtrack has nothing left to play.
         setSoundtrack(
             SoundtrackState(audio: nil, sync: nil, clips: audioClips.filter { $0.source != .replacement }),
-            actionName: "Remove Replaced Audio"
+            actionName: String(localized: "Remove Replaced Audio")
         )
     }
 
@@ -4563,7 +4563,7 @@ final class RecordingStudioModel {
         do {
             try rebuildScreenPlayerItem(preserving: currentTime)
         } catch {
-            loadError = "Could not update the recording timeline: \(error.localizedDescription)"
+            loadError = String(localized: "Could not update the recording timeline: \(error.localizedDescription)")
         }
         scheduleProjectSave()
     }

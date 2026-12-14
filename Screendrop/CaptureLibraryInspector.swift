@@ -21,8 +21,8 @@ struct CaptureLibraryInspector: View {
             if items.isEmpty {
                 EmptyStateView(
                     systemImage: "photo.on.rectangle.angled",
-                    title: "No Selection",
-                    message: "Select a screenshot or recording to see its details."
+                    title: String(localized: "No Selection"),
+                    message: String(localized: "Select a screenshot or recording to see its details.")
                 )
                 .transition(.popIn)
             } else {
@@ -183,7 +183,7 @@ struct CaptureLibraryInspector: View {
         let category = index.analyses[item.id]?.category
         return DetailList {
             if let source = item.source {
-                DetailRow("App") {
+                DetailRow(String(localized: "App")) {
                     Button { show(.app(source.appKey)) } label: {
                         HStack(spacing: 5) {
                             Image(nsImage: LibraryAppIcons.icon(for: source.bundleIdentifier))
@@ -195,12 +195,12 @@ struct CaptureLibraryInspector: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(source.windowTitle.map { "\($0)\nShow all captures from \(source.appName)" }
-                        ?? "Show all captures from \(source.appName)")
+                    .help(source.windowTitle.map { String(localized: "\($0)\nShow all captures from \(source.appName)") }
+                        ?? String(localized: "Show all captures from \(source.appName)"))
                 }
             }
             if let category, category != .other {
-                DetailRow("Category") {
+                DetailRow(String(localized: "Category")) {
                     Button { show(.category(category)) } label: {
                         HStack(spacing: 5) {
                             Text(category.title)
@@ -212,22 +212,22 @@ struct CaptureLibraryInspector: View {
                     .help("Show all \(category.title)")
                 }
             }
-            DetailRow("Kind", value: item.kindTitle)
+            DetailRow(String(localized: "Kind"), value: item.kindTitle)
             if let status = status(item) {
-                DetailRow("Status") {
+                DetailRow(String(localized: "Status")) {
                     HStack(spacing: 5) {
                         if item.hasDraft { StatusDot(color: Palette.warning) }
                         Text(status)
                     }
                 }
             }
-            DetailRow("Dimensions", value: item.dimensions)
-            if item.isVideo { DetailRow("Duration", value: item.durationText) }
-            DetailRow("Size", value: sizeText)
-            DetailRow("Created", value: item.createdAt.formatted(date: .abbreviated, time: .shortened))
+            DetailRow(String(localized: "Dimensions"), value: item.dimensions)
+            if item.isVideo { DetailRow(String(localized: "Duration"), value: item.durationText) }
+            DetailRow(String(localized: "Size"), value: sizeText)
+            DetailRow(String(localized: "Created"), value: item.createdAt.formatted(date: .abbreviated, time: .shortened))
             // Only when it differs from Created at the shown precision.
             if item.modifiedAt.timeIntervalSince(item.createdAt) >= 60 {
-                DetailRow("Modified", value: item.modifiedAt.formatted(date: .abbreviated, time: .shortened))
+                DetailRow(String(localized: "Modified"), value: item.modifiedAt.formatted(date: .abbreviated, time: .shortened))
             }
         }
         .padding(.horizontal, InspectorMetrics.horizontalPadding)
@@ -237,8 +237,8 @@ struct CaptureLibraryInspector: View {
 
     private func status(_ item: CaptureLibraryItem) -> String? {
         let parts = [
-            item.hasDraft ? "Unsaved Edits" : item.hasEdits ? "Edited" : nil,
-            item.cloudURL != nil ? "Shared" : nil,
+            item.hasDraft ? String(localized: "Unsaved Edits") : item.hasEdits ? String(localized: "Edited") : nil,
+            item.cloudURL != nil ? String(localized: "Shared") : nil,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -258,7 +258,7 @@ struct CaptureLibraryInspector: View {
             if !paragraphs.isEmpty {
                 let preview = 4
                 InspectorSection("Text") {
-                    InspectorIconButton(systemName: "doc.on.doc", help: "Copy Text") {
+                    InspectorIconButton(systemName: "doc.on.doc", help: String(localized: "Copy Text")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(analysis.text, forType: .string)
                     }
@@ -327,7 +327,7 @@ struct CaptureLibraryInspector: View {
     @ViewBuilder
     private func similarCaptures(_ item: CaptureLibraryItem) -> some View {
         if !similar.isEmpty {
-            InspectorSection("Similar") {
+            InspectorSection(String(localized: "Similar")) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.m), count: 3), spacing: Space.m) {
                     ForEach(similar) { match in
                         Button { model.reveal(match.id) } label: {
@@ -365,9 +365,9 @@ struct CaptureLibraryInspector: View {
             .padding(.horizontal, InspectorMetrics.horizontalPadding)
 
             DetailList {
-                DetailRow("Screenshots", value: "\(items.filter { !$0.isVideo }.count)")
-                DetailRow("Recordings", value: "\(items.filter(\.isVideo).count)")
-                DetailRow("Size", value: sizeText)
+                DetailRow(String(localized: "Screenshots"), value: String(items.filter { !$0.isVideo }.count))
+                DetailRow(String(localized: "Recordings"), value: String(items.filter(\.isVideo).count))
+                DetailRow(String(localized: "Size"), value: sizeText)
             }
             .padding(.horizontal, InspectorMetrics.horizontalPadding)
             .padding(.top, Space.xl)
@@ -375,7 +375,7 @@ struct CaptureLibraryInspector: View {
     }
 
     private var sizeText: String {
-        byteCount.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Calculating…"
+        byteCount.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? String(localized: "Calculating…")
     }
 
     // MARK: Footer
@@ -385,7 +385,7 @@ struct CaptureLibraryInspector: View {
         return GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
             HStack(spacing: GlassMetrics.gap) {
                 GlassActionCapsule(
-                    title: single?.isVideo == true ? "Edit" : "Annotate",
+                    title: single?.isVideo == true ? String(localized: "Edit") : String(localized: "Annotate"),
                     systemImage: single?.isVideo == true ? "film" : "pencil.tip.crop.circle",
                     isProminent: true
                 ) {
@@ -396,7 +396,7 @@ struct CaptureLibraryInspector: View {
 
                 GlassConfirmButton(
                     systemImage: "doc.on.doc",
-                    help: "Copy (⌘C)",
+                    help: String(localized: "Copy (⌘C)"),
                     size: GlassMetrics.actionHeight
                 ) {
                     model.perform(.copy)
@@ -423,7 +423,7 @@ struct CaptureLibraryInspector: View {
         if let item, item.cloudURL != nil {
             GlassConfirmButton(
                 systemImage: "link",
-                help: "Copy Cloud Link",
+                help: String(localized: "Copy Cloud Link"),
                 size: GlassMetrics.actionHeight
             ) {
                 model.copyLink(item)
@@ -431,7 +431,7 @@ struct CaptureLibraryInspector: View {
         } else {
             GlassIconButton(
                 systemImage: "icloud.and.arrow.up",
-                help: "Share to Cloud",
+                help: String(localized: "Share to Cloud"),
                 size: GlassMetrics.actionHeight
             ) {
                 pendingCloudUpload = item

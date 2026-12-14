@@ -184,9 +184,9 @@ private enum TextStyleSegment: CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .bold: "B"
-        case .italic: "I"
-        case .underline: "U"
+        case .bold: String(localized: "B")
+        case .italic: String(localized: "I")
+        case .underline: String(localized: "U")
         }
     }
 

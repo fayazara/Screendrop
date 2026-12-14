@@ -14,19 +14,19 @@ nonisolated enum CaptureCategory: String, Codable, CaseIterable, Identifiable, S
 
     var title: String {
         switch self {
-        case .code: "Code"
-        case .design: "Design"
-        case .website: "Websites"
-        case .document: "Documents"
-        case .chat: "Conversations"
-        case .email: "Email"
-        case .data: "Charts & Data"
-        case .error: "Errors"
-        case .receipt: "Receipts & Orders"
-        case .social: "Social"
-        case .media: "Photos & Video"
-        case .settings: "Settings"
-        case .other: "Other"
+        case .code: String(localized: "Code")
+        case .design: String(localized: "Design")
+        case .website: String(localized: "Websites")
+        case .document: String(localized: "Documents")
+        case .chat: String(localized: "Conversations")
+        case .email: String(localized: "Email")
+        case .data: String(localized: "Charts & Data")
+        case .error: String(localized: "Errors")
+        case .receipt: String(localized: "Receipts & Orders")
+        case .social: String(localized: "Social")
+        case .media: String(localized: "Photos & Video")
+        case .settings: String(localized: "Settings")
+        case .other: String(localized: "Other")
         }
     }
 

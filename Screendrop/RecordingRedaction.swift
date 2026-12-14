@@ -28,8 +28,8 @@ nonisolated struct RecordingRedaction: Identifiable, Codable, Equatable, Hashabl
 
         var title: String {
             switch self {
-            case .pixelate: "Pixelate"
-            case .blur: "Blur"
+            case .pixelate: String(localized: "Pixelate")
+            case .blur: String(localized: "Blur")
             }
         }
 
