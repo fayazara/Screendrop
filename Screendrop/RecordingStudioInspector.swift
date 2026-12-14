@@ -931,6 +931,14 @@ struct StudioInspector: View {
                 InspectorToggleRow("Invert colors", isOn: $model.style.invertsCursor)
             }
 
+            InspectorToggleRow("Hide when still", isOn: $model.style.hidesIdleCursor)
+                .help("Fade the pointer out after it rests for a few seconds")
+
+            if model.hasTypingForSounds {
+                InspectorToggleRow("Hide while typing", isOn: $model.style.hidesCursorWhileTyping)
+                    .help("Fade the pointer out as you start typing, until it moves again")
+            }
+
             if model.canShowPressEffects {
                 InspectorFieldPair {
                     cursorSizeSlider
@@ -1169,8 +1177,15 @@ struct StudioInspector: View {
     // MARK: Text
 
     private var keystrokeControls: some View {
-        StudioPlacementPicker(selection: $model.keystrokePlacement)
-            .help("Shortcuts you pressed while recording appear as a caption")
+        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+            StudioPlacementPicker(selection: $model.keystrokePlacement)
+                .help("Shortcuts you pressed while recording appear as a caption")
+
+            if model.hasPlainKeys {
+                InspectorToggleRow("Show single keys", isOn: $model.showsSingleKeys)
+                    .help("Also show keys pressed on their own, like game controls, not just shortcuts")
+            }
+        }
     }
 
     /// Picking a keyboard or a mouse plays a few seconds of it, so they
@@ -2063,14 +2078,6 @@ private struct StudioCursorStylePicker: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: size.width, height: size.height)
-                    .background {
-                        if let material = shape?.material {
-                            PointerMaterialView(
-                                material: material,
-                                diameter: size.width * PointerShape.circleRadiusRatio * 2
-                            )
-                        }
-                    }
                     .offset(
                         x: proxy.size.width / 2 - preview.glyph.midX * size.width,
                         y: proxy.size.height / 2 - preview.glyph.midY * size.height

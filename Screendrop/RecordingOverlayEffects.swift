@@ -112,9 +112,11 @@ nonisolated struct KeystrokeCaptionTimeline: Sendable {
 
     static let empty = KeystrokeCaptionTimeline(events: [])
 
-    init(events: [RecordingKeystrokeEvent]) {
+    /// Plain keys are left out unless `includesPlainKeys`.
+    init(events: [RecordingKeystrokeEvent], includesPlainKeys: Bool = false) {
         self.events = events
             .filter { $0.time.isFinite && !$0.key.isEmpty }
+            .filter { includesPlainKeys || $0.isPlainKey != true }
             .sorted { $0.time < $1.time }
     }
 

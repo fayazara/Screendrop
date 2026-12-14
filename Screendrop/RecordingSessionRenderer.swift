@@ -134,6 +134,8 @@ enum RecordingSessionRenderer {
                 duration: duration,
                 recordingSizeInPoints: recordingPointSize,
                 fallbackArtwork: PointerArtworkCapture.defaultArtwork(),
+                hideAfterInactivity: style.idleCursorHideDelay,
+                hidesWhileTyping: style.hidesCursorWhileTyping,
                 clipTimeline: clipTimeline
             )
             : nil
@@ -196,7 +198,10 @@ enum RecordingSessionRenderer {
                 : nil,
             showsPressEffects: showsPressEffects,
             keystrokeTimeline: showsKeystrokes
-                ? KeystrokeCaptionTimeline(events: capture.keystrokes)
+                ? KeystrokeCaptionTimeline(
+                    events: capture.keystrokes,
+                    includesPlainKeys: document?.showsSingleKeys == true
+                )
                 : nil,
             keystrokePlacement: document?.keystrokePlacement ?? .bottomCenter,
             speedBadgeTimeline: document?.showsSpeedBadge == true

@@ -160,6 +160,8 @@ final class CaptureLibraryModel {
     @ObservationIgnored var openWindow: (() -> Void)?
     @ObservationIgnored private var pendingOpen = false
     @ObservationIgnored private var isWindowOpen = false
+    /// Captures to select as soon as a refresh shows them (new duplicates).
+    @ObservationIgnored private var pendingSelection: Set<String> = []
 
     private init() {}
 
@@ -170,6 +172,12 @@ final class CaptureLibraryModel {
     var isBusy: Bool { operationTitle != nil }
 
     func item(id: String) -> CaptureLibraryItem? { itemsByID[id] }
+
+    /// Selects these captures once they appear, for ones a refresh is about
+    /// to pick up.
+    func selectWhenVisible(_ ids: Set<String>) {
+        pendingSelection = ids
+    }
 
     /// Selects a capture, widening the browser first if the current scope
     /// or search hides it.
@@ -362,6 +370,13 @@ final class CaptureLibraryModel {
             visibleItems = visible
             visibleIndices = Dictionary(visible.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             contentRevision &+= 1
+        }
+        if !pendingSelection.isEmpty {
+            let shown = pendingSelection.filter { visibleIndices[$0] != nil }
+            if !shown.isEmpty {
+                selection = shown
+                pendingSelection = []
+            }
         }
         selection.formIntersection(Set(visibleIndices.keys))
     }

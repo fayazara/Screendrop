@@ -47,6 +47,8 @@ extension CaptureLibraryModel {
                     guard NSPasteboard.general.writeObjects(urls) else { throw CocoaError(.fileWriteUnknown) }
                 }
             }
+        case .duplicate:
+            duplicate(selected)
         case .export:
             export(selected)
         case .reveal:
@@ -141,6 +143,36 @@ extension CaptureLibraryModel {
         }
     }
 
+    /// Copies each capture beside its original as "<name> copy" and selects
+    /// the copies once the Library has picked them up.
+    private func duplicate(_ items: [CaptureLibraryItem]) {
+        run("Duplicating…") {
+            StudioProjectRegistry.shared.flushDrafts()
+            var created: Set<String> = []
+            var failures: [String] = []
+            for item in items {
+                let name = "\(item.name) copy"
+                do {
+                    if let session = item.session {
+                        let copy = try await Task.detached(priority: .userInitiated) {
+                            try CaptureLibraryFiles.duplicateRecording(session, name: name)
+                        }.value
+                        created.insert("recording:\(copy.directoryURL.standardizedFileURL.path)")
+                    } else if let id = item.historyIDs.first {
+                        let copyID = try ScreenshotHistoryStore.shared.duplicate(id: id, name: name)
+                        created.insert(copyID.uuidString)
+                    }
+                } catch { failures.append("\(item.name): \(error.localizedDescription)") }
+            }
+            if !created.isEmpty {
+                self.selectWhenVisible(created)
+                RecordingProjectStore.shared.reload()
+                self.refresh()
+            }
+            if !failures.isEmpty { self.errorMessage = failures.joined(separator: "\n\n") }
+        }
+    }
+
     private func export(_ items: [CaptureLibraryItem]) {
         let panel = NSOpenPanel()
         panel.title = "Export Captures"
@@ -199,6 +231,27 @@ nonisolated enum CaptureLibraryFiles {
             return destination
         }
         throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// Copies a recording package beside the original under a fresh package
+    /// name. Everything inside refers to its media by package-relative names,
+    /// so the copy is a complete, independent project. On APFS the copy is a
+    /// clone and takes no extra space until either side changes.
+    static func duplicateRecording(_ session: RecordingSession, name: String) throws -> RecordingSession {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HH-mm-ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let packageName = "Screendrop_\(formatter.string(from: Date()))_\(UUID().uuidString.prefix(6))"
+        let destination = session.directoryURL.deletingLastPathComponent()
+            .appendingPathComponent(packageName)
+            .appendingPathExtension(RecordingSession.directoryExtension)
+        try FileManager.default.copyItem(at: session.directoryURL, to: destination)
+        let copy = RecordingSession(directoryURL: destination)
+        copy.updateProjectMetadata {
+            $0.displayName = name
+            $0.lastOpenedAt = nil
+        }
+        return copy
     }
 
     static func trash(_ item: CaptureLibraryItem) throws {

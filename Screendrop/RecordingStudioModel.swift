@@ -93,6 +93,10 @@ final class RecordingStudioModel {
             if oldValue.camera.beauty != style.camera.beauty {
                 updateCameraBeautyPreview()
             }
+            if oldValue.hidesIdleCursor != style.hidesIdleCursor
+                || oldValue.hidesCursorWhileTyping != style.hidesCursorWhileTyping {
+                rebuildPointerTimeline()
+            }
             var unchangedCamera = oldValue.camera
             unchangedCamera.beauty = style.camera.beauty
             if oldValue.camera.layout != style.camera.layout {
@@ -142,6 +146,17 @@ final class RecordingStudioModel {
     var keystrokePlacement: RecordingKeystrokePlacement = .bottomCenter {
         didSet { scheduleProjectSave() }
     }
+    /// Single keys (game controls, typed letters) caption alongside
+    /// shortcuts.
+    var showsSingleKeys = false {
+        didSet {
+            guard showsSingleKeys != oldValue else { return }
+            rebuildKeystrokeTimeline()
+            scheduleProjectSave()
+        }
+    }
+    /// Whether the recording logged any plain keys to show.
+    private(set) var hasPlainKeys = false
     /// Typing and click sounds, rebuilt from the sidecar under the cut.
     /// A change of level only remixes; anything else renders the track again.
     var inputSounds = RecordingInputSoundSettings() {
@@ -651,7 +666,8 @@ final class RecordingStudioModel {
             recordedPressTimes = pointerCapture.presses
                 .filter { $0.phase == .down }
                 .map(\.time)
-            keystrokeTimeline = KeystrokeCaptionTimeline(events: pointerCapture.keystrokes)
+            hasPlainKeys = pointerCapture.keystrokes.contains { $0.isPlainKey == true }
+            rebuildKeystrokeTimeline()
         }
 
         if let session, session.hasCamera {
@@ -803,6 +819,7 @@ final class RecordingStudioModel {
         showsClickEffects = document.showsClickEffects ?? showsClickEffects
         showsKeystrokes = document.showsKeystrokes ?? true
         keystrokePlacement = document.keystrokePlacement ?? .bottomCenter
+        showsSingleKeys = document.showsSingleKeys ?? false
         inputSounds = document.inputSounds ?? RecordingInputSoundSettings()
         showsSpeedBadge = document.showsSpeedBadge ?? false
         speedBadgePlacement = document.speedBadgePlacement ?? .topRight
@@ -890,6 +907,7 @@ final class RecordingStudioModel {
         pointerCapture = PointerCaptureFile()
         pointerTimeline = .empty
         keystrokeTimeline = .empty
+        hasPlainKeys = false
         viewportTimeline = .identity
         previewReframe = nil
         reframeFocusTimeline = nil
@@ -3174,6 +3192,8 @@ final class RecordingStudioModel {
             duration: sourceDuration,
             recordingSizeInPoints: recordingPointSize,
             fallbackArtwork: PointerArtworkCapture.defaultArtwork(),
+            hideAfterInactivity: style.idleCursorHideDelay,
+            hidesWhileTyping: style.hidesCursorWhileTyping,
             clipTimeline: clipTimeline
         )
     }
@@ -3233,6 +3253,7 @@ final class RecordingStudioModel {
             showsClickEffects: showsClickEffects,
             showsKeystrokes: showsKeystrokes,
             keystrokePlacement: keystrokePlacement,
+            showsSingleKeys: showsSingleKeys ? true : nil,
             // Written only when they differ from the defaults, so projects
             // that never touch the badge stay byte-identical on disk.
             showsSpeedBadge: showsSpeedBadge ? true : nil,
@@ -3532,8 +3553,15 @@ final class RecordingStudioModel {
         canShowPressEffects && showsClickEffects
     }
 
+    private func rebuildKeystrokeTimeline() {
+        keystrokeTimeline = KeystrokeCaptionTimeline(
+            events: pointerCapture.keystrokes,
+            includesPlainKeys: showsSingleKeys
+        )
+    }
+
     var hasKeystrokes: Bool {
-        !keystrokeTimeline.isEmpty
+        !keystrokeTimeline.isEmpty || hasPlainKeys
     }
 
     // MARK: - Transcription

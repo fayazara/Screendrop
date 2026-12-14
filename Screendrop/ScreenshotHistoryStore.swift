@@ -408,6 +408,74 @@ final class ScreenshotHistoryStore {
         }
     }
 
+    /// Copies a screenshot into a new History row named `name`, with its
+    /// untouched base image and editable sidecar, so the copy reopens with
+    /// the same annotations. It keeps the original's date, so it sits beside
+    /// it in the Library. Returns the new row's ID.
+    func duplicate(id: UUID, name: String) throws -> UUID {
+        guard let original = items.first(where: { $0.id == id }), original.recordingSessionPath == nil else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let sourceURL = original.url
+        let ext = sourceURL.pathExtension
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let fileManager = FileManager.default
+        var destination: URL?
+        for index in 1...10_000 {
+            let candidateStem = index == 1 ? "\(stem) copy" : "\(stem) copy \(index)"
+            let candidate = Self.historyDirectory.appendingPathComponent(candidateStem)
+                .appendingPathExtension(ext)
+            let parts = [candidate, Self.baseImageURL(for: candidate), Self.editDocumentURL(for: candidate)]
+            if !parts.contains(where: { fileManager.fileExists(atPath: $0.path) }) {
+                destination = candidate
+                break
+            }
+        }
+        guard let destination else { throw CocoaError(.fileWriteFileExists) }
+
+        var written: [URL] = []
+        do {
+            try fileManager.copyItem(at: sourceURL, to: destination)
+            written.append(destination)
+            let sourceBase = Self.baseImageURL(for: sourceURL)
+            let destinationBase = Self.baseImageURL(for: destination)
+            if fileManager.fileExists(atPath: sourceBase.path) {
+                try fileManager.copyItem(at: sourceBase, to: destinationBase)
+                written.append(destinationBase)
+            }
+            // The sidecar names its base image, so the copy's must name the
+            // copied one rather than the original's.
+            if var document = loadEditDocument(for: sourceURL) {
+                document.baseImageFileName = destinationBase.lastPathComponent
+                let documentURL = Self.editDocumentURL(for: destination)
+                try JSONEncoder().encode(document).write(to: documentURL, options: .atomic)
+                written.append(documentURL)
+            }
+        } catch {
+            for url in written { try? fileManager.removeItem(at: url) }
+            throw error
+        }
+
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let copy = ScreenshotHistoryItem(
+            id: UUID(),
+            createdAt: original.createdAt,
+            updatedAt: Date(),
+            fileName: destination.lastPathComponent,
+            pixelWidth: original.pixelWidth,
+            pixelHeight: original.pixelHeight,
+            kind: original.kind,
+            duration: original.duration,
+            hasEdits: fileManager.fileExists(atPath: Self.editDocumentURL(for: destination).path),
+            displayName: trimmed.isEmpty ? nil : trimmed,
+            source: original.source
+        )
+        let index = items.firstIndex(where: { $0.id == id }) ?? 0
+        items.insert(copy, at: index)
+        saveMetadata()
+        return copy.id
+    }
+
     func rename(id: UUID, to name: String) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

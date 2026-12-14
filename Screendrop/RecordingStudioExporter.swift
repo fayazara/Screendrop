@@ -913,7 +913,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     private let mediaDirectory: URL?
     private let overlayImages = RecordingOverlayImageStore()
     private var artworkImageCache: [String: CGImage] = [:]
-    private lazy var pointerMaterialRenderer = PointerMaterialRenderer()
     private let pointerScale: CGFloat
     private let colorSpace: CGColorSpace
     /// The background alone, for frames inside a layout morph.
@@ -1979,7 +1978,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             )
         }
         var artworkPlacement: (image: CGImage, rect: CGRect, transform: CGAffineTransform)?
-        var material: (material: PointerMaterial, radius: CGFloat)?
         if let resolved = artwork(for: pointer, in: pointerTimeline) {
             let height = layout.contentFillSize.height
                 * PointerArtworkMetrics.heightRatio
@@ -1987,9 +1985,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 * resolved.intrinsicScale
             let size = CGSize(width: height * resolved.aspectRatio, height: height)
             let interactionScale = CGFloat(max(pointer.magnification, 0.1))
-            if let pointerMaterial = resolved.material {
-                material = (pointerMaterial, size.width * PointerShape.circleRadiusRatio * interactionScale)
-            }
             let transform = CGAffineTransform(translationX: tip.x, y: tip.y)
                 .rotated(by: resolved.leans ? -CGFloat(pointer.tiltDegrees * .pi / 180) : 0)
                 .scaledBy(x: interactionScale, y: interactionScale)
@@ -2072,9 +2067,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
 
         if let artworkPlacement {
             context.setAlpha(CGFloat(min(max(pointer.opacity, 0), 1)) * overlayOpacity)
-            if let material {
-                pointerMaterialRenderer.draw(material.material, center: tip, radius: material.radius, in: context)
-            }
             context.concatenate(artworkPlacement.transform)
             context.draw(artworkPlacement.image, in: artworkPlacement.rect)
         }
@@ -2359,7 +2351,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         anchor: CGPoint,
         aspectRatio: CGFloat,
         intrinsicScale: CGFloat,
-        material: PointerMaterial?,
         leans: Bool
     )? {
         if let resolved = timeline.artwork(id: pointer.artworkID),
@@ -2369,7 +2360,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 resolved.normalizedAnchor,
                 resolved.aspectRatio,
                 resolved.intrinsicScale,
-                PointerShape(artworkID: resolved.artworkID)?.material,
                 resolved.leans
             )
         }

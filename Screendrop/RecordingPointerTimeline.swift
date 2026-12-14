@@ -45,6 +45,10 @@ nonisolated struct PointerTimeline: Sendable {
     /// A lean past this reads as the pointer wobbling, not being swung.
     private static let maxTiltDegrees = 8.0
     private static let revealLeadWindow: TimeInterval = 0.25
+    /// Keys this close together are typing, not a lone key or shortcut.
+    private static let typingRunGap: TimeInterval = 1
+    /// The pointer starts leaving just before the first letter lands.
+    private static let typingHideLead: TimeInterval = 0.15
 
     private let frames: [PointerFrame]
     private let duration: TimeInterval
@@ -123,6 +127,7 @@ nonisolated struct PointerTimeline: Sendable {
         recordingSizeInPoints: CGSize = CGSize(width: 1_000, height: 1_000),
         fallbackArtwork: PointerArtwork? = nil,
         hideAfterInactivity: TimeInterval? = nil,
+        hidesWhileTyping: Bool = false,
         clipTimeline: RecordingClipTimeline? = nil
     ) -> PointerTimeline {
         guard duration.isFinite, duration > 0 else { return .empty }
@@ -152,9 +157,10 @@ nonisolated struct PointerTimeline: Sendable {
         guard let firstSample = samples.first else { return .empty }
 
         let pressSamples = samples.filter { $0.kind == .press }
-        let travelSamples = samples.filter {
-            $0.kind == .travel || $0.kind == .drag
-        }
+        let activitySamples = Self.activitySamples(in: samples)
+        let typingTimes = hidesWhileTyping
+            ? Self.typingTimes(in: capture, clipTimeline: clipTimeline)
+            : []
         let intervals = pressIntervals(
             from: samples,
             duration: timelineDuration
@@ -174,7 +180,8 @@ nonisolated struct PointerTimeline: Sendable {
         var blurSpring = DampedSpring(position: 0)
 
         var sampleIndex = -1
-        var travelIndex = -1
+        var activityIndex = -1
+        var typingIndex = -1
         var latestPressIndex = -1
         var pressIntervalIndex = 0
         var currentArtworkID = firstSample.artworkID
@@ -191,9 +198,9 @@ nonisolated struct PointerTimeline: Sendable {
                 currentArtworkID = sample.artworkID
             }
 
-            while travelIndex + 1 < travelSamples.count,
-                  travelSamples[travelIndex + 1].time <= time {
-                travelIndex += 1
+            while activityIndex + 1 < activitySamples.count,
+                  activitySamples[activityIndex + 1].time <= time {
+                activityIndex += 1
             }
             while latestPressIndex + 1 < pressSamples.count,
                   pressSamples[latestPressIndex + 1].time <= time {
@@ -234,18 +241,34 @@ nonisolated struct PointerTimeline: Sendable {
                 ySpring.step(toward: target.y, using: motion, dt: dt)
             }
 
+            while typingIndex + 1 < typingTimes.count,
+                  typingTimes[typingIndex + 1] <= time {
+                typingIndex += 1
+            }
+
             var isHidden = false
-            if let hideAfterInactivity,
-               hideAfterInactivity > 0,
-               travelIndex >= 0 {
-                let previousTravel = travelSamples[travelIndex]
-                let nextTravel = travelIndex + 1 < travelSamples.count
-                    ? travelSamples[travelIndex + 1]
+            if !isPressed {
+                let nextActivity = activityIndex + 1 < activitySamples.count
+                    ? activitySamples[activityIndex + 1]
                     : nil
-                let willMoveSoon = nextTravel.map {
+                let willMoveSoon = nextActivity.map {
                     $0.time - time <= revealLeadWindow
                 } ?? false
-                isHidden = time - previousTravel.time > hideAfterInactivity && !willMoveSoon
+                let lastActivityTime = activityIndex >= 0
+                    ? activitySamples[activityIndex].time
+                    : -Double.infinity
+                // Resting too long.
+                if let hideAfterInactivity,
+                   hideAfterInactivity > 0,
+                   activityIndex >= 0,
+                   time - lastActivityTime > hideAfterInactivity {
+                    isHidden = !willMoveSoon
+                }
+                // Typing since the pointer last moved: it stays away until
+                // the pointer is used again.
+                if typingIndex >= 0, typingTimes[typingIndex] > lastActivityTime {
+                    isHidden = isHidden || !willMoveSoon
+                }
             }
 
             let targetMagnification = (isPressed ? 0.8 : 1) * (isHidden ? 0.8 : 1)
@@ -303,6 +326,72 @@ nonisolated struct PointerTimeline: Sendable {
             artworkByID: artworkByID,
             fallbackArtwork: fallbackArtwork
         )
+    }
+
+    /// When typing starts and continues, on the timeline's clock, for
+    /// hiding the pointer while text goes in. A key counts when another
+    /// one lands within `typingRunGap` of it, so a lone key doesn't hide
+    /// the pointer; shortcuts never count.
+    private static func typingTimes(
+        in capture: PointerCaptureFile,
+        clipTimeline: RecordingClipTimeline?
+    ) -> [TimeInterval] {
+        let chordTimes = capture.keystrokes
+            .filter { !$0.modifiers.isEmpty }
+            .map(\.time)
+            .sorted()
+        let presses = capture.keyPresses
+            .filter { $0.kind != .modifier && $0.time.isFinite }
+            .map(\.time)
+            .sorted()
+        var keys: [TimeInterval] = []
+        keys.reserveCapacity(presses.count)
+        var chordIndex = 0
+        for time in presses {
+            while chordIndex < chordTimes.count, chordTimes[chordIndex] < time - 0.05 {
+                chordIndex += 1
+            }
+            let isChord = chordIndex < chordTimes.count && chordTimes[chordIndex] <= time + 0.05
+            if !isChord { keys.append(time) }
+        }
+        var result: [TimeInterval] = []
+        for (index, time) in keys.enumerated() {
+            let previousIsClose = index > 0 && time - keys[index - 1] <= typingRunGap
+            let nextIsClose = index + 1 < keys.count && keys[index + 1] - time <= typingRunGap
+            guard previousIsClose || nextIsClose else { continue }
+            let mapped: TimeInterval?
+            if let clipTimeline {
+                mapped = editorTime(forSourceEventTime: time, in: clipTimeline)
+            } else {
+                mapped = time
+            }
+            if let mapped { result.append(max(0, mapped - typingHideLead)) }
+        }
+        return result.sorted()
+    }
+
+    /// The moments the pointer was in use, for hiding it at rest: a press,
+    /// or a sample that actually moved it. Samples that only repeat where
+    /// it already was (a seed at a cut, an idle report) don't count, so a
+    /// resting pointer stays hidden across cuts.
+    private static func activitySamples(in samples: [PointerStreamEvent]) -> [PointerStreamEvent] {
+        let threshold = 0.000_5
+        var result: [PointerStreamEvent] = []
+        var last: CGPoint?
+        for sample in samples {
+            let location = sample.location
+            defer { last = location }
+            switch sample.kind {
+            case .press, .release, .drag:
+                result.append(sample)
+            default:
+                guard let last else { continue }
+                if abs(location.x - last.x) > threshold || abs(location.y - last.y) > threshold {
+                    result.append(sample)
+                }
+            }
+        }
+        return result
     }
 
     /// Maps retained source events onto edited time before spring integration.
