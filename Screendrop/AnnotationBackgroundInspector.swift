@@ -13,9 +13,9 @@ private enum AnnotationBackgroundFillLibrary: CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .color: "Color"
-        case .gradient: "Gradient"
-        case .wallpaper: "Wallpaper"
+        case .color: String(localized: "Color")
+        case .gradient: String(localized: "Gradient")
+        case .wallpaper: String(localized: "Wallpaper")
         }
     }
 }
@@ -48,7 +48,7 @@ struct AnnotationFrameInspector: View {
             )
 
             if !settings.requiresCanvasLayout {
-                InspectorHint("Pick a background to frame the screenshot.")
+                InspectorHint(String(localized: "Pick a background to frame the screenshot."))
             }
 
             frameControls
@@ -125,7 +125,7 @@ struct AnnotationFrameInspector: View {
             )
             .opacity(settings.shadow > 0 ? 1 : 0.45)
 
-            InspectorRow("Alignment") {
+            InspectorRow(String(localized: "Alignment")) {
                 AlignmentPositionPicker(
                     alignment: $settings.alignment,
                     isEnabled: !settings.camera.hasEffect,
@@ -140,7 +140,7 @@ struct AnnotationFrameInspector: View {
 extension AnnotationBackgroundStyle {
     var displayTitle: String {
         switch self {
-        case .none: "None"
+        case .none: String(localized: "None")
         case .solid(let color): color.title
         case .gradient(let gradient): gradient.title
         case .customWallpaper(let wallpaper): wallpaper.title
@@ -400,7 +400,7 @@ struct InspectorBackgroundFillPicker: View {
     private var unfoldedWallpaperGroup: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.groupSpacing) {
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                InspectorGroupLabel("Recent")
+                InspectorGroupLabel(String(localized: "Recent"))
                 recentWallpaperGrid
             }
 
@@ -605,7 +605,7 @@ struct AnnotationWatermarkInspector: View {
                         )
                     }
 
-                    InspectorRow("Color") {
+                    InspectorRow(String(localized: "Color")) {
                         AnnotationSwatchStrip(selectedSwatch: watermarkSwatch) { swatch in
                             settings.color = AnnotationWatermarkColor(
                                 red: swatch.red,

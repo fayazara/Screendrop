@@ -15,9 +15,9 @@ enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
 
     var title: String {
         switch self {
-        case .pro: "SF Pro"
-        case .compact: "SF Compact"
-        case .rounded: "SF Rounded"
+        case .pro: String(localized: "SF Pro")
+        case .compact: String(localized: "SF Compact")
+        case .rounded: String(localized: "SF Rounded")
         }
     }
 }

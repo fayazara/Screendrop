@@ -462,7 +462,7 @@ final class ScreenRecordingManager {
             if let session {
                 RecordingSessionStore.deleteSession(session)
             }
-            errorMessage = result.error.map { "Recording failed: \($0.localizedDescription)" }
+            errorMessage = result.error.map { String(localized: "Recording failed: \($0.localizedDescription)") }
                 ?? "Failed to finish recording."
             RecordingControlPresenter.shared.hide()
             RecordingAreaHighlightPresenter.shared.hide()
@@ -522,10 +522,10 @@ final class ScreenRecordingManager {
         guard state == .recording || state == .paused || state == .starting else { return }
 
         if state == .starting {
-            errorMessage = "Screen recording failed to start: \(error.localizedDescription)"
+            errorMessage = String(localized: "Screen recording failed to start: \(error.localizedDescription)")
             finishAction = .discard
         } else {
-            errorMessage = "Recording stopped (\(error.localizedDescription)). Everything captured so far was saved."
+            errorMessage = String(localized: "Recording stopped (\(error.localizedDescription)). Everything captured so far was saved.")
             finishAction = .preview
         }
         stopCaptureAndFinish()
@@ -534,7 +534,7 @@ final class ScreenRecordingManager {
     private func handleWriterFailure(_ error: Error) {
         guard state == .recording || state == .paused else { return }
 
-        errorMessage = "Recording stopped (\(error.localizedDescription)). Everything captured so far was saved."
+        errorMessage = String(localized: "Recording stopped (\(error.localizedDescription)). Everything captured so far was saved.")
         finishAction = .preview
         terminationCompletion = nil
         stopCaptureAndFinish()
@@ -551,7 +551,7 @@ final class ScreenRecordingManager {
             RecordingSessionStore.deleteSession(session)
         }
         cleanupAfterRecording()
-        errorMessage = "Failed to start screen recording: \(error.localizedDescription)"
+        errorMessage = String(localized: "Failed to start screen recording: \(error.localizedDescription)")
         RecordingControlPresenter.shared.hide()
         RecordingAreaHighlightPresenter.shared.hide()
         Self.presentStartFailureAlert(error: error)
@@ -602,9 +602,9 @@ final class ScreenRecordingManager {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Some recording inputs are unavailable"
+        alert.messageText = String(localized: "Some recording inputs are unavailable")
         alert.informativeText = warnings.joined(separator: "\n\n")
-        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: String(localized: "Continue"))
         alert.runModal()
     }
 
@@ -613,10 +613,10 @@ final class ScreenRecordingManager {
         let alert = NSAlert()
         alert.alertStyle = footageWasSaved ? .informational : .critical
         alert.messageText = footageWasSaved
-            ? "The recording ended early, but your footage was saved"
-            : "The recording could not be saved"
+            ? String(localized: "The recording ended early, but your footage was saved")
+            : String(localized: "The recording could not be saved")
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
 
@@ -635,14 +635,14 @@ final class ScreenRecordingManager {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Screen Recording permission needed"
-        alert.informativeText = """
+        alert.messageText = String(localized: "Screen Recording permission needed")
+        alert.informativeText = String(localized: """
         Screendrop can't record until it's allowed under Privacy & Security > \
         Screen & System Audio Recording. After turning it on, quit and reopen \
         Screendrop - macOS applies the permission on relaunch.
-        """
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Cancel")
+        """)
+        alert.addButton(withTitle: String(localized: "Open System Settings"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn,
            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
@@ -656,9 +656,9 @@ final class ScreenRecordingManager {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Couldn't start the recording"
+        alert.messageText = String(localized: "Couldn't start the recording")
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
 

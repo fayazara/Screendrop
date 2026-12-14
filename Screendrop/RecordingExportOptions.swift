@@ -66,7 +66,7 @@ struct RecordingExportOptionsPopover: View {
 
     var body: some View {
         InspectorPopover(
-            title: "Export Options",
+            title: String(localized: "Export Options"),
             confirmTitle: "Export",
             onCancel: { dismiss() },
             onConfirm: {

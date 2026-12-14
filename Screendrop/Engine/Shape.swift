@@ -31,7 +31,9 @@ enum AnnoFillStyle: String, CaseIterable, Codable {
     case none
     case solid
 
-    var label: String { self == .none ? "Outline" : "Solid" }
+    var label: String {
+        self == .none ? String(localized: "Outline") : String(localized: "Solid")
+    }
 }
 
 enum GeoKind: String, CaseIterable, Codable {

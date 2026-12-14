@@ -6,26 +6,26 @@ struct VideoSettingsPane: View {
 
     var body: some View {
         SettingsPage {
-            AfterCaptureActionsSection(type: .recording, title: "After Recording")
+            AfterCaptureActionsSection(type: .recording, title: String(localized: "After Recording"))
 
             Section("After Export") {
                 Toggle(isOn: $revealExportInFinder) {
                     SettingsControlLabel(
-                        "Reveal in Finder",
-                        detail: "Select the exported file in Finder once the render finishes."
+                        String(localized: "Reveal in Finder"),
+                        detail: String(localized: "Select the exported file in Finder once the render finishes.")
                     )
                 }
             }
 
             Section("Projects") {
                 SettingsRow {
-                    SettingsButton("Open Library", systemImage: "square.grid.2x2") {
+                    SettingsButton(String(localized: "Open Library"), systemImage: "square.grid.2x2") {
                         CaptureLibraryModel.shared.show(filter: .recordings)
                     }
                 } label: {
                     SettingsControlLabel(
-                        "Recording projects",
-                        detail: "Reopen a past recording with every edit intact."
+                        String(localized: "Recording projects"),
+                        detail: String(localized: "Reopen a past recording with every edit intact.")
                     )
                 }
             }
@@ -45,8 +45,8 @@ struct OverlaySettingsPane: View {
             Section("Capture Cards") {
                 VStack(alignment: .leading, spacing: Space.l) {
                     SettingsControlLabel(
-                        "Screen edge",
-                        detail: "The edge capture cards dock to after a screenshot or recording. Tucked away, they leave a handle there."
+                        String(localized: "Screen edge"),
+                        detail: String(localized: "The edge capture cards dock to after a screenshot or recording. Tucked away, they leave a handle there.")
                     )
 
                     HStack(spacing: Space.xl) {
@@ -69,19 +69,19 @@ struct OverlaySettingsPane: View {
                     SettingsSegmented(
                         options: autoCloseOptions,
                         selection: $autoCloseSeconds,
-                        title: { $0 == 0 ? "Never" : $0 == 60 ? "1 min" : "\($0)s" }
+                        title: { $0 == 0 ? String(localized: "Never") : $0 == 60 ? String(localized: "1 min") : "\($0)s" }
                     )
                 } label: {
                     SettingsControlLabel(
-                        "Auto-close",
-                        detail: "Dismiss a card after this delay, unless you're using it."
+                        String(localized: "Auto-close"),
+                        detail: String(localized: "Dismiss a card after this delay, unless you're using it.")
                     )
                 }
 
                 Toggle(isOn: $closeAfterDragging) {
                     SettingsControlLabel(
-                        "Close after dragging",
-                        detail: "Dismiss a card once you drag it out to another app."
+                        String(localized: "Close after dragging"),
+                        detail: String(localized: "Dismiss a card once you drag it out to another app.")
                     )
                 }
             }

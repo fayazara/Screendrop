@@ -10,6 +10,7 @@
 //
 
 import CoreGraphics
+import Foundation
 
 /// Aspect ratio presets offered while cropping.
 enum CropAspectRatio: String, CaseIterable, Identifiable {
@@ -25,13 +26,13 @@ enum CropAspectRatio: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .freeform: "Freeform"
-        case .original: "Original"
-        case .square: "1:1"
-        case .sixteenNine: "16:9"
-        case .nineSixteen: "9:16"
-        case .fourThree: "4:3"
-        case .threeTwo: "3:2"
+        case .freeform: String(localized: "Freeform")
+        case .original: String(localized: "Original")
+        case .square: String(localized: "1:1")
+        case .sixteenNine: String(localized: "16:9")
+        case .nineSixteen: String(localized: "9:16")
+        case .fourThree: String(localized: "4:3")
+        case .threeTwo: String(localized: "3:2")
         }
     }
 

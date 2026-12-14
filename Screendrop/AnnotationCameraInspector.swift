@@ -12,7 +12,7 @@ struct AnnotationCameraInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.groupSpacing) {
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                InspectorGroupLabel("Camera angle")
+                InspectorGroupLabel(String(localized: "Camera angle"))
 
                 sliderPair(
                     ("Tilt X", \.tiltXDegrees),
@@ -35,7 +35,7 @@ struct AnnotationCameraInspector: View {
             .help("Orbit the camera around the card center, then roll the view")
 
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                InspectorGroupLabel("Framing")
+                InspectorGroupLabel(String(localized: "Framing"))
 
                 InspectorFieldPair {
                     InspectorSlider(
@@ -63,7 +63,7 @@ struct AnnotationCameraInspector: View {
             .help("Use a lower FOV for a calmer lens, then frame with Zoom and Pan")
 
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                InspectorGroupLabel("Card rotation")
+                InspectorGroupLabel(String(localized: "Card rotation"))
 
                 sliderPair(
                     ("Rotate X", \.rotationXDegrees),

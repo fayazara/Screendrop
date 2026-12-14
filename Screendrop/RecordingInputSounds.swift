@@ -42,10 +42,10 @@ nonisolated enum RecordingKeyboardSound: String, CaseIterable, Codable, Sendable
 
     var title: String {
         switch self {
-        case .thock: "Thock"
-        case .tactile: "Tactile"
-        case .classic: "Classic"
-        case .laptop: "Laptop"
+        case .thock: String(localized: "Thock")
+        case .tactile: String(localized: "Tactile")
+        case .classic: String(localized: "Classic")
+        case .laptop: String(localized: "Laptop")
         }
     }
 
@@ -87,10 +87,10 @@ nonisolated enum RecordingMouseSound: String, CaseIterable, Codable, Sendable, I
 
     var title: String {
         switch self {
-        case .office: "Office"
-        case .gaming: "Gaming"
-        case .trackball: "Trackball"
-        case .basic: "Basic"
+        case .office: String(localized: "Office")
+        case .gaming: String(localized: "Gaming")
+        case .trackball: String(localized: "Trackball")
+        case .basic: String(localized: "Basic")
         }
     }
 

@@ -261,8 +261,8 @@ struct RecordingStudioStyleStrip: View {
 
     private var nameEditor: some View {
         InspectorPopover(
-            title: "New Style",
-            message: "Saves the background, frame, cursor size and camera. New recordings start with it.",
+            title: String(localized: "New Style"),
+            message: String(localized: "Saves the background, frame, cursor size and camera. New recordings start with it."),
             confirmTitle: "Save",
             isConfirmDisabled: !canSaveName,
             width: 292,

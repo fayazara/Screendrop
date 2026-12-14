@@ -51,13 +51,13 @@ private struct StudioOverlayColorRow: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(presets, id: \.self) { color in
-                InspectorTile(title: "Color", isSelected: color == selection) {
+                InspectorTile(title: String(localized: "Color"), isSelected: color == selection) {
                     onPick(color)
                 } content: {
                     swatch(color)
                 }
             }
-            InspectorTile(title: "Custom color", isSelected: !presets.contains(selection)) {
+            InspectorTile(title: String(localized: "Custom color"), isSelected: !presets.contains(selection)) {
                 AnnotationColorPanelBridge.shared.present(current: selection.nsColor) { color in
                     onPick(RecordingOverlayColor(color))
                 }
@@ -105,7 +105,9 @@ struct StudioTextInspectorControls: View {
         case enter
         case exit
 
-        var title: String { self == .enter ? "In" : "Out" }
+        var title: String {
+            self == .enter ? String(localized: "In") : String(localized: "Out")
+        }
     }
 
     var body: some View {
@@ -115,7 +117,7 @@ struct StudioTextInspectorControls: View {
                 .inspectorTextField()
 
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
-                InspectorGroupLabel("Font")
+                InspectorGroupLabel(String(localized: "Font"))
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                     ForEach(RecordingTextFont.allCases) { font in
                         InspectorTile(title: font.title, aspectRatio: 2.4, isSelected: text.font == font) {
@@ -148,7 +150,7 @@ struct StudioTextInspectorControls: View {
                     )
                     .help("Font size as a share of the video's height")
                 } trailing: {
-                    InspectorToggleRow("Bold", isOn: Binding(
+                    InspectorToggleRow(String(localized: "Bold"), isOn: Binding(
                         get: { text.isBold },
                         set: { isBold in edit("Change Text Weight") { $0.isBold = isBold } }
                     ))
@@ -160,7 +162,7 @@ struct StudioTextInspectorControls: View {
             }
 
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                InspectorToggleRow("Background", isOn: Binding(
+                InspectorToggleRow(String(localized: "Background"), isOn: Binding(
                     get: { text.hasBackground },
                     set: { hasBackground in edit("Change Text Background") { $0.hasBackground = hasBackground } }
                 ))
@@ -200,7 +202,7 @@ struct StudioTextInspectorControls: View {
             withAnimation(.foldIfAllowed) { isAnimationExpanded.toggle() }
         } label: {
             HStack(spacing: 6) {
-                InspectorGroupLabel("Animation")
+                InspectorGroupLabel(String(localized: "Animation"))
                 Spacer(minLength: 8)
                 Text("In: \(text.animationIn.effect.title) · Out: \(text.animationOut.effect.title)")
                     .font(.inspectorLabel)
@@ -472,7 +474,7 @@ struct StudioRedactionInspectorControls: View {
                 }
             }
 
-            InspectorHint("Drag the box on the paused canvas to move it, or its handles to resize it. It stays on the picture through zooms and crops.")
+            InspectorHint(String(localized: "Drag the box on the paused canvas to move it, or its handles to resize it. It stays on the picture through zooms and crops."))
         }
     }
 
@@ -508,7 +510,7 @@ struct StudioImageInspectorControls: View {
                     )
                     .help("Width as a share of the video's width")
                 } trailing: {
-                    InspectorSlider("Opacity", value: value(\.opacity, action: "Change Image Opacity"), range: 0...1, format: .percent())
+                    InspectorSlider(String(localized: "Opacity"), value: value(\.opacity, action: String(localized: "Change Image Opacity")), range: 0...1, format: .percent())
                 }
                 InspectorFieldPair {
                     InspectorSlider(
@@ -527,12 +529,12 @@ struct StudioImageInspectorControls: View {
                     .help("Corner radius, measured on a 1080p video")
                 }
                 InspectorHalfField {
-                    InspectorSlider("Shadow", value: value(\.shadow, action: "Change Image Shadow"), range: 0...1, format: .percent())
+                    InspectorSlider(String(localized: "Shadow"), value: value(\.shadow, action: String(localized: "Change Image Shadow")), range: 0...1, format: .percent())
                 }
             }
 
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                InspectorGroupLabel("Fades")
+                InspectorGroupLabel(String(localized: "Fades"))
                 InspectorFieldPair {
                     InspectorSlider(
                         "In",
@@ -575,7 +577,7 @@ private struct StudioAudioClipSplitButton: View {
     let clip: RecordingAudioClip
 
     var body: some View {
-        InspectorActionButton("Split", systemImage: "scissors") {
+        InspectorActionButton(String(localized: "Split"), systemImage: "scissors") {
             model.blade(at: model.currentTime)
         }
         .disabled(StudioAudioConform.split(clip, at: model.currentTime) == nil)
@@ -633,7 +635,7 @@ struct StudioAudioClipInspectorControls: View {
                     )
                 )
                 if clip.isLinked {
-                    InspectorHint("Linked: cutting, trimming or speeding up the video above does the same to this sound. Plays \(Self.clock(clip.fileSpan)) of its \(Self.clock(clip.fileDuration)) file.")
+                    InspectorHint(String(localized: "Linked: cutting, trimming or speeding up the video above does the same to this sound. Plays \(Self.clock(clip.fileSpan)) of its \(Self.clock(clip.fileDuration)) file."))
                 } else {
                     InspectorSegmented(
                         options: RecordingAudioClip.speedPresets,
@@ -642,13 +644,13 @@ struct StudioAudioClipInspectorControls: View {
                         label: { Text(RecordingClipSegment.speedTitle($0)).font(.inspectorSegment) }
                     )
                     .help("How fast this clip plays. It keeps its start.")
-                    InspectorHint("Not linked: it stays in one piece when the video is cut, and keeps its starting moment. Plays \(Self.clock(clip.fileSpan)) of its \(Self.clock(clip.fileDuration)) file.")
+                    InspectorHint(String(localized: "Not linked: it stays in one piece when the video is cut, and keeps its starting moment. Plays \(Self.clock(clip.fileSpan)) of its \(Self.clock(clip.fileDuration)) file."))
                 }
 
                 HStack(spacing: InspectorMetrics.rowSpacing) {
                     StudioAudioClipSplitButton(model: model, clip: clip)
 
-                    InspectorActionButton("Duplicate", systemImage: "plus.square.on.square") {
+                    InspectorActionButton(String(localized: "Duplicate"), systemImage: "plus.square.on.square") {
                         model.duplicateAudioClip(id: clip.id)
                     }
                     .help("Place a copy straight after it (⌘D)")

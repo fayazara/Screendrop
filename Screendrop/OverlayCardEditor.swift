@@ -50,7 +50,7 @@ struct OverlayCardEditor: View {
             SettingsSegmented(
                 options: [PreviewMediaKind.image, .video],
                 selection: $kind,
-                title: { $0 == .image ? "Screenshot" : "Recording" }
+                title: { $0 == .image ? String(localized: "Screenshot") : String(localized: "Recording") }
             )
 
             card
@@ -66,7 +66,7 @@ struct OverlayCardEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                SettingsButton("Restore Defaults") {
+                SettingsButton(String(localized: "Restore Defaults")) {
                     withAnimation(CardSpring.reflow) { store.reset() }
                 }
                 .disabled(store.isDefault)
@@ -822,8 +822,8 @@ private extension OverlayCardSlot {
 
     var title: String {
         switch self {
-        case .corner(let corner): "\(corner.title) corner"
-        case .center: "Middle"
+        case .corner(let corner): String(localized: "\(corner.title) corner")
+        case .center: String(localized: "Middle")
         }
     }
 }

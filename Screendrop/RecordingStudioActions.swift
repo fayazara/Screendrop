@@ -51,7 +51,7 @@ struct StudioActionFooter: View {
                         if let link = finishedShareLink, !isShareRunning, !isExportRunning {
                             GlassIconButton(
                                 systemImage: "link",
-                                help: "Copy Link Again",
+                                help: String(localized: "Copy Link Again"),
                                 size: GlassMetrics.actionHeight
                             ) {
                                 copy(link)
@@ -66,7 +66,7 @@ struct StudioActionFooter: View {
                     if let url = finishedExportURL, !isExportRunning, !isShareRunning {
                         GlassIconButton(
                             systemImage: "folder",
-                            help: "Show in Finder",
+                            help: String(localized: "Show in Finder"),
                             size: GlassMetrics.actionHeight
                         ) {
                             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -103,7 +103,7 @@ struct StudioActionFooter: View {
 
     private var exportCapsule: some View {
         GlassActionCapsule(
-            title: "Export",
+            title: String(localized: "Export"),
             systemImage: "arrow.down.circle",
             progress: exportProgress,
             flash: exportFlash,
@@ -129,7 +129,7 @@ struct StudioActionFooter: View {
 
     private var shareCapsule: some View {
         GlassActionCapsule(
-            title: "Share",
+            title: String(localized: "Share"),
             systemImage: "link",
             progress: shareProgress?.progress,
             stage: shareProgress?.stage,

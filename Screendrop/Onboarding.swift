@@ -133,8 +133,8 @@ final class OnboardingModel {
 
     func chooseExportFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Choose Save Location"
-        panel.prompt = "Choose"
+        panel.title = String(localized: "Choose Save Location")
+        panel.prompt = String(localized: "Choose")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -149,12 +149,12 @@ final class OnboardingModel {
 extension CaptureHotkeyAction {
     var onboardingTitle: String {
         switch self {
-        case .area: "Capture area"
-        case .window: "Capture window"
-        case .fullscreen: "Capture screen"
-        case .textCapture: "Copy text from screen"
-        case .screenRecording: "Record screen"
-        case .previousArea: "Capture previous area"
+        case .area: String(localized: "Capture area")
+        case .window: String(localized: "Capture window")
+        case .fullscreen: String(localized: "Capture screen")
+        case .textCapture: String(localized: "Copy text from screen")
+        case .screenRecording: String(localized: "Record screen")
+        case .previousArea: String(localized: "Capture previous area")
         }
     }
 
@@ -173,11 +173,11 @@ extension CaptureHotkeyAction {
 extension AfterCaptureAction {
     var onboardingTitle: String {
         switch self {
-        case .showOverlay: "Show the capture card"
-        case .copy: "Copy to clipboard"
-        case .save: "Save to folder"
-        case .annotate: "Open the editor"
-        case .pin: "Pin to screen"
+        case .showOverlay: String(localized: "Show the capture card")
+        case .copy: String(localized: "Copy to clipboard")
+        case .save: String(localized: "Save to folder")
+        case .annotate: String(localized: "Open the editor")
+        case .pin: String(localized: "Pin to screen")
         default: title
         }
     }
@@ -235,7 +235,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         )
         super.init(window: window)
 
-        window.title = "Welcome to Screendrop"
+        window.title = String(localized: "Welcome to Screendrop")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true

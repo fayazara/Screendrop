@@ -191,7 +191,7 @@ struct CaptureShelfCard: View {
                     .tint(.white)
                     .frame(width: 96)
             }
-            cornerButton("xmark", help: "Cancel upload") {
+            cornerButton("xmark", help: String(localized: "Cancel upload")) {
                 uploader.cancelUpload(for: item.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)

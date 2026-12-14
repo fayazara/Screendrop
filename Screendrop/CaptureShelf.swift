@@ -534,7 +534,7 @@ final class CaptureShelf {
             ? VideoFileActions.exportFileName(for: item.url)
             : ScreenshotFileActions.exportFileName(for: item.url)
         panel.canCreateDirectories = true
-        panel.title = item.kind == .video ? "Save Recording" : "Save Screenshot"
+        panel.title = item.kind == .video ? String(localized: "Save Recording") : String(localized: "Save Screenshot")
 
         panel.begin { [weak self] response in
             guard response == .OK, let destination = panel.url else { return }
@@ -550,7 +550,7 @@ final class CaptureShelf {
                     self.update(id) { $0.savedURL = destination }
                     self.dismiss(id: id)
                 } catch {
-                    FailureAlert.present(message: "The capture could not be saved", error: error)
+                    FailureAlert.present(message: String(localized: "The capture could not be saved"), error: error)
                 }
             }
         }
@@ -801,11 +801,11 @@ final class CaptureShelf {
     private func presentSaveFailure(_ error: Error, id: ShelfItem.ID) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "The screenshot could not be saved"
+        alert.messageText = String(localized: "The screenshot could not be saved")
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "Choose Another Location…")
-        alert.addButton(withTitle: "Retry")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Choose Another Location…"))
+        alert.addButton(withTitle: String(localized: "Retry"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         alert.buttons[2].keyEquivalent = "\u{1b}"
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
@@ -888,6 +888,6 @@ final class CaptureShelf {
     }
 
     private func presentRecordingFailure(_ message: String, error: Error) {
-        FailureAlert.present(message: message, error: error, detail: "Your recording is safe in its project.")
+        FailureAlert.present(message: message, error: error, detail: String(localized: "Your recording is safe in its project."))
     }
 }

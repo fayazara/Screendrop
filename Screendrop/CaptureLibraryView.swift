@@ -171,7 +171,9 @@ struct CaptureLibraryView: View {
                 .disabled(model.renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) { model.renamingItem = nil }
         }
-        .alert("Move \(model.pendingTrash.count == 1 ? "capture" : "\(model.pendingTrash.count) captures") to Trash?", isPresented: Binding(
+        .alert(model.pendingTrash.count == 1
+            ? String(localized: "Move 1 capture to Trash?")
+            : String(localized: "Move \(model.pendingTrash.count) captures to Trash?"), isPresented: Binding(
             get: { !model.pendingTrash.isEmpty },
             set: { if !$0 { model.pendingTrash = [] } }
         )) {
@@ -195,28 +197,28 @@ struct CaptureLibraryView: View {
             if !model.searchText.isEmpty {
                 EmptyStateView(
                     systemImage: "magnifyingglass",
-                    title: "No Results",
-                    message: "Nothing in \(scopeTitle) matches “\(model.searchText)”."
+                    title: String(localized: "No Results"),
+                    message: String(localized: "Nothing in \(scopeTitle) matches “\(model.searchText)”.")
                 ) {
-                    GlassCapsuleButton(title: "Clear Search", height: GlassMetrics.actionHeight) {
+                    GlassCapsuleButton(title: String(localized: "Clear Search"), height: GlassMetrics.actionHeight) {
                         model.searchText = ""
                     }
                 }
             } else if scope != .kind(activeFilter) {
                 EmptyStateView(
                     systemImage: "square.dashed",
-                    title: "Nothing Here",
-                    message: "No captures are filed under \(scopeTitle) right now."
+                    title: String(localized: "Nothing Here"),
+                    message: String(localized: "No captures are filed under \(scopeTitle) right now.")
                 )
             } else {
                 EmptyStateView(
                     systemImage: activeFilter.symbol,
-                    title: "No \(activeFilter == .all ? "Captures" : activeFilter.title) Yet",
+                    title: String(localized: "No \(activeFilter == .all ? String(localized: "Captures") : activeFilter.title) Yet"),
                     message: emptyLibraryDescription
                 ) {
                     if activeFilter != .recordings {
                         GlassCapsuleButton(
-                            title: "Capture Area",
+                            title: String(localized: "Capture Area"),
                             systemImage: "rectangle.dashed",
                             height: GlassMetrics.actionHeight,
                             isProminent: activeFilter == .screenshots || activeFilter == .all
@@ -226,7 +228,7 @@ struct CaptureLibraryView: View {
                     }
                     if activeFilter != .screenshots {
                         GlassCapsuleButton(
-                            title: "Record Screen",
+                            title: String(localized: "Record Screen"),
                             systemImage: "record.circle",
                             height: GlassMetrics.actionHeight,
                             isProminent: activeFilter == .recordings
@@ -245,9 +247,9 @@ struct CaptureLibraryView: View {
 
     private var emptyLibraryDescription: String {
         switch activeFilter {
-        case .all: "Every screenshot and recording you take lands here, ready to annotate, edit and share."
-        case .screenshots: "Screenshots you take land here, ready to annotate and share."
-        case .recordings: "Recordings land here as editable projects, ready for Studio."
+        case .all: String(localized: "Every screenshot and recording you take lands here, ready to annotate, edit and share.")
+        case .screenshots: String(localized: "Screenshots you take land here, ready to annotate and share.")
+        case .recordings: String(localized: "Recordings land here as editable projects, ready for Studio.")
         }
     }
 
@@ -268,7 +270,9 @@ struct CaptureLibraryView: View {
                     Text(title)
                 }
             } else {
-                Text("\(model.visibleItems.count) \(model.visibleItems.count == 1 ? "capture" : "captures")")
+                Text(model.visibleItems.count == 1
+                    ? String(localized: "1 capture")
+                    : String(localized: "\(model.visibleItems.count) captures"))
                 if !model.selection.isEmpty { Text("· \(model.selection.count) selected") }
             }
             Spacer()
@@ -276,9 +280,13 @@ struct CaptureLibraryView: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     if index.readingCount > 0 {
-                        Text("Reading text in \(index.readingCount) \(index.readingCount == 1 ? "capture" : "captures")")
+                        Text(index.readingCount == 1
+                            ? String(localized: "Reading text in 1 capture")
+                            : String(localized: "Reading text in \(index.readingCount) captures"))
                     } else {
-                        Text("Sorting \(index.sortingCount) \(index.sortingCount == 1 ? "capture" : "captures")")
+                        Text(index.sortingCount == 1
+                            ? String(localized: "Sorting 1 capture")
+                            : String(localized: "Sorting \(index.sortingCount) captures"))
                     }
                 }
                 .help("Screendrop reads the text in each capture so search can find it, then sorts it into a category. All on this Mac.")
@@ -450,14 +458,16 @@ private struct LibrarySortOffer: View {
                 Text("Sort your existing captures?")
                     .font(.dsHeadline)
                     .foregroundStyle(Palette.label)
-                Text("Apple Intelligence can sort \(count.formatted()) older \(count == 1 ? "capture" : "captures") into categories, with titles and keywords for search. About \(estimate), on this Mac. New captures are sorted as you take them.")
+                Text(count == 1
+                    ? String(localized: "Apple Intelligence can sort 1 older capture into categories, with titles and keywords for search. About \(estimate), on this Mac. New captures are sorted as you take them.")
+                    : String(localized: "Apple Intelligence can sort \(count.formatted()) older captures into categories, with titles and keywords for search. About \(estimate), on this Mac. New captures are sorted as you take them."))
                     .font(.dsCallout)
                     .foregroundStyle(Palette.secondaryLabel)
                     .lineLimit(2)
             }
             Spacer(minLength: Space.l)
-            GlassCapsuleButton(title: "Not Now", action: onDismiss)
-            GlassCapsuleButton(title: "Sort Captures", isProminent: true, action: onAccept)
+            GlassCapsuleButton(title: String(localized: "Not Now"), action: onDismiss)
+            GlassCapsuleButton(title: String(localized: "Sort Captures"), isProminent: true, action: onAccept)
         }
         .padding(.horizontal, Space.xl)
         // A fixed height: a bar whose height follows its wrapped text sends
@@ -500,7 +510,7 @@ private struct LibrarySidebarFooter: View {
             if let version = updater.availableUpdateVersion {
                 GlassIconButton(
                     systemImage: "arrow.down",
-                    help: "Download Screendrop \(version)",
+                    help: String(localized: "Download Screendrop \(version)"),
                     size: 30,
                     tint: Palette.accent
                 ) {

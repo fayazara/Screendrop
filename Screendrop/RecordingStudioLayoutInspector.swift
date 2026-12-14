@@ -56,7 +56,7 @@ struct StudioCameraLayoutPicker: View {
                     InspectorFieldPair {
                         cornerPicker
                     } trailing: {
-                        group("Shape") {
+                        group(String(localized: "Shape")) {
                             InspectorSegmented(
                                 options: [RecordingCameraLayout.Shape.square, .portrait],
                                 isSelected: { $0 == layout.shape },
@@ -72,7 +72,7 @@ struct StudioCameraLayoutPicker: View {
                 }
 
                 InspectorFieldPair {
-                    slider("Size", \.size, range: RecordingCameraLayout.sizeRange)
+                    slider(String(localized: "Size"), \.size, range: RecordingCameraLayout.sizeRange)
                 } trailing: {
                     InspectorSlider(
                         "Rounding",
@@ -90,7 +90,7 @@ struct StudioCameraLayoutPicker: View {
             }
         case .cutout:
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                group("Position") {
+                group(String(localized: "Position")) {
                     InspectorSegmented(
                         options: RecordingCameraLayout.Placement.allCases,
                         isSelected: { $0 == layout.placement },
@@ -100,7 +100,7 @@ struct StudioCameraLayoutPicker: View {
                 }
 
                 InspectorFieldPair {
-                    slider("Size", \.cutoutSize, range: RecordingCameraLayout.cutoutSizeRange)
+                    slider(String(localized: "Size"), \.cutoutSize, range: RecordingCameraLayout.cutoutSizeRange)
                         .help("How tall the camera's picture stands, measured on the canvas's shorter side")
                 } trailing: {
                     zoomShrinkSlider
@@ -109,7 +109,7 @@ struct StudioCameraLayoutPicker: View {
         case .split:
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
                 InspectorFieldPair {
-                    group("Camera") {
+                    group(String(localized: "Camera")) {
                         InspectorSegmented(
                             options: RecordingCameraLayout.Side.allCases,
                             isSelected: { $0 == layout.side },
@@ -118,7 +118,7 @@ struct StudioCameraLayoutPicker: View {
                         )
                     }
                 } trailing: {
-                    group("Screen") {
+                    group(String(localized: "Screen")) {
                         InspectorSegmented(
                             options: RecordingCameraLayout.ScreenFit.allCases,
                             isSelected: { $0 == layout.screenFit },
@@ -129,9 +129,9 @@ struct StudioCameraLayoutPicker: View {
                 }
 
                 InspectorFieldPair {
-                    slider("Width", \.splitRatio, range: RecordingCameraLayout.splitRatioRange)
+                    slider(String(localized: "Width"), \.splitRatio, range: RecordingCameraLayout.splitRatioRange)
                 } trailing: {
-                    slider("Spacing", \.spacing, range: RecordingCameraLayout.spacingRange)
+                    slider(String(localized: "Spacing"), \.spacing, range: RecordingCameraLayout.spacingRange)
                         .help("The gap around the frame and between the screen and camera")
                 }
             }
@@ -141,7 +141,7 @@ struct StudioCameraLayoutPicker: View {
     }
 
     private var cornerPicker: some View {
-        group("Corner") {
+        group(String(localized: "Corner")) {
             InspectorSegmented(
                 options: RecordingCameraLayout.Corner.allCases,
                 isSelected: { $0 == layout.corner },
@@ -792,9 +792,9 @@ struct StudioPersonSilhouette: Shape {
 extension RecordingCameraLayout.Placement {
     var title: String {
         switch self {
-        case .leading: "Left"
-        case .center: "Center"
-        case .trailing: "Right"
+        case .leading: String(localized: "Left")
+        case .center: String(localized: "Center")
+        case .trailing: String(localized: "Right")
         }
     }
 }
@@ -802,10 +802,10 @@ extension RecordingCameraLayout.Placement {
 extension RecordingCameraLayout.Corner {
     var title: String {
         switch self {
-        case .topLeading: "Top left"
-        case .topTrailing: "Top right"
-        case .bottomLeading: "Bottom left"
-        case .bottomTrailing: "Bottom right"
+        case .topLeading: String(localized: "Top left")
+        case .topTrailing: String(localized: "Top right")
+        case .bottomLeading: String(localized: "Bottom left")
+        case .bottomTrailing: String(localized: "Bottom right")
         }
     }
 
@@ -822,9 +822,9 @@ extension RecordingCameraLayout.Corner {
 extension RecordingCameraLayout.Shape {
     var title: String {
         switch self {
-        case .circle: "Circle"
-        case .square: "Square"
-        case .portrait: "Portrait"
+        case .circle: String(localized: "Circle")
+        case .square: String(localized: "Square")
+        case .portrait: String(localized: "Portrait")
         }
     }
 
@@ -849,8 +849,8 @@ extension RecordingCameraLayout.Side {
 extension RecordingCameraLayout.ScreenFit {
     var title: String {
         switch self {
-        case .fit: "Fit"
-        case .fill: "Fill"
+        case .fit: String(localized: "Fit")
+        case .fill: String(localized: "Fill")
         }
     }
 }

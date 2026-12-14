@@ -33,13 +33,13 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .system: "macOS"
-        case .pointer: "Pointer"
-        case .rounded: "Rounded"
-        case .sharp: "Sharp"
-        case .triangle: "Triangle"
-        case .transparent: "Transparent"
-        case .frosted: "Frosted"
+        case .system: String(localized: "macOS")
+        case .pointer: String(localized: "Pointer")
+        case .rounded: String(localized: "Rounded")
+        case .sharp: String(localized: "Sharp")
+        case .triangle: String(localized: "Triangle")
+        case .transparent: String(localized: "Transparent")
+        case .frosted: String(localized: "Frosted")
         }
     }
 

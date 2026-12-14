@@ -42,7 +42,7 @@ struct GlassCropBar: View {
             GlassMenuButton(
                 title: aspect.title,
                 systemImage: "aspectratio",
-                help: "Crop aspect ratio"
+                help: String(localized: "Crop aspect ratio")
             ) {
                 Picker("Aspect Ratio", selection: Binding(get: { aspect }, set: onAspectChange)) {
                     ForEach(CropAspectRatio.allCases) { aspect in
@@ -54,15 +54,15 @@ struct GlassCropBar: View {
             }
             .glassEffectID("aspect", in: glass)
 
-            GlassCapsuleButton(title: "Reset", systemImage: "arrow.counterclockwise", action: onReset)
+            GlassCapsuleButton(title: String(localized: "Reset"), systemImage: "arrow.counterclockwise", action: onReset)
                 .help(resetHelp)
                 .glassEffectID("reset", in: glass)
 
-            GlassIconButton(systemImage: "xmark", help: "Cancel Crop (Esc)", action: onCancel)
+            GlassIconButton(systemImage: "xmark", help: String(localized: "Cancel Crop (Esc)"), action: onCancel)
                 .keyboardShortcut(.cancelAction)
                 .glassEffectID("cancel", in: glass)
 
-            GlassCapsuleButton(title: "Crop", systemImage: "checkmark", isProminent: true, action: onApply)
+            GlassCapsuleButton(title: String(localized: "Crop"), systemImage: "checkmark", isProminent: true, action: onApply)
                 .keyboardShortcut(.defaultAction)
                 .help("Apply the crop (Return)")
                 .glassEffectID(Self.applyID, in: glass)

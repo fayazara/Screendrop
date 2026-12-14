@@ -77,15 +77,15 @@ enum OverlayCardAction: String, CaseIterable, Codable, Identifiable {
     /// A one-line description shown in the editor.
     var detail: String {
         switch self {
-        case .copy: "Copy the capture to the clipboard"
-        case .compress: "Copy a smaller JPG to the clipboard"
-        case .save: "Save the capture to your export folder"
-        case .pin: "Pin the screenshot as a floating window"
-        case .annotate: "Open the annotation / video editor"
-        case .view: "Open a Quick Look preview"
-        case .upload: "Upload to the cloud and copy a share link"
-        case .delete: "Delete the file from disk"
-        case .close: "Dismiss the preview (keeps the file)"
+        case .copy: String(localized: "Copy the capture to the clipboard")
+        case .compress: String(localized: "Copy a smaller JPG to the clipboard")
+        case .save: String(localized: "Save the capture to your export folder")
+        case .pin: String(localized: "Pin the screenshot as a floating window")
+        case .annotate: String(localized: "Open the annotation / video editor")
+        case .view: String(localized: "Open a Quick Look preview")
+        case .upload: String(localized: "Upload to the cloud and copy a share link")
+        case .delete: String(localized: "Delete the file from disk")
+        case .close: String(localized: "Dismiss the preview (keeps the file)")
         }
     }
 }
@@ -103,10 +103,10 @@ enum OverlayCardCorner: String, CaseIterable, Codable, Identifiable {
 extension OverlayCardCorner {
     var title: String {
         switch self {
-        case .topLeading: "Top left"
-        case .topTrailing: "Top right"
-        case .bottomLeading: "Bottom left"
-        case .bottomTrailing: "Bottom right"
+        case .topLeading: String(localized: "Top left")
+        case .topTrailing: String(localized: "Top right")
+        case .bottomLeading: String(localized: "Bottom left")
+        case .bottomTrailing: String(localized: "Bottom right")
         }
     }
 }

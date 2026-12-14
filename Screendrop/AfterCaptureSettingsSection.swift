@@ -46,7 +46,7 @@ private struct AfterCaptureToggleRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                SettingsButton("Set Up Cloud…") { SettingsWindowController.show(tab: .cloud) }
+                SettingsButton(String(localized: "Set Up Cloud…")) { SettingsWindowController.show(tab: .cloud) }
             }
         }
     }

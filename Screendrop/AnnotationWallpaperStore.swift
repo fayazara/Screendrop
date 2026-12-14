@@ -25,8 +25,8 @@ struct AnnotationWallpaperPack: Identifiable, Equatable, Hashable {
 
     static let system = AnnotationWallpaperPack(
         id: "macos",
-        title: "macOS",
-        subtitle: "System Wallpapers",
+        title: String(localized: "macOS"),
+        subtitle: String(localized: "System Wallpapers"),
         source: .system,
         author: nil
     )
@@ -35,15 +35,15 @@ struct AnnotationWallpaperPack: Identifiable, Equatable, Hashable {
         system,
         AnnotationWallpaperPack(
             id: "uihssn",
-            title: "UIHSSN",
-            subtitle: "Wallpaper Pack",
+            title: String(localized: "UIHSSN"),
+            subtitle: String(localized: "Wallpaper Pack"),
             source: .remote(URL(string: "https://static.fayazahmed.com/uihssn-wallpaper-pack.zip")!),
             author: ("Ahmed Hassan", URL(string: "https://x.com/uihssn")!)
         ),
         AnnotationWallpaperPack(
             id: "fayaz",
-            title: "Fayazara",
-            subtitle: "Author Picks",
+            title: String(localized: "Fayazara"),
+            subtitle: String(localized: "Author Picks"),
             source: .remote(URL(string: "https://static.fayazahmed.com/fayaz-wallpaper-pack.zip")!),
             author: ("Fayaz Ahmed", URL(string: "https://x.com/fayazara")!)
         )

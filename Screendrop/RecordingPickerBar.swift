@@ -59,10 +59,10 @@ struct RecordingPickerControls: View {
             windowSource.disabled(CaptureCountdownPresenter.shared.isRunning || sources.isLoading)
             BarActionButton(
                 id: .area,
-                title: "Drag to select a region",
+                title: String(localized: "Drag to select a region"),
                 systemImage: "rectangle.dashed",
                 isSelected: area.isActive,
-                accessibility: "Area - drag to select the region to record"
+                accessibility: String(localized: "Area - drag to select the region to record")
             ) {
                 area.toggle()
             }
@@ -76,7 +76,7 @@ struct RecordingPickerControls: View {
 
             inputToggle(
                 id: .systemAudio,
-                title: systemAudio ? "System audio on" : "System audio off",
+                title: systemAudio ? String(localized: "System audio on") : String(localized: "System audio off"),
                 isOn: systemAudio,
                 onIcon: "speaker.wave.2.fill",
                 offIcon: "speaker.slash",
@@ -89,7 +89,7 @@ struct RecordingPickerControls: View {
 
             inputToggle(
                 id: .teleprompter,
-                title: teleprompterEnabled ? "Teleprompter on" : "Teleprompter off",
+                title: teleprompterEnabled ? String(localized: "Teleprompter on") : String(localized: "Teleprompter off"),
                 isOn: teleprompterEnabled,
                 onIcon: "text.pad.header",
                 offIcon: "text.pad.header",
@@ -104,9 +104,9 @@ struct RecordingPickerControls: View {
 
             BarActionButton(
                 id: .close,
-                title: "Close",
+                title: String(localized: "Close"),
                 systemImage: "xmark",
-                accessibility: "Close the recorder - Esc"
+                accessibility: String(localized: "Close the recorder - Esc")
             ) {
                 dismissPicker()
             }
@@ -151,7 +151,7 @@ struct RecordingPickerControls: View {
                     }
                 }
             } label: {
-                BarActionLabel(id: .display, title: "Recording sources unavailable - click to retry",
+                BarActionLabel(id: .display, title: String(localized: "Recording sources unavailable - click to retry"),
                                systemImage: "exclamationmark.triangle")
             }
             .menuStyle(.button)
@@ -161,10 +161,10 @@ struct RecordingPickerControls: View {
         } else {
             BarActionButton(
                 id: .display,
-                title: "Point at a screen to record",
+                title: String(localized: "Point at a screen to record"),
                 systemImage: "menubar.rectangle",
                 isSelected: target.mode == .display,
-                accessibility: "Display - point at the screen to record, then click it"
+                accessibility: String(localized: "Display - point at the screen to record, then click it")
             ) {
                 target.toggle(.display)
             }
@@ -176,10 +176,10 @@ struct RecordingPickerControls: View {
     private var windowSource: some View {
         BarActionButton(
             id: .window,
-            title: "Point at a window to record",
+            title: String(localized: "Point at a window to record"),
             systemImage: "macwindow",
             isSelected: target.mode == .window,
-            accessibility: "Window - point at the window to record, then click it"
+            accessibility: String(localized: "Window - point at the window to record, then click it")
         ) {
             target.toggle(.window)
         }
@@ -219,19 +219,21 @@ struct RecordingPickerControls: View {
     // MARK: Input toggles
 
     private var cameraTooltip: String {
-        guard !cameraID.isEmpty else { return "Camera off" }
-        guard let camera = cameras.first(where: { $0.uniqueID == cameraID }) else { return "Camera unavailable" }
-        return "Camera: \(camera.localizedName)"
+        guard !cameraID.isEmpty else { return String(localized: "Camera off") }
+        guard let camera = cameras.first(where: { $0.uniqueID == cameraID }) else {
+            return String(localized: "Camera unavailable")
+        }
+        return String(localized: "Camera: \(camera.localizedName)")
     }
 
     private var cameraAccessibilityLabel: String {
         guard !cameraID.isEmpty else {
-            return "Camera off - click to choose a camera"
+            return String(localized: "Camera off - click to choose a camera")
         }
         guard let camera = cameras.first(where: { $0.uniqueID == cameraID }) else {
-            return "Camera unavailable - click to choose another camera"
+            return String(localized: "Camera unavailable - click to choose another camera")
         }
-        return "Camera on - \(camera.localizedName), click to switch"
+        return String(localized: "Camera on - \(camera.localizedName), click to switch")
     }
 
     /// The pill only has room for the state, so an attached-but-missing
@@ -240,19 +242,19 @@ struct RecordingPickerControls: View {
     private var microphoneTooltip: String {
         guard !microphoneID.isEmpty else { return "Microphone off" }
         guard RecordingDeviceCatalog.microphone(withID: microphoneID) != nil else {
-            return "Microphone unavailable"
+            return String(localized: "Microphone unavailable")
         }
-        return "Microphone on"
+        return String(localized: "Microphone on")
     }
 
     private var microphoneAccessibilityLabel: String {
         guard !microphoneID.isEmpty else {
-            return "Microphone off - click to choose an input"
+            return String(localized: "Microphone off - click to choose an input")
         }
         guard let microphone = RecordingDeviceCatalog.microphone(withID: microphoneID) else {
-            return "Microphone unavailable - choose another input"
+            return String(localized: "Microphone unavailable - choose another input")
         }
-        return "Microphone on - \(microphone.localizedName)"
+        return String(localized: "Microphone on - \(microphone.localizedName)")
     }
 
     private var cameraPicker: some View {
@@ -352,17 +354,20 @@ struct RecordingPickerControls: View {
     }
 
     private func timerLabel(_ seconds: Int) -> String {
-        seconds == 0 ? "None" : "\(seconds) second\(seconds == 1 ? "" : "s")"
+        if seconds == 0 { return String(localized: "None") }
+        return seconds == 1 ? String(localized: "1 second") : String(localized: "\(seconds) seconds")
     }
 
     private var timerTooltip: String {
-        startDelaySeconds == 0 ? "Timer off" : "Timer \(startDelaySeconds)s"
+        startDelaySeconds == 0
+            ? String(localized: "Timer off")
+            : String(localized: "Timer \(startDelaySeconds)s")
     }
 
     private var timerAccessibilityLabel: String {
         startDelaySeconds == 0
-            ? "Timer off - click to add a countdown before recording starts"
-            : "Timer: \(timerLabel(startDelaySeconds)) before recording starts"
+            ? String(localized: "Timer off - click to add a countdown before recording starts")
+            : String(localized: "Timer: \(timerLabel(startDelaySeconds)) before recording starts")
     }
 
     @ViewBuilder

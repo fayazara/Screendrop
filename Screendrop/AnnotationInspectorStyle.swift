@@ -318,7 +318,7 @@ extension InspectorSection where Accessory == EmptyView {
         summary: String? = nil,
         symbol: String? = nil,
         isOn: Binding<Bool>? = nil,
-        toggleTitle: String = "",
+        toggleTitle: String = String(localized: ""),
         isExpanded: Binding<Bool>? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -341,7 +341,7 @@ extension InspectorSection {
         summary: String? = nil,
         symbol: String? = nil,
         isOn: Binding<Bool>? = nil,
-        toggleTitle: String = "",
+        toggleTitle: String = String(localized: ""),
         isExpanded: Binding<Bool>? = nil,
         @ViewBuilder accessory: @escaping () -> Accessory,
         @ViewBuilder content: @escaping () -> Content
@@ -473,7 +473,7 @@ struct InkSwitchToggleStyle: ToggleStyle {
         HStack(alignment: .center, spacing: 12) {
             configuration.label
                 .frame(maxWidth: .infinity, alignment: .leading)
-            InspectorToggle("", isOn: configuration.$isOn, size: .regular)
+            InspectorToggle(String(localized: ""), isOn: configuration.$isOn, size: .regular)
                 .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
@@ -798,7 +798,7 @@ struct InspectorCustomBackgroundColorTile: View {
     }
 
     var body: some View {
-        InspectorTile(title: "Custom color", isSelected: isSelected) {
+        InspectorTile(title: String(localized: "Custom color"), isSelected: isSelected) {
             AnnotationColorPanelBridge.shared.present(current: currentColor.nsColor) { color in
                 onSelect()
                 style = .solid(AnnotationBackgroundColor(custom: Color(nsColor: color)))
@@ -850,7 +850,7 @@ struct InspectorPopover<Content: View>: View {
             GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
                 HStack(spacing: GlassMetrics.gap) {
                     Spacer(minLength: 0)
-                    GlassCapsuleButton(title: "Cancel", action: onCancel)
+                    GlassCapsuleButton(title: String(localized: "Cancel"), action: onCancel)
                         .keyboardShortcut(.cancelAction)
                     GlassCapsuleButton(title: confirmTitle, isProminent: true, action: onConfirm)
                         .keyboardShortcut(.defaultAction)

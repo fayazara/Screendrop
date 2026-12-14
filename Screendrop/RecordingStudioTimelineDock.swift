@@ -147,10 +147,10 @@ struct StudioTimelineDock: View {
                 switch command {
                 case .toggleSnapping:
                     snapsEdits.toggle()
-                    model.showNotice(snapsEdits ? "Snapping On" : "Snapping Off")
+                    model.showNotice(snapsEdits ? String(localized: "Snapping On") : String(localized: "Snapping Off"))
                 case .toggleSkimming:
                     skims.toggle()
-                    model.showNotice(skims ? "Skimming On" : "Skimming Off")
+                    model.showNotice(skims ? String(localized: "Skimming On") : String(localized: "Skimming Off"))
                     if !skims { model.hoverPreviewTime = nil }
                 case .delete: deleteSelection()
                 }
@@ -350,13 +350,13 @@ struct StudioTimelineDock: View {
                 addTools
 
                 if canDeleteSelection {
-                    GlassIconButton(systemImage: "trash", help: "Delete Selection (⌫)") {
+                    GlassIconButton(systemImage: "trash", help: String(localized: "Delete Selection (⌫)")) {
                         deleteSelection()
                     }
                     .glassEffectID("delete", in: glass)
                 }
 
-                GlassIconButton(systemImage: "arrow.uturn.backward", help: "Undo (⌘Z)") {
+                GlassIconButton(systemImage: "arrow.uturn.backward", help: String(localized: "Undo (⌘Z)")) {
                     model.undo()
                 }
                 .keyboardShortcut("z", modifiers: .command)
@@ -364,7 +364,7 @@ struct StudioTimelineDock: View {
                 .glassEffectID("undo", in: glass)
                 .padding(.leading, 6)
 
-                GlassIconButton(systemImage: "arrow.uturn.forward", help: "Redo (⇧⌘Z)") {
+                GlassIconButton(systemImage: "arrow.uturn.forward", help: String(localized: "Redo (⇧⌘Z)")) {
                     model.redo()
                 }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
@@ -391,7 +391,7 @@ struct StudioTimelineDock: View {
     private var addTools: some View {
         GlassIconButton(
             systemImage: isAddOpen ? "xmark" : "plus",
-            help: isAddOpen ? "Close" : "Add Text, Pixelate or Media"
+            help: isAddOpen ? String(localized: "Close") : String(localized: "Add Text, Pixelate or Media")
         ) {
             withAnimation(.morphIfAllowed) { isAddOpen.toggle() }
         }
@@ -400,12 +400,12 @@ struct StudioTimelineDock: View {
         .glassEffectID("add", in: glass)
 
         if isAddOpen {
-            addTool("Text", systemImage: "textformat", help: "Add Text at Playhead") {
+            addTool(String(localized: "Text"), systemImage: "textformat", help: String(localized: "Add Text at Playhead")) {
                 model.addText(atEditorTime: model.currentTime)
             }
             .glassEffectID("text", in: glass)
 
-            addTool("Pixelate", systemImage: "squareshape.split.3x3", help: "Pixelate Part of the Picture") {
+            addTool(String(localized: "Pixelate"), systemImage: "squareshape.split.3x3", help: String(localized: "Pixelate Part of the Picture")) {
                 model.addRedaction(atEditorTime: model.currentTime)
             }
             .glassEffectID("pixelate", in: glass)
@@ -456,14 +456,14 @@ struct StudioTimelineDock: View {
 
             GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
                 HStack(spacing: GlassMetrics.gap) {
-                    GlassIconButton(systemImage: "backward.end.fill", help: "Back to Start") {
+                    GlassIconButton(systemImage: "backward.end.fill", help: String(localized: "Back to Start")) {
                         model.pause()
                         model.seek(to: 0)
                     }
 
                     GlassIconButton(
                         systemImage: model.isPlaying ? "pause.fill" : "play.fill",
-                        help: model.isPlaying ? "Pause (Space)" : "Play (Space)",
+                        help: model.isPlaying ? String(localized: "Pause (Space)") : String(localized: "Play (Space)"),
                         size: 38,
                         symbolSize: 15
                     ) {
@@ -472,7 +472,7 @@ struct StudioTimelineDock: View {
                     .keyboardShortcut(.space, modifiers: [])
                     .motion(.morphQuick, value: model.isPlaying)
 
-                    GlassIconButton(systemImage: "forward.end.fill", help: "Skip to End") {
+                    GlassIconButton(systemImage: "forward.end.fill", help: String(localized: "Skip to End")) {
                         model.pause()
                         model.seek(to: model.duration)
                     }
@@ -512,7 +512,7 @@ struct StudioTimelineDock: View {
 
                 GlassIconButton(
                     systemImage: "eye",
-                    help: skims ? "Skimming On (⇧S)" : "Skimming Off (⇧S)",
+                    help: skims ? String(localized: "Skimming On (⇧S)") : String(localized: "Skimming Off (⇧S)"),
                     isOn: skims
                 ) {
                     skims.toggle()
@@ -522,7 +522,7 @@ struct StudioTimelineDock: View {
 
                 GlassIconButton(
                     systemImage: "arrow.right.and.line.vertical.and.arrow.left",
-                    help: snapsEdits ? "Snapping On (N). Hold ⌘ while dragging to turn it around." : "Snapping Off (N)",
+                    help: snapsEdits ? String(localized: "Snapping On (N). Hold ⌘ while dragging to turn it around.") : String(localized: "Snapping Off (N)"),
                     isOn: snapsEdits
                 ) {
                     snapsEdits.toggle()
@@ -530,14 +530,14 @@ struct StudioTimelineDock: View {
                 .glassEffectID("snap", in: glass)
                 .padding(.trailing, 6)
 
-                GlassIconButton(systemImage: "minus.magnifyingglass", help: "Zoom Out (⌘-)") {
+                GlassIconButton(systemImage: "minus.magnifyingglass", help: String(localized: "Zoom Out (⌘-)")) {
                     applyZoom(factor: 1 / Self.zoomStep, anchorTime: buttonZoomAnchor)
                 }
                 .keyboardShortcut("-", modifiers: .command)
                 .disabled(zoom <= 1.0001)
                 .glassEffectID("zoomOut", in: glass)
 
-                GlassIconButton(systemImage: "plus.magnifyingglass", help: "Zoom In (⌘=)") {
+                GlassIconButton(systemImage: "plus.magnifyingglass", help: String(localized: "Zoom In (⌘=)")) {
                     applyZoom(factor: Self.zoomStep, anchorTime: buttonZoomAnchor)
                 }
                 .keyboardShortcut("=", modifiers: .command)
@@ -1198,8 +1198,8 @@ struct StudioTimelineDock: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.image, .audio]
-        panel.prompt = "Add"
-        panel.message = "Images and GIFs go over the video; audio plays under it."
+        panel.prompt = String(localized: "Add")
+        panel.message = String(localized: "Images and GIFs go over the video; audio plays under it.")
         let time = model.currentTime
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         model.importMedia(panel.urls, atEditorTime: time)
@@ -1342,12 +1342,13 @@ private enum StudioTrack: Hashable, Identifiable {
 
     var title: String {
         switch self {
-        case .text: "Text"
-        case .overlay: "Images and Effects"
-        case .clips: "Clips"
-        case .zooms: "Zooms"
-        case .layouts: "Camera Layouts"
-        case .audio(let lane): lane == 0 ? "Audio" : "Audio \(lane + 1)"
+        case .text: String(localized: "Text")
+        case .overlay: String(localized: "Images and Effects")
+        case .clips: String(localized: "Clips")
+        case .zooms: String(localized: "Zooms")
+        case .layouts: String(localized: "Camera Layouts")
+        case .audio(let lane):
+            lane == 0 ? String(localized: "Audio") : String(localized: "Audio \(lane + 1)")
         }
     }
 }
@@ -1538,7 +1539,7 @@ private struct StudioBladeButton: View {
         }
         GlassIconButton(
             systemImage: "scissors",
-            help: (audioClip != nil ? "Split Audio at Playhead (⌘B)" : "Split Clip at Playhead (⌘B)")
+            help: (audioClip != nil ? String(localized: "Split Audio at Playhead (⌘B)") : String(localized: "Split Clip at Playhead (⌘B)"))
                 + ". ⇧⌘B splits the video and every audio clip."
         ) {
             model.blade(at: model.currentTime)
@@ -2214,9 +2215,9 @@ private struct StudioZoomLane: View {
 private extension ZoomAnchorMode {
     var laneTitle: String {
         switch self {
-        case .pointerAnchor: "Pointer"
-        case .smartAnchor: "Smart"
-        case .pinnedAnchor: "Fixed"
+        case .pointerAnchor: String(localized: "Pointer")
+        case .smartAnchor: String(localized: "Smart")
+        case .pinnedAnchor: String(localized: "Fixed")
         }
     }
 }
@@ -2337,7 +2338,7 @@ private struct StudioLayoutLane: View {
                         set: { _ in
                             var updated = cue
                             updated.layout = cue.layout.adopting(preset)
-                            model.updateLayoutCue(updated, actionName: "Change Layout")
+                            model.updateLayoutCue(updated, actionName: String(localized: "Change Layout"))
                         }
                     )
                 )
@@ -2418,7 +2419,7 @@ private struct StudioTextLane: View {
                     StudioOverlayBlockContent(
                         style: .text,
                         systemImage: StudioStackedItem.systemImage,
-                        title: "\(stack.memberIDs.count) Texts",
+                        title: String(localized: "\(stack.memberIDs.count) Texts"),
                         length: block.editorLength,
                         state: state
                     )
@@ -2560,8 +2561,8 @@ private struct StudioRedactionLane: View {
                 edit: apply,
                 end: { kind in
                     let verb = kind == .move ? "Move" : "Resize"
-                    model.endImageEdit(actionName: "\(verb) Image")
-                    model.endRedactionEdit(actionName: "\(verb) Pixelate")
+                    model.endImageEdit(actionName: String(localized: "\(verb) Image"))
+                    model.endRedactionEdit(actionName: String(localized: "\(verb) Pixelate"))
                 }
             ),
             content: { block, state in
@@ -2649,7 +2650,7 @@ private struct StudioRedactionLane: View {
                         set: { _ in
                             var edited = redaction
                             edited.style = style
-                            model.updateRedaction(edited, actionName: "Change Pixelate Style")
+                            model.updateRedaction(edited, actionName: String(localized: "Change Pixelate Style"))
                         }
                     ))
                 }
@@ -2966,7 +2967,7 @@ private struct StudioAudioLane: View {
                 } else {
                     edited.fadeOut = min(max(clip.fadeOut - seconds, 0), limit)
                 }
-                model.editAudioClip(edited, actionName: "Change Audio Fade")
+                model.editAudioClip(edited, actionName: String(localized: "Change Audio Fade"))
             }
     }
 

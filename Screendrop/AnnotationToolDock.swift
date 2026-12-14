@@ -42,7 +42,7 @@ struct AnnotationToolDock: View {
                     AnnotationDockButton(
                         systemImage: tool.systemImage,
                         title: tool.title,
-                        help: tool.shortcutKey.map { "\(tool.helpText) (\($0))" } ?? tool.helpText,
+                        help: tool.shortcutKey.map { String(localized: "\(tool.helpText) (\($0))") } ?? tool.helpText,
                         accessibilityHint: tool.helpText,
                         isSelected: model.selectedTool == tool
                     ) {
@@ -58,8 +58,8 @@ struct AnnotationToolDock: View {
 
             AnnotationDockButton(
                 systemImage: "crop",
-                title: "Crop",
-                help: "Crop the screenshot (C)"
+                title: String(localized: "Crop"),
+                help: String(localized: "Crop the screenshot (C)")
             ) {
                 onEditorAction()
                 onCrop()

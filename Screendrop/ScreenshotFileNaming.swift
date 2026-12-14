@@ -21,10 +21,10 @@ enum ScreenshotFileNaming {
     }
 
     static let tokens: [Token] = [
-        Token(placeholder: "{date}", title: "Date"),
-        Token(placeholder: "{time}", title: "Time"),
-        Token(placeholder: "{app}", title: "App"),
-        Token(placeholder: "{window}", title: "Window Title"),
+        Token(placeholder: String(localized: "{date}"), title: String(localized: "Date")),
+        Token(placeholder: String(localized: "{time}"), title: String(localized: "Time")),
+        Token(placeholder: String(localized: "{app}"), title: String(localized: "App")),
+        Token(placeholder: String(localized: "{window}"), title: String(localized: "Window Title")),
     ]
 
     /// A temporary name, independent of the template: the file is renamed

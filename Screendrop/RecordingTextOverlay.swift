@@ -67,12 +67,12 @@ nonisolated enum RecordingTextFont: String, Codable, CaseIterable, Identifiable,
 
     var title: String {
         switch self {
-        case .sans: "Sans"
-        case .rounded: "Rounded"
-        case .serif: "Serif"
-        case .mono: "Mono"
-        case .condensed: "Condensed"
-        case .marker: "Marker"
+        case .sans: String(localized: "Sans")
+        case .rounded: String(localized: "Rounded")
+        case .serif: String(localized: "Serif")
+        case .mono: String(localized: "Mono")
+        case .condensed: String(localized: "Condensed")
+        case .marker: String(localized: "Marker")
         }
     }
 
@@ -123,17 +123,17 @@ nonisolated struct RecordingTextAnimation: Codable, Equatable, Hashable, Sendabl
 
         var title: String {
             switch self {
-            case .none: "Appear"
-            case .fade: "Fade"
-            case .slideUp: "Slide Up"
-            case .slideDown: "Slide Down"
-            case .slideLeft: "Slide Left"
-            case .slideRight: "Slide Right"
-            case .maskUp: "Mask Up"
-            case .maskDown: "Mask Down"
-            case .grow: "Grow"
-            case .shrink: "Shrink"
-            case .blur: "Blur"
+            case .none: String(localized: "Appear")
+            case .fade: String(localized: "Fade")
+            case .slideUp: String(localized: "Slide Up")
+            case .slideDown: String(localized: "Slide Down")
+            case .slideLeft: String(localized: "Slide Left")
+            case .slideRight: String(localized: "Slide Right")
+            case .maskUp: String(localized: "Mask Up")
+            case .maskDown: String(localized: "Mask Down")
+            case .grow: String(localized: "Grow")
+            case .shrink: String(localized: "Shrink")
+            case .blur: String(localized: "Blur")
             }
         }
     }
@@ -148,9 +148,9 @@ nonisolated struct RecordingTextAnimation: Codable, Equatable, Hashable, Sendabl
 
         var title: String {
             switch self {
-            case .all: "All"
-            case .words: "Words"
-            case .letters: "Letters"
+            case .all: String(localized: "All")
+            case .words: String(localized: "Words")
+            case .letters: String(localized: "Letters")
             }
         }
     }
@@ -165,10 +165,10 @@ nonisolated struct RecordingTextAnimation: Codable, Equatable, Hashable, Sendabl
 
         var title: String {
             switch self {
-            case .forward: "Forward"
-            case .backward: "Backward"
-            case .center: "Center"
-            case .random: "Random"
+            case .forward: String(localized: "Forward")
+            case .backward: String(localized: "Backward")
+            case .center: String(localized: "Center")
+            case .random: String(localized: "Random")
             }
         }
     }
@@ -183,10 +183,10 @@ nonisolated struct RecordingTextAnimation: Codable, Equatable, Hashable, Sendabl
 
         var title: String {
             switch self {
-            case .linear: "Linear"
-            case .out: "Ease Out"
-            case .inOut: "Ease In Out"
-            case .spring: "Spring"
+            case .linear: String(localized: "Linear")
+            case .out: String(localized: "Ease Out")
+            case .inOut: String(localized: "Ease In Out")
+            case .spring: String(localized: "Spring")
             }
         }
     }

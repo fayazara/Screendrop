@@ -21,18 +21,18 @@ struct MCPSettingsPane: View {
 
         var title: String {
             switch self {
-            case .claudeCode: "Claude Code"
-            case .codex: "Codex"
-            case .json: "JSON"
+            case .claudeCode: String(localized: "Claude Code")
+            case .codex: String(localized: "Codex")
+            case .json: String(localized: "JSON")
             }
         }
 
         var hint: String {
             switch self {
             case .claudeCode, .codex:
-                "Run this once in Terminal. The agent starts Screendrop in the background when it needs it."
+                String(localized: "Run this once in Terminal. The agent starts Screendrop in the background when it needs it.")
             case .json:
-                "Add this to your MCP client's config. It starts Screendrop in the background when it needs it."
+                String(localized: "Add this to your MCP client's config. It starts Screendrop in the background when it needs it.")
             }
         }
     }
@@ -72,8 +72,8 @@ struct MCPSettingsPane: View {
             Section {
                 Toggle(isOn: $agentServerEnabled) {
                     SettingsControlLabel(
-                        "Enable MCP server",
-                        detail: "Let Claude Code, Codex, and other MCP clients read, edit, and export your recordings. Everything stays on this Mac."
+                        String(localized: "Enable MCP server"),
+                        detail: String(localized: "Let Claude Code, Codex, and other MCP clients read, edit, and export your recordings. Everything stays on this Mac.")
                     )
                 }
                 .onChange(of: agentServerEnabled) { _, _ in

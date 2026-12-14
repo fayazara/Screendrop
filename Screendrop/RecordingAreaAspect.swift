@@ -43,12 +43,12 @@ nonisolated struct RecordingAreaAspect: Equatable, Hashable, Sendable {
     /// What a preset is for, shown under its ratio in the menu.
     var purpose: String? {
         switch (width, height) {
-        case (16, 9): "YouTube, presentations"
-        case (16, 10): "Mac displays"
-        case (4, 3): "Classic"
-        case (1, 1): "Square posts"
-        case (4, 5): "Instagram feed"
-        case (9, 16): "Reels, Shorts, TikTok"
+        case (16, 9): String(localized: "YouTube, presentations")
+        case (16, 10): String(localized: "Mac displays")
+        case (4, 3): String(localized: "Classic")
+        case (1, 1): String(localized: "Square posts")
+        case (4, 5): String(localized: "Instagram feed")
+        case (9, 16): String(localized: "Reels, Shorts, TikTok")
         default: nil
         }
     }

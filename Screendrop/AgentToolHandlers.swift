@@ -42,13 +42,13 @@ enum AgentItemKind: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .zoom: "Zoom"
-        case .text: "Text"
-        case .redaction: "Redaction"
-        case .cameraLayout: "Layout"
-        case .caption: "Caption"
-        case .image: "Image"
-        case .audio: "Audio"
+        case .zoom: String(localized: "Zoom")
+        case .text: String(localized: "Text")
+        case .redaction: String(localized: "Redaction")
+        case .cameraLayout: String(localized: "Layout")
+        case .caption: String(localized: "Caption")
+        case .image: String(localized: "Image")
+        case .audio: String(localized: "Audio")
         }
     }
 
@@ -632,7 +632,7 @@ extension AgentTools {
         exportNotes[key] = nil
         let finish: () async throws -> URL = {
             do {
-                let url = try await waitForExport(state: { model.exportState }, progress: progress, label: "Rendering")
+                let url = try await waitForExport(state: { model.exportState }, progress: progress, label: String(localized: "Rendering"))
                 let saved = try move(url, to: destination)
                 exportNotes[key] = "Saved to \(saved.path)"
                 return saved
@@ -672,7 +672,7 @@ extension AgentTools {
 
         let finish: () async throws -> URL = {
             do {
-                let url = try await waitForExport(state: { model.audioExportState }, progress: progress, label: "Exporting audio")
+                let url = try await waitForExport(state: { model.audioExportState }, progress: progress, label: String(localized: "Exporting audio"))
                 return try move(url, to: destination)
             } catch is CancellationError {
                 model.cancelAudioExport()
