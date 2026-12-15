@@ -24,13 +24,15 @@ struct MotionChecks {
                       cues: [ZoomCue], capture: PointerCaptureFile = PointerCaptureFile(),
                       clips: RecordingClipTimeline = .legacyTrim(start: nil, end: nil, sourceDuration: 10),
                       layoutCues: [RecordingCameraLayoutCue] = [], sourceAspect: CGFloat = 16 / 9,
-                      motionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile) -> RecordingStudioMotionTimeline {
+                      zoomMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile,
+                      layoutMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile) -> RecordingStudioMotionTimeline {
         RecordingStudioMotionTimeline.build(canvasSize: canvas, style: RecordingStudioStyle(), usesUniformPadding: false,
                                         contentAspect: sourceAspect, contentMode: mode, contentCropRect: crop,
                                         showsCamera: camera,
                                         layoutTimeline: .build(defaultLayout: layout, cues: layoutCues, clipTimeline: clips),
                                         cues: cues, capture: capture, clipTimeline: clips,
-                                        motionProfile: motionProfile)
+                                        zoomMotionProfile: zoomMotionProfile,
+                                        layoutMotionProfile: layoutMotionProfile)
     }
     static func edgeFramingChecks() {
         let sourceAspect: CGFloat = 3456 / 2234
@@ -145,7 +147,7 @@ struct MotionChecks {
                             pinnedPoint: CGPoint(x: 0.4, y: 0.5))]
         let snappy = track(canvas: canvas, camera: false, layout: .screenOnly, cues: cues)
         let smooth = track(canvas: canvas, camera: false, layout: .screenOnly, cues: cues,
-                           motionProfile: ViewportTimeline.smoothMotionProfile)
+                           zoomMotionProfile: ViewportTimeline.smoothMotionProfile)
         func mag(_ track: RecordingStudioMotionTimeline, at time: TimeInterval) -> CGFloat {
             track.viewport(at: time)!.magnification
         }
@@ -160,6 +162,20 @@ struct MotionChecks {
         let smoothOut = mag(smooth, at: 6.25)
         check(smoothOut > snappyOut + 0.05, "Smooth zoom returns gradually: smooth \(smoothOut) vs snappy \(snappyOut)")
         near(mag(smooth, at: 7.5), 1, "Smooth zoom comes all the way back out", tolerance: 0.02)
+
+        // The camera-motion choice is independent of zooms: it changes
+        // how fast layout transitions settle without touching zoom
+        // magnification.
+        let layoutCues = [RecordingCameraLayoutCue(start: 5.5, end: 7, layout: .cameraOnly)]
+        let layoutSnappy = track(canvas: canvas, layout: .screenOnly, cues: cues, layoutCues: layoutCues)
+        let layoutSmooth = track(canvas: canvas, layout: .screenOnly, cues: cues, layoutCues: layoutCues,
+                                 layoutMotionProfile: ViewportTimeline.smoothMotionProfile)
+        near(mag(layoutSmooth, at: 2.5), mag(layoutSnappy, at: 2.5),
+             "Camera motion choice does not change zooms", tolerance: 0.001)
+        let snappyCamera = layoutSnappy.layoutFrame(at: 5.75, canvasSize: canvas)!.cameraRect.height
+        let smoothCamera = layoutSmooth.layoutFrame(at: 5.75, canvasSize: canvas)!.cameraRect.height
+        check(abs(snappyCamera - smoothCamera) > 1,
+              "Smooth camera motion settles layouts more slowly: snappy \(snappyCamera) vs smooth \(smoothCamera)")
     }
 
     static func main() {
