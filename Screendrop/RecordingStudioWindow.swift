@@ -627,7 +627,9 @@ private struct StudioCanvasComposition: View {
             // setting is off); the camera, overlays and captions stay in
             // canvas space. This layer is clipped to the canvas the way
             // the exporter clips to its output buffer.
-            let canvasZoom = canvasZoomTransform(layout: layout, state: state)
+            let canvasZoom = model.style.zoomCanvasAsWell
+                ? layout.backdropCanvasZoomTransform(for: state)
+                : .identity
             let zoomedCanvasRect = CGRect(origin: .zero, size: canvasSize).applying(canvasZoom)
 
             ZStack {

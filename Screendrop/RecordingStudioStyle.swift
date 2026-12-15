@@ -838,6 +838,31 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
             ty: zoomed.minY - scale * resting.minY
         )
     }
+
+    /// The backdrop's canvas-zoom transform: `canvasZoomTransform` with
+    /// its translation clamped so the transformed canvas always covers
+    /// the output. Zooming toward a point outside the resting visible
+    /// window (a pinned anchor in a fill-cropped portrait canvas, say)
+    /// can otherwise slide the backdrop plane off one edge, leaving a
+    /// strip with no backdrop on it; there the background simply stops
+    /// glued to the screen plane instead. Identity at rest, and
+    /// identical to `canvasZoomTransform` whenever coverage holds.
+    func backdropCanvasZoomTransform(for viewport: ViewportFrame) -> CGAffineTransform {
+        Self.clampedBackdropTransform(canvasZoomTransform(for: viewport), canvasSize: canvasSize)
+    }
+
+    static func clampedBackdropTransform(
+        _ transform: CGAffineTransform, canvasSize: CGSize
+    ) -> CGAffineTransform {
+        let scale = transform.a
+        guard scale >= 1, scale.isFinite, transform.tx.isFinite, transform.ty.isFinite else {
+            return transform
+        }
+        var clamped = transform
+        clamped.tx = min(max(transform.tx, canvasSize.width - scale * canvasSize.width), 0)
+        clamped.ty = min(max(transform.ty, canvasSize.height - scale * canvasSize.height), 0)
+        return clamped
+    }
 }
 
 /// Maps the existing zoom camera into a manually selected source crop. The
