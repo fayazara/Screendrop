@@ -130,6 +130,15 @@ struct MotionChecks {
                         let card = layout.cardRect.applying(t)
                         near(card.width, layout.cardRect.width * CGFloat(mag), "Canvas zoom scales the card with the screen", tolerance: 0.01)
                         near(card.height, layout.cardRect.height * CGFloat(mag), "Canvas zoom scales the card with the screen", tolerance: 0.01)
+                        // The backdrop transform must keep covering the
+                        // output for every anchor, or a corner would lose
+                        // the backdrop; the clamp guarantees it.
+                        let zoomedCanvas = CGRect(origin: .zero, size: canvas)
+                            .applying(layout.backdropCanvasZoomTransform(for: viewport))
+                        check(zoomedCanvas.minX <= 0.01 && zoomedCanvas.minY <= 0.01
+                              && zoomedCanvas.maxX >= canvas.width - 0.01
+                              && zoomedCanvas.maxY >= canvas.height - 0.01,
+                              "Canvas zoom keeps the backdrop covering the canvas: \(zoomedCanvas) in \(canvas)")
                     }
                 }
             }
