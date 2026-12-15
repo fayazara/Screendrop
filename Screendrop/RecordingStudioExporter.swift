@@ -1315,7 +1315,19 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         let screenOpacity = layout.screenOpacity
         let canvasTransform = canvasZoomTransform(layout: layout, at: editorTime)
         if !reusedScreen, !renderedWithMetal {
-            if let resources {
+            if let resources,
+               RecordingStudioLayout.clampedBackdropTransform(canvasTransform, canvasSize: canvasSize)
+                   != canvasTransform {
+                // The backdrop's baked shadow sits at the resting card.
+                // When the coverage clamp moves the backdrop image
+                // differently from the exact card transform, drawing
+                // that image would detach the shadow from the card:
+                // use the plain backdrop (clamped, inside drawBackdrop)
+                // and cast the shadow separately with the exact
+                // transform, like the morph path does.
+                drawBackdrop(plainBackdrop, in: context, canvasTransform: canvasTransform)
+                drawCardShadow(for: layout, in: context, canvasTransform: canvasTransform)
+            } else if let resources {
                 drawBackdrop(resources.backdrop, in: context, canvasTransform: canvasTransform)
             } else {
                 // Inside a morph the card moves, so its shadow does too.
