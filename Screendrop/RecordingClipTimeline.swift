@@ -353,6 +353,65 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
         return RecordingClipTimeline(segments: next)
     }
 
+    /// Puts a source range back into the edit: the reverse of
+    /// `removingSourceRanges`. Parts already playing are left alone. A part
+    /// that touches a clip grows that clip; when it closes the gap between
+    /// two clips that play one after the other with the same speed and
+    /// sound, they become one clip again, so cutting and restoring a passage
+    /// returns the timeline it started from. A part touching nothing becomes
+    /// a clip of its own, after the last clip that ends before it.
+    func restoringSourceRange(_ range: ClosedRange<TimeInterval>) -> RecordingClipTimeline {
+        guard range.lowerBound.isFinite, range.upperBound.isFinite,
+              range.upperBound > range.lowerBound else { return self }
+        let tolerance = 0.0005
+
+        var missing = [range]
+        for segment in segments {
+            missing = missing.flatMap { piece -> [ClosedRange<TimeInterval>] in
+                guard segment.sourceEnd > piece.lowerBound, segment.sourceStart < piece.upperBound else {
+                    return [piece]
+                }
+                var pieces: [ClosedRange<TimeInterval>] = []
+                if segment.sourceStart > piece.lowerBound {
+                    pieces.append(piece.lowerBound...segment.sourceStart)
+                }
+                if segment.sourceEnd < piece.upperBound {
+                    pieces.append(segment.sourceEnd...piece.upperBound)
+                }
+                return pieces
+            }
+        }
+
+        var next = segments
+        for piece in missing where piece.upperBound - piece.lowerBound > tolerance {
+            let before = next.firstIndex { abs($0.sourceEnd - piece.lowerBound) < tolerance }
+            let after = next.firstIndex { abs($0.sourceStart - piece.upperBound) < tolerance }
+            if let before {
+                next[before].sourceEnd = piece.upperBound
+                if let after, after == before + 1, Self.soundsAlike(next[before], next[after]) {
+                    next[before].sourceEnd = next[after].sourceEnd
+                    next.remove(at: after)
+                }
+            } else if let after {
+                next[after].sourceStart = piece.lowerBound
+            } else {
+                let anchor = next.indices
+                    .filter { next[$0].sourceEnd <= piece.lowerBound }
+                    .max { next[$0].sourceEnd < next[$1].sourceEnd }
+                let restored = (anchor.map { next[$0] } ?? next.first)?
+                    .covering(piece.lowerBound, piece.upperBound, id: UUID())
+                    ?? RecordingClipSegment(sourceStart: piece.lowerBound, sourceEnd: piece.upperBound)
+                next.insert(restored, at: anchor.map { $0 + 1 } ?? 0)
+            }
+        }
+        return RecordingClipTimeline(segments: next)
+    }
+
+    /// Two clips that would play as one: same speed, level and mute.
+    private static func soundsAlike(_ a: RecordingClipSegment, _ b: RecordingClipSegment) -> Bool {
+        a.speed == b.speed && a.volume == b.volume && a.isMuted == b.isMuted
+    }
+
     /// Overlapping/touching ranges collapsed into disjoint sorted ranges;
     /// empty and non-finite ranges are dropped.
     static func mergedRanges(_ ranges: [ClosedRange<TimeInterval>]) -> [ClosedRange<TimeInterval>] {

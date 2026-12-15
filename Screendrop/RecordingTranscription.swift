@@ -336,7 +336,9 @@ nonisolated enum RecordingTranscriptionService {
     private static let cueGapThreshold: TimeInterval = 0.9
     private static let minimumCueDuration: TimeInterval = 0.8
 
-    static func transcribe(screenMovieURL: URL) async throws -> RecordingTranscript {
+    /// `vocabulary` is words to expect, like product names; the analyzer
+    /// leans toward them where the audio is ambiguous.
+    static func transcribe(screenMovieURL: URL, vocabulary: [String] = []) async throws -> RecordingTranscript {
         let narrationURL = try await extractNarrationAudio(from: screenMovieURL)
         defer { try? FileManager.default.removeItem(at: narrationURL) }
 
@@ -353,6 +355,11 @@ nonisolated enum RecordingTranscriptionService {
 
         let audioFile = try AVAudioFile(forReading: narrationURL)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
+        if !vocabulary.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = vocabulary
+            try await analyzer.setContext(context)
+        }
 
         // Result collection must be consuming before audio is fed in, or the
         // analyzer's early results are dropped on the floor.

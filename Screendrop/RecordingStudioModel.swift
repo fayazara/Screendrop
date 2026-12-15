@@ -67,6 +67,7 @@ final class RecordingStudioModel {
         didSet {
             memo.removableFillerWordCount = nil
             memo.trimmableSilenceCount = nil
+            memo.transcriptSuggestions = nil
         }
     }
     private(set) var duration: TimeInterval = 0
@@ -82,10 +83,10 @@ final class RecordingStudioModel {
     let screenPlayer = AVPlayer()
     let cameraPlayer = AVPlayer()
 
-    var style = RecordingStudioStyle(background: RecordingStudioDefaults.background) {
+    var style = RecordingStudioDefaults.style {
         didSet {
-            if isLoaded, oldValue.background != style.background {
-                RecordingStudioDefaults.background = style.background
+            if remembersChoices, oldValue != style {
+                RecordingStudioDefaults.style = style
             }
             if oldValue.camera.isVisible != style.camera.isVisible {
                 updateCameraMatteCache()
@@ -129,6 +130,9 @@ final class RecordingStudioModel {
     var appliedStylePresetID: RecordingStudioStylePreset.ID?
     var zoomEnabled = true {
         didSet {
+            if remembersChoices, oldValue != zoomEnabled {
+                RecordingStudioDefaults.zoomEnabled = zoomEnabled
+            }
             scheduleProjectSave()
             rebuildPreviewReframe()
         }
@@ -139,7 +143,18 @@ final class RecordingStudioModel {
     /// Studio-side input feedback: both are reconstructed from the sidecar,
     /// so they can be toggled after the fact without touching the footage.
     var showsClickEffects = true {
-        didSet { scheduleProjectSave() }
+        didSet {
+            if remembersChoices, oldValue != showsClickEffects {
+                RecordingStudioDefaults.showsClickEffects = showsClickEffects
+            }
+            scheduleProjectSave()
+        }
+    }
+    /// Whether a change is the user's own, so the next new recording starts
+    /// from it. Opening a project or an agent's edit doesn't count, and bare
+    /// movies keep their plain look to themselves.
+    private var remembersChoices: Bool {
+        isLoaded && !isApplyingDocument && session != nil
     }
     var showsKeystrokes = true {
         didSet { scheduleProjectSave() }
@@ -236,7 +251,14 @@ final class RecordingStudioModel {
         didSet {
             memo.removableFillerWordCount = nil
             memo.trimmableSilenceCount = nil
+            memo.transcriptSuggestions = nil
+            memo.transcriptWordSpans = nil
         }
+    }
+    /// Suggestions skipped in the Script pane, by id. Kept for the session:
+    /// a fresh transcription starts the review over.
+    private(set) var dismissedSuggestionIDs: Set<String> = [] {
+        didSet { memo.transcriptSuggestions = nil }
     }
     /// Word-timing lookup for karaoke captions; rebuilt with the cues.
     private(set) var karaokeTimeline = KaraokeTimeline.empty
@@ -572,6 +594,8 @@ final class RecordingStudioModel {
         var visibleRecordedPressTimes: [TimeInterval]?
         var removableFillerWordCount: Int?
         var trimmableSilenceCount: Int?
+        var transcriptSuggestions: [TranscriptSuggestion]?
+        var transcriptWordSpans: [TranscriptWordSpan]?
         var zoomTimelineBlocks: [RecordingZoomTimelineBlock]?
         var cameraLayoutTimelineBlocks: [RecordingCameraLayoutTimelineBlock]?
     }
@@ -696,7 +720,8 @@ final class RecordingStudioModel {
         let document = session?.effectiveEditDocument()
         // Sessions recorded before the toggle moved into Studio stored the
         // choice in the manifest; honor it as the default.
-        showsClickEffects = manifest?.pressEffectsEnabled ?? true
+        showsClickEffects = RecordingStudioDefaults.showsClickEffects
+            ?? manifest?.pressEffectsEnabled ?? true
         // A brand new recording has no project yet, so it also starts from
         // the remembered export choice.
         exportSettings = RecordingExportPreferences.lastSettings
@@ -715,10 +740,13 @@ final class RecordingStudioModel {
             zoomEnabled = false
         } else {
             zoomCues = ZoomCueSynthesizer.cues(from: pointerCapture, duration: sourceDuration)
-            if let defaultPreset = RecordingStudioStylePresetStore.shared.activePreset {
-                style = defaultPreset.value
-                appliedStylePresetID = defaultPreset.id
-            }
+            // A new recording starts from the last look set in any recording.
+            var remembered = RecordingStudioDefaults.style
+            remembered.camera.isVisible = hasCameraVideo
+            style = remembered
+            appliedStylePresetID = RecordingStudioStylePresetStore.shared.presets
+                .first { $0.matches(remembered) }?.id
+            zoomEnabled = RecordingStudioDefaults.zoomEnabled
         }
 
         if let storedClips = document?.clips, !storedClips.isEmpty {
@@ -3596,15 +3624,22 @@ final class RecordingStudioModel {
         return karaokeTimeline.line(at: clipTimeline.sourceTime(at: time))
     }
 
-    func transcribe() {
+    /// `automatic` is the transcription Studio starts on its own as a
+    /// recording opens: it leaves the captions off, since nobody asked for
+    /// them, and doesn't count as an edit to a project that had none.
+    func transcribe(automatic: Bool = false) {
         guard !transcriptionState.isTranscribing, isLoaded else { return }
         transcriptionState = .transcribing
         let movieURL = screenURL
+        let vocabulary = ScreendropPreferences.transcriptionVocabulary
         transcriptionTask = Task { [weak self] in
             do {
-                let transcript = try await RecordingTranscriptionService.transcribe(screenMovieURL: movieURL)
+                let transcript = try await RecordingTranscriptionService.transcribe(
+                    screenMovieURL: movieURL,
+                    vocabulary: vocabulary
+                )
                 guard !Task.isCancelled else { return }
-                self?.applyTranscription(transcript)
+                self?.applyTranscription(transcript, automatic: automatic)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.transcriptionState = .failed(error.localizedDescription)
@@ -3612,16 +3647,42 @@ final class RecordingStudioModel {
         }
     }
 
-    private func applyTranscription(_ transcript: RecordingTranscript) {
+    /// Starts a transcription when the setting is on and a narrated
+    /// recording has none yet. Called by the Studio window once it has
+    /// loaded, so agent sessions without a window never start one.
+    func transcribeAutomaticallyIfNeeded() {
+        guard ScreendropPreferences.studioAutoTranscribe, isLoaded, canTranscribe,
+              !hasSubtitles, !transcriptionState.isTranscribing else { return }
+        if case .failed = transcriptionState { return }
+        transcribe(automatic: true)
+    }
+
+    private func applyTranscription(_ transcript: RecordingTranscript, automatic: Bool = false) {
+        let wasClean = !hasUnsavedChanges && lastSavedDocument != nil
         subtitleCues = transcript.cues
         subtitleTimeline = SubtitleTimeline(cues: transcript.cues)
         transcriptWords = transcript.words
         karaokeTimeline = KaraokeTimeline(cues: transcript.cues, words: transcript.words)
-        showsSubtitles = true
+        dismissedSuggestionIDs = []
+        // An automatic one only ever lands on a recording with no captions,
+        // and leaves them off until they're switched on.
+        showsSubtitles = !automatic
         transcriptionState = .idle
         updateActiveTranscriptWord()
+        if automatic, wasClean, let session {
+            // The transcript is derived from the footage, not an edit: a
+            // saved project takes it in place instead of turning dirty.
+            projectSaveTask?.cancel()
+            let document = currentDocument()
+            if (try? session.writeEditDocument(document)) != nil {
+                lastSavedDocument = document
+                hasUnsavedChanges = false
+                return
+            }
+        }
         scheduleProjectSave()
     }
+
 
     func removeTranscription() {
         // A transcription still running would otherwise land afterwards and
@@ -3733,6 +3794,212 @@ final class RecordingStudioModel {
             TranscriptEditPlanner.silenceCutRanges(in: transcriptWords, sourceDuration: sourceDuration),
             actionName: "Trim Silences"
         )
+    }
+
+    // MARK: Suggestions
+
+    /// Fillers, long pauses and retakes whose footage is still in the edit
+    /// and that haven't been skipped, in transcript order.
+    var transcriptSuggestions: [TranscriptSuggestion] {
+        let words = transcriptWords
+        let timeline = clipTimeline
+        let duration = sourceDuration
+        let dismissed = dismissedSuggestionIDs
+        if let cached = memo.transcriptSuggestions { return cached }
+        let suggestions = TranscriptEditPlanner.suggestions(in: words, sourceDuration: duration).filter { suggestion in
+            guard !dismissed.contains(suggestion.id) else { return false }
+            if let range = suggestion.words {
+                // Something it would cut still plays.
+                return range.contains { timeline.editorTime(forSourceTime: words[$0].midpoint) != nil }
+            }
+            return !timeline.slices(overlapping: suggestion.cut.lowerBound, sourceEnd: suggestion.cut.upperBound).isEmpty
+        }
+        memo.transcriptSuggestions = suggestions
+        return suggestions
+    }
+
+    /// Cuts every given suggestion in one undo step.
+    func acceptSuggestions(_ suggestions: [TranscriptSuggestion]) {
+        guard !suggestions.isEmpty else { return }
+        let name: String
+        if suggestions.count == 1, let only = suggestions.first {
+            name = "Cut \(only.kind.title)"
+        } else {
+            name = "Cut Suggestions"
+        }
+        cutSourceRanges(suggestions.map(\.cut), actionName: name)
+    }
+
+    func dismissSuggestion(_ suggestion: TranscriptSuggestion) {
+        dismissedSuggestionIDs.insert(suggestion.id)
+    }
+
+    /// Plays the moment around a suggestion, from a beat before it, so it can
+    /// be judged by ear.
+    func previewSuggestion(_ suggestion: TranscriptSuggestion) {
+        let start = clipTimeline.editorSpan(
+            overlapping: suggestion.cut.lowerBound,
+            sourceEnd: suggestion.cut.upperBound
+        )?.lowerBound
+        guard let start else { return }
+        pause()
+        seek(to: max(0, start - 1.5))
+        play()
+    }
+
+    // MARK: Restoring and correcting words
+
+    /// Puts cut words back into the video, with the pause around them they
+    /// were cut with, and their text back into the captions.
+    func restoreTranscriptWords(in range: ClosedRange<Int>) {
+        guard let restored = TranscriptEditPlanner.cutRange(
+            forWordsAt: range,
+            in: transcriptWords,
+            sourceDuration: sourceDuration
+        ) else { return }
+        let next = clipTimeline.restoringSourceRange(restored).normalized(to: sourceDuration)
+        guard next != clipTimeline else { return }
+        let actionName = range.count == 1 ? "Restore Word" : "Restore Words"
+        let updatedCues = Self.rebuildingCueTexts(
+            subtitleCues,
+            words: transcriptWords,
+            cutRanges: [restored],
+            surviving: next
+        )
+        if updatedCues != subtitleCues {
+            applySubtitleCues(updatedCues, actionName: actionName)
+        }
+        let playhead = next.editorTime(forSourceTime: transcriptWords[range.lowerBound].start)
+            ?? min(currentTime, next.duration)
+        applyClipTimeline(next, selectedID: selectedClipID, playheadTime: playhead, actionName: actionName)
+    }
+
+    /// Corrects what a word says; its timing stays. The captions it's in
+    /// are rewritten to match. Spacing the transcriber glued to the word is
+    /// kept, so the transcript still reads back as it was spoken.
+    func correctTranscriptWord(at index: Int, to text: String) {
+        guard transcriptWords.indices.contains(index) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != transcriptWords[index].displayText else { return }
+        var words = transcriptWords
+        words[index].text = Self.respacing(trimmed, like: words[index].text)
+        applyTranscriptWords(words, touching: [index...index], actionName: "Correct Word")
+    }
+
+    /// Replaces every whole-word match of `query` and returns how many
+    /// changed. A phrase becomes one word spanning the phrase's time, so
+    /// "Cloud flare" can become "Cloudflare".
+    @discardableResult
+    func replaceInTranscript(_ query: String, with replacement: String) -> Int {
+        let trimmed = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        let matches = TranscriptSearch.wholeWordMatches(of: query, in: transcriptWords)
+        guard !matches.isEmpty else { return 0 }
+
+        var words = transcriptWords
+        // From the end, so earlier indices stay valid as phrases collapse.
+        for match in matches.reversed() {
+            let first = words[match.lowerBound]
+            let last = words[match.upperBound]
+            // The phrase's trailing punctuation and spacing come from its
+            // last word, its leading spacing from its first.
+            let trailingPunctuation = String(last.displayText.reversed().prefix { $0.isPunctuation }.reversed())
+            let body = trimmed.last?.isPunctuation == true ? trimmed : trimmed + trailingPunctuation
+            var merged = first
+            merged.text = Self.leading(of: first.text) + body + Self.trailing(of: last.text)
+            merged.end = last.end
+            words.replaceSubrange(match, with: [merged])
+        }
+        let changedTimes = matches.map {
+            transcriptWords[$0.lowerBound].start...transcriptWords[$0.upperBound].end
+        }
+        applyTranscriptWords(words, touchingTimes: changedTimes, actionName: "Replace All")
+        return matches.count
+    }
+
+    private func applyTranscriptWords(
+        _ words: [RecordingTranscriptWord],
+        touching ranges: [ClosedRange<Int>],
+        actionName: String
+    ) {
+        let times = ranges.map { words[$0.lowerBound].start...words[$0.upperBound].end }
+        applyTranscriptWords(words, touchingTimes: times, actionName: actionName)
+    }
+
+    /// Swaps in new words, rewriting the captions over `times`, as one undo
+    /// step that puts both back.
+    private func applyTranscriptWords(
+        _ words: [RecordingTranscriptWord],
+        touchingTimes times: [ClosedRange<TimeInterval>],
+        actionName: String
+    ) {
+        guard words != transcriptWords else { return }
+        let previousWords = transcriptWords
+        let previousCues = subtitleCues
+        registerUndo(actionName) { target in
+            target.restoreTranscript(words: previousWords, cues: previousCues, actionName: actionName)
+        }
+        let cues = Self.rebuildingCueTexts(
+            subtitleCues,
+            words: words,
+            cutRanges: times,
+            surviving: clipTimeline
+        )
+        setTranscript(words: words, cues: cues)
+    }
+
+    /// The undo of a word edit, which can itself be redone.
+    private func restoreTranscript(words: [RecordingTranscriptWord], cues: [RecordingSubtitleCue], actionName: String) {
+        let currentWords = transcriptWords
+        let currentCues = subtitleCues
+        registerUndo(actionName) { target in
+            target.restoreTranscript(words: currentWords, cues: currentCues, actionName: actionName)
+        }
+        setTranscript(words: words, cues: cues)
+    }
+
+    private func setTranscript(words: [RecordingTranscriptWord], cues: [RecordingSubtitleCue]) {
+        transcriptWords = words
+        subtitleCues = cues
+        subtitleTimeline = SubtitleTimeline(cues: cues)
+        karaokeTimeline = KaraokeTimeline(cues: cues, words: words)
+        updateActiveTranscriptWord()
+        scheduleProjectSave()
+    }
+
+    private static func leading(of text: String) -> String {
+        String(text.prefix { $0.isWhitespace })
+    }
+
+    private static func trailing(of text: String) -> String {
+        String(text.reversed().prefix { $0.isWhitespace }.reversed())
+    }
+
+    /// `text` with the whitespace `original` had before and after it.
+    private static func respacing(_ text: String, like original: String) -> String {
+        leading(of: original) + text + trailing(of: original)
+    }
+
+    // MARK: Words on the timeline
+
+    /// Each word still in the edit, where it plays on the edited clock.
+    /// Memoized: the timeline's word lane reads it on every redraw.
+    var transcriptWordSpans: [TranscriptWordSpan] {
+        let words = transcriptWords
+        let timeline = clipTimeline
+        if let cached = memo.transcriptWordSpans { return cached }
+        var spans: [TranscriptWordSpan] = []
+        spans.reserveCapacity(words.count)
+        for (index, word) in words.enumerated() {
+            guard let start = timeline.editorTime(forSourceTime: word.start)
+                    ?? timeline.editorTime(forSourceTime: word.midpoint),
+                  let end = timeline.editorTime(forSourceTime: word.end)
+                    ?? timeline.editorTime(forSourceTime: word.midpoint),
+                  end >= start else { continue }
+            spans.append(TranscriptWordSpan(index: index, editorStart: start, editorEnd: end, text: word.displayText))
+        }
+        memo.transcriptWordSpans = spans
+        return spans
     }
 
     /// The shared transcript-cut path: removes source ranges from the clip

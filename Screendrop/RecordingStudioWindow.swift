@@ -46,6 +46,7 @@ struct RecordingStudioWindow: View {
             }
             if model === newModel, newModel.isLoaded {
                 CaptureShelf.shared.dismissVideo(for: newModel.sessionURL)
+                newModel.transcribeAutomaticallyIfNeeded()
             }
         }
         .onDisappear {
@@ -59,6 +60,7 @@ private struct RecordingStudioContent: View {
     @Bindable var model: RecordingStudioModel
     @State private var isInspectorPresented = true
     @State private var closeGuard = EditorCloseGuard()
+    @AppStorage(StudioScriptPaneMetrics.openKey) private var isScriptOpen = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,7 +72,21 @@ private struct RecordingStudioContent: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                stage
+                HStack(spacing: 0) {
+                    StudioScriptPaneReveal(progress: showsScript ? 1 : 0) {
+                        StudioScriptPane(model: model) {
+                            withAnimation(.panelIfAllowed) { isScriptOpen = false }
+                        }
+                        .frame(width: StudioScriptPaneMetrics.width)
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(Palette.hairline)
+                                .frame(width: 1)
+                        }
+                    }
+                    stage
+                }
+                .motion(.panel, value: showsScript)
                 StudioTimelineDock(model: model)
             }
         }
@@ -81,6 +97,17 @@ private struct RecordingStudioContent: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if hasScript {
+                    Button {
+                        withAnimation(.panelIfAllowed) { isScriptOpen.toggle() }
+                    } label: {
+                        Label("Script", systemImage: "text.quote")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+                    .help(isScriptOpen ? "Hide the Script (⌥⌘T)" : "Read and edit the video by its transcript (⌥⌘T)")
+                }
+
                 Button {
                     withAnimation(.canvasMoveIfAllowed) {
                         model.beginVideoCrop()
@@ -188,6 +215,15 @@ private struct RecordingStudioContent: View {
             }
             .motion(.canvasMove, value: model.isCroppingVideo)
             .motion(.panel, value: isInspectorPresented)
+    }
+
+    /// A recording with narration to transcribe, or a transcript already.
+    private var hasScript: Bool {
+        model.isLoaded && (model.canTranscribe || model.hasSubtitles)
+    }
+
+    private var showsScript: Bool {
+        isScriptOpen && hasScript
     }
 
     private var floatsChrome: Bool {
@@ -1520,6 +1556,29 @@ private struct StudioBackgroundView: View {
             } else {
                 Color(white: 0.04)
             }
+        }
+    }
+}
+
+/// The Script pane opening from the window's leading edge. Its width is laid
+/// out afresh on every frame of the animation rather than interpolated at
+/// render time: the preview's player is an AppKit layer, which SwiftUI would
+/// otherwise move straight to its final frame while the canvas around it is
+/// still on its way, leaving a dark band beside the video for a moment.
+private struct StudioScriptPaneReveal<Pane: View>: View, Animatable {
+    var progress: CGFloat
+    @ViewBuilder let pane: () -> Pane
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        if progress > 0.001 {
+            pane()
+                .frame(width: StudioScriptPaneMetrics.width * progress, alignment: .trailing)
+                .clipped()
         }
     }
 }

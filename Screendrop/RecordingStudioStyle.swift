@@ -530,39 +530,52 @@ struct RecordingStudioStyle: Equatable {
 }
 
 /// Cross-video defaults for Studio choices that should follow the user from
-/// one recording to the next. Per-recording project files still win whenever
-/// a video has already been edited.
+/// one recording to the next: the last look and toggles set in any recording
+/// are where the next new recording starts. Per-recording project files
+/// still win whenever a video has already been edited.
 enum RecordingStudioDefaults {
-    private static let backgroundKey = "recordingStudio.lastUsedBackground.v1"
+    private static let styleKey = "recordingStudio.lastUsedStyle.v1"
+    /// The background-only memory that came before the whole look was kept.
+    /// Still read so an upgrade keeps the remembered background.
+    private static let legacyBackgroundKey = "recordingStudio.lastUsedBackground.v1"
+    private static let zoomEnabledKey = "recordingStudio.lastUsedZoomEnabled.v1"
+    private static let showsClickEffectsKey = "recordingStudio.lastUsedShowsClickEffects.v1"
 
-    static var background: AnnotationBackgroundStyle {
+    /// The look a new recording opens with. The camera always starts shown;
+    /// whether a recording has one is up to the recording.
+    static var style: RecordingStudioStyle {
         get {
-            guard let data = UserDefaults.standard.data(forKey: backgroundKey),
-                  let stored = try? JSONDecoder().decode(StoredBackgroundStyle.self, from: data) else {
-                return RecordingStudioStyle.defaultBackground
+            var style: RecordingStudioStyle
+            if let data = UserDefaults.standard.data(forKey: styleKey),
+               let stored = try? JSONDecoder().decode(StoredRecordingStudioStyle.self, from: data) {
+                style = stored.value
+            } else if let data = UserDefaults.standard.data(forKey: legacyBackgroundKey),
+                      let stored = try? JSONDecoder().decode(StoredBackgroundStyle.self, from: data) {
+                style = RecordingStudioStyle(background: backgroundStyle(from: stored))
+            } else {
+                style = RecordingStudioStyle()
             }
-            return backgroundStyle(from: stored)
+            if style.hasMissingCustomWallpaper {
+                style.background = RecordingStudioStyle.defaultBackground
+            }
+            style.camera.isVisible = true
+            return style
         }
         set {
-            let stored = storedBackgroundStyle(from: newValue)
-            guard let data = try? JSONEncoder().encode(stored) else { return }
-            UserDefaults.standard.set(data, forKey: backgroundKey)
+            guard let data = try? JSONEncoder().encode(StoredRecordingStudioStyle(newValue)) else { return }
+            UserDefaults.standard.set(data, forKey: styleKey)
         }
     }
 
-    private static func storedBackgroundStyle(
-        from style: AnnotationBackgroundStyle
-    ) -> StoredBackgroundStyle {
-        switch style {
-        case .none:
-            .none
-        case .solid(let color):
-            .solid(StoredColor(color))
-        case .gradient(let gradient):
-            .gradient(StoredGradient(gradient))
-        case .customWallpaper(let wallpaper):
-            .customWallpaper(path: wallpaper.url.path)
-        }
+    static var zoomEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: zoomEnabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: zoomEnabledKey) }
+    }
+
+    /// Nil until click effects are first toggled in Studio.
+    static var showsClickEffects: Bool? {
+        get { UserDefaults.standard.object(forKey: showsClickEffectsKey) as? Bool }
+        set { UserDefaults.standard.set(newValue, forKey: showsClickEffectsKey) }
     }
 
     private static func backgroundStyle(

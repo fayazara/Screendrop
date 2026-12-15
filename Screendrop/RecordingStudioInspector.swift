@@ -4,10 +4,10 @@
 //
 //  The Studio inspector is one short list: saved styles, the canvas shape,
 //  the frame around the video, each feature as a section whose switch
-//  folds its few controls away, and the sound. The two things too big to
-//  sit in the list get a page of their own - the captions editor, and a
-//  zoom clicked on the timeline - with a back link to the list. Pages swap
-//  in place with no transition. Export and Share stay pinned below.
+//  folds its few controls away, and the sound. Something selected on the
+//  timeline gets a page of its own, with a back link to the list; the
+//  transcript has the Script pane beside the preview. Pages swap in place
+//  with no transition. Export and Share stay pinned below.
 //
 
 import AppKit
@@ -25,24 +25,10 @@ private extension ZoomAnchorMode {
     }
 }
 
-private enum StudioTranscriptTab: Hashable {
-    case captions
-    case edit
-}
-
-/// A page too big for the list, opened from its section.
-private enum StudioInspectorPage: Hashable {
-    case captions
-
-    var title: String { "Captions" }
-    var systemImage: String { "captions.bubble" }
-}
-
 /// What the inspector is showing, so the scroll position starts over when
 /// it changes.
 private enum StudioInspectorContent: Hashable {
     case look
-    case page(StudioInspectorPage)
     case zoom(UUID)
     case layout(UUID)
     case text(UUID)
@@ -55,9 +41,7 @@ struct StudioInspector: View {
     @Bindable var model: RecordingStudioModel
     @State private var wallpaperStore = AnnotationWallpaperStore.shared
     @State private var stylePresetStore = RecordingStudioStylePresetStore.shared
-    @State private var transcriptTab: StudioTranscriptTab = .captions
     @State private var isAudioExportOptionsPresented = false
-    @State private var page: StudioInspectorPage?
 
     private enum SectionID: String {
         case frame, camera, zoom, cursor, keystrokes, captions, speedBadge, sounds, audio, clip
@@ -67,6 +51,7 @@ struct StudioInspector: View {
     /// section names; a first run opens only Frame, so the list starts as
     /// one set of controls and a column of summaries.
     @AppStorage("StudioInspectorOpenCards") private var openSectionNames = SectionID.frame.rawValue
+    @AppStorage(StudioScriptPaneMetrics.openKey) private var isScriptPaneOpen = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -75,8 +60,6 @@ struct StudioInspector: View {
                 switch content {
                 case .look:
                     lookPage
-                case .page(let page):
-                    featurePage(page)
                 case .zoom:
                     if let cue = model.selectedCue {
                         selectedZoomPage(for: cue)
@@ -130,13 +113,6 @@ struct StudioInspector: View {
                 }
         }
         .background(sidebarBackground)
-        .onChange(of: availablePages) { _, available in
-            // A page whose feature went away (its only sped-up clip was
-            // reset, say) folds back to the Look.
-            if let page, !available.contains(page) {
-                self.page = nil
-            }
-        }
         .inspectorColumnWidth(
             min: InspectorMetrics.columnMinWidth,
             ideal: InspectorMetrics.columnIdealWidth,
@@ -161,20 +137,11 @@ struct StudioInspector: View {
         if let redaction = model.selectedRedaction { return .redaction(redaction.id) }
         if let image = model.selectedImage { return .image(image.id) }
         if let clip = model.selectedAudioClip { return .audio(clip.id) }
-        if let page, availablePages.contains(page) { return .page(page) }
         return .look
     }
 
     private var hasCaptions: Bool {
         model.canTranscribe || model.hasSubtitles
-    }
-
-    private var availablePages: Set<StudioInspectorPage> {
-        hasCaptions ? [.captions] : []
-    }
-
-    private func open(_ page: StudioInspectorPage) {
-        self.page = page
     }
 
     // MARK: Look
@@ -406,13 +373,13 @@ struct StudioInspector: View {
                 }
             case .idle:
                 if model.hasSubtitles {
-                    InspectorActionButton(
-                        "Edit Captions (\(model.subtitleCues.count))",
-                        systemImage: "text.bubble"
-                    ) {
-                        open(.captions)
+                    VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                        captionControls
+                        InspectorActionButton("Edit Script", systemImage: "text.quote") {
+                            withAnimation(.panelIfAllowed) { isScriptPaneOpen = true }
+                        }
+                        .help("Fix the words, or cut the video by its transcript, in the Script beside the preview")
                     }
-                    .help("Fix lines, style the captions, or cut the video by its transcript")
                 } else {
                     InspectorActionButton("Transcribe Narration", systemImage: "waveform") {
                         withAnimation(.morphIfAllowed) { model.transcribe() }
@@ -598,33 +565,6 @@ struct StudioInspector: View {
             .padding(.top, 6)
     }
 
-    private func backToLook() {
-        page = nil
-    }
-
-    @ViewBuilder
-    private func featurePage(_ page: StudioInspectorPage) -> some View {
-        switch page {
-        case .captions:
-            pageHeader(
-                page.title,
-                systemImage: page.systemImage,
-                isOn: captionsToggle,
-                toggleTitle: "Show subtitles",
-                onBack: backToLook
-            ) {
-                if model.transcriptionState.isTranscribing {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 24, height: 24)
-                }
-            }
-            pageBody(isActive: captionsToggle?.wrappedValue ?? true) {
-                transcriptionControls
-            }
-        }
-    }
-
     private var audioSection: some View {
         InspectorSection(
             "Audio",
@@ -753,7 +693,7 @@ struct StudioInspector: View {
             pageHeader(
                 "Layout",
                 systemImage: selected.layout.systemImage,
-                backTitle: page?.title ?? "Look",
+                backTitle: "Look",
                 onBack: {
                     model.selectedLayoutCueID = nil
                 }
@@ -790,7 +730,7 @@ struct StudioInspector: View {
             pageHeader(
                 "Text",
                 systemImage: "textformat",
-                backTitle: page?.title ?? "Look",
+                backTitle: "Look",
                 onBack: { model.selectedTextID = nil }
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Text") {
@@ -809,7 +749,7 @@ struct StudioInspector: View {
             pageHeader(
                 redaction.style.title,
                 systemImage: redaction.style.systemImage,
-                backTitle: page?.title ?? "Look",
+                backTitle: "Look",
                 onBack: { model.selectedRedactionID = nil }
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove \(redaction.style.title)") {
@@ -828,7 +768,7 @@ struct StudioInspector: View {
             pageHeader(
                 image.isAnimated ? "GIF" : "Image",
                 systemImage: image.isAnimated ? "photo.stack" : "photo",
-                backTitle: page?.title ?? "Look",
+                backTitle: "Look",
                 onBack: { model.selectedImageID = nil }
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Image") {
@@ -847,7 +787,7 @@ struct StudioInspector: View {
             pageHeader(
                 clip.displayName,
                 systemImage: "music.note",
-                backTitle: page?.title ?? "Look",
+                backTitle: "Look",
                 onBack: { model.selectedAudioClipID = nil }
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Audio") {
@@ -944,7 +884,7 @@ struct StudioInspector: View {
         pageHeader(
             "Zoom",
             systemImage: selected.anchorMode == .pinnedAnchor ? "scope" : "viewfinder",
-            backTitle: page?.title ?? "Look",
+            backTitle: "Look",
             isOn: Binding(
                 get: { selected.isEnabled },
                 set: { isEnabled in
@@ -1221,187 +1161,35 @@ struct StudioInspector: View {
             .help("Sped-up clips carry a “2× ›››” badge while they play")
     }
 
-    @ViewBuilder
-    private var transcriptionControls: some View {
-        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            switch model.transcriptionState {
-            case .transcribing:
-                InspectorHint("Transcribing narration on this Mac…")
-                    .transition(AnyTransition(.blurReplace))
-            case .failed(let message):
-                InspectorHint(message, tint: .orange)
-
-                InspectorActionButton("Try Again", systemImage: "waveform") {
-                    model.transcribe()
-                }
-            case .idle:
-                if model.hasSubtitles {
-                    subtitleEditor
-                    transcriptionActions
-                } else {
-                    InspectorActionButton("Transcribe Narration", systemImage: "waveform") {
-                        withAnimation(.morphIfAllowed) { model.transcribe() }
-                    }
-                    .help("Turn your microphone narration into subtitles, transcribed on this Mac")
-                }
-            }
-        }
-    }
-
-    private var transcriptionActions: some View {
-        HStack(spacing: InspectorMetrics.rowSpacing) {
-            if model.canTranscribe {
-                InspectorActionButton("Transcribe Again", systemImage: "arrow.clockwise") {
-                    withAnimation(.morphIfAllowed) { model.transcribe() }
-                }
-            }
-
-            InspectorActionButton("Remove", systemImage: "trash", role: .destructive) {
-                withAnimation(.morphIfAllowed) { model.removeTranscription() }
-            }
-            .help("Remove the subtitles")
-        }
-    }
-
-    private var subtitleEditor: some View {
-        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorSegmented(
-                options: [StudioTranscriptTab.captions, .edit],
-                isSelected: { $0 == transcriptTab },
-                onTap: { tab in
-                    withAnimation(.morphQuickIfAllowed) { transcriptTab = tab }
-                },
-                label: { tab in
-                    Text(tab == .captions ? "Captions" : "Edit Video")
-                        .font(.inspectorSegment)
-                }
-            )
-
-            ZStack(alignment: .top) {
-                switch transcriptTab {
-                case .captions:
-                    captionControls
-                        .transition(AnyTransition(.blurReplace))
-                case .edit:
-                    transcriptEditControls
-                        .transition(AnyTransition(.blurReplace))
-                }
-            }
-        }
-    }
-
+    /// How the captions look. Their words live in the Script pane.
     private var captionControls: some View {
         let verticalRange = SubtitleBarStyle.verticalRange
         let fontScaleRange = SubtitleBarStyle.fontScaleRange
         return VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorFieldPair {
-                InspectorSlider(
-                    "Position",
-                    value: Binding(
-                        get: { CGFloat(model.subtitleStyle.verticalPosition) },
-                        set: { model.subtitleStyle.verticalPosition = Double($0) }
-                    ),
-                    range: CGFloat(verticalRange.lowerBound)...CGFloat(verticalRange.upperBound),
-                    format: .percent()
-                )
-            } trailing: {
-                InspectorSlider(
-                    "Size",
-                    value: Binding(
-                        get: { CGFloat(model.subtitleStyle.fontScale) },
-                        set: { model.subtitleStyle.fontScale = Double($0) }
-                    ),
-                    range: CGFloat(fontScaleRange.lowerBound)...CGFloat(fontScaleRange.upperBound),
-                    format: .magnification(fractionDigits: 1)
-                )
-            }
+            InspectorSlider(
+                "Position",
+                value: Binding(
+                    get: { CGFloat(model.subtitleStyle.verticalPosition) },
+                    set: { model.subtitleStyle.verticalPosition = Double($0) }
+                ),
+                range: CGFloat(verticalRange.lowerBound)...CGFloat(verticalRange.upperBound),
+                format: .percent()
+            )
+            InspectorSlider(
+                "Size",
+                value: Binding(
+                    get: { CGFloat(model.subtitleStyle.fontScale) },
+                    set: { model.subtitleStyle.fontScale = Double($0) }
+                ),
+                range: CGFloat(fontScaleRange.lowerBound)...CGFloat(fontScaleRange.upperBound),
+                format: .magnification(fractionDigits: 1)
+            )
 
             if model.hasTranscriptWords {
                 InspectorToggleRow(
                     "Highlight spoken word",
                     isOn: $model.subtitleStyle.highlightsSpokenWord
                 )
-            }
-
-            subtitleList
-                .help("Click a timestamp to jump there. Edit any line to fix the transcription.")
-        }
-    }
-
-    @ViewBuilder
-    private var transcriptEditControls: some View {
-        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            if model.hasTranscriptWords {
-                StudioTranscriptEditPanel(model: model)
-
-                // Each count scans every word against every clip: read once.
-                let fillerCount = model.removableFillerWordCount
-                let silenceCount = model.trimmableSilenceCount
-                if fillerCount > 0 || silenceCount > 0 {
-                    HStack(spacing: InspectorMetrics.rowSpacing) {
-                        if fillerCount > 0 {
-                            InspectorActionButton(
-                                "Fillers (\(fillerCount))",
-                                systemImage: "scissors"
-                            ) {
-                                withAnimation(.morphIfAllowed) { model.removeFillerWords() }
-                            }
-                            .help("Cut every filler word, like “um” and “uh”")
-                            .transition(.blurPop)
-                        }
-
-                        if silenceCount > 0 {
-                            InspectorActionButton(
-                                "Silences (\(silenceCount))",
-                                systemImage: "waveform.badge.minus"
-                            ) {
-                                withAnimation(.morphIfAllowed) { model.trimNarrationSilences() }
-                            }
-                            .help("Trim long pauses in the narration")
-                            .transition(.blurPop)
-                        }
-                    }
-                }
-
-                InspectorHint("Click a word to jump there. Shift-click to select a passage, then cut it.")
-            } else {
-                InspectorHint("This transcription predates editing by text. Transcribe again to cut the video from its transcript.")
-            }
-        }
-    }
-
-    private var subtitleList: some View {
-        let shape = RoundedRectangle(cornerRadius: InspectorMetrics.listRadius, style: .continuous)
-        return ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    let cues = model.subtitleCues
-                    ForEach(Array(cues.enumerated()), id: \.element.id) { index, cue in
-                        StudioSubtitleRow(
-                            model: model,
-                            cue: cue,
-                            isActive: model.activeSubtitleCueID == cue.id
-                        )
-                        .id(cue.id)
-
-                        if index < cues.count - 1 {
-                            Divider()
-                                .padding(.leading, 10)
-                                .opacity(0.6)
-                        }
-                    }
-                }
-            }
-            .frame(maxHeight: 300)
-            .background(shape.fill(InspectorControlPalette.trackFill(for: colorScheme)))
-            .clipShape(shape)
-            .onChange(of: model.activeSubtitleCueID) { _, activeID in
-                // Follow playback through the list, but never yank the list
-                // around while the user is scrubbing or editing.
-                guard let activeID, model.isPlaying else { return }
-                withAnimation(.fade) {
-                    proxy.scrollTo(activeID, anchor: .center)
-                }
             }
         }
     }
@@ -1669,269 +1457,6 @@ private extension RecordingStudioExportState {
     }
 }
 
-
-// MARK: - Transcript
-
-/// One editable subtitle line: a timestamp plus the cue text as a free-form
-/// field. Hovering a row skims the preview to that cue, clicking or editing
-/// commits the playhead there (paused), and the row under the playhead is
-/// highlighted so the list follows the video.
-private struct StudioSubtitleRow: View {
-    @Bindable var model: RecordingStudioModel
-    let cue: RecordingSubtitleCue
-    let isActive: Bool
-
-    @FocusState private var isEditing: Bool
-
-    var body: some View {
-        let editorTime = self.editorTime
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button {
-                model.seekToSubtitle(cue)
-            } label: {
-                Text(Self.timestamp(editorTime) ?? "–:––")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(isActive ? Palette.highlight : .secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(editorTime == nil)
-            .help(editorTime == nil ? "This subtitle's audio was cut out" : "Jump to this subtitle")
-
-            TextField(
-                "Subtitle",
-                text: Binding(
-                    get: { cue.text },
-                    set: { model.updateSubtitleText(id: cue.id, text: $0) }
-                ),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.inspectorValue)
-            .focused($isEditing)
-            .onChange(of: isEditing) { _, editing in
-                // Starting to edit parks the paused preview on this cue so
-                // the correction is visible in context while typing.
-                if editing {
-                    model.seekToSubtitle(cue)
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(isActive ? Palette.highlight.opacity(0.14) : .clear)
-        .contentShape(Rectangle())
-        .opacity(editorTime == nil ? 0.5 : 1)
-        .onTapGesture {
-            model.seekToSubtitle(cue)
-        }
-        .onHover { hovering in
-            // Hover skims the paused preview like the timeline strip does;
-            // leaving hands the frame back to the real playhead.
-            guard !model.isPlaying, let editorTime else { return }
-            if hovering {
-                model.hoverPreviewTime = editorTime
-            } else if model.hoverPreviewTime == editorTime {
-                model.hoverPreviewTime = nil
-            }
-        }
-    }
-
-    /// Where this cue lands on the edited timeline; nil when its audio was
-    /// cut out entirely.
-    private var editorTime: TimeInterval? {
-        model.editorTime(forSourceTime: cue.start)
-            ?? model.editorTime(forSourceTime: (cue.start + cue.end) / 2)
-    }
-
-    private static func timestamp(_ editorTime: TimeInterval?) -> String? {
-        guard let editorTime else { return nil }
-        let total = max(0, Int(editorTime.rounded()))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
-}
-
-/// Descript-style transcript editing: the narration as flowing words.
-/// Clicking a word jumps the playhead there, shift-clicking selects a
-/// passage, and cutting the selection removes that stretch of the video.
-/// Words whose footage is already cut render struck-through; filler words
-/// carry a dotted underline so the bulk action's targets are visible.
-private struct StudioTranscriptEditPanel: View {
-    @Bindable var model: RecordingStudioModel
-
-    @State private var selection: ClosedRange<Int>?
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    transcriptFlow
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-                .frame(maxHeight: 260)
-                .background(
-                    RoundedRectangle(cornerRadius: InspectorMetrics.listRadius, style: .continuous)
-                        .fill(InspectorControlPalette.trackFill(for: colorScheme))
-                )
-                .clipShape(RoundedRectangle(cornerRadius: InspectorMetrics.listRadius, style: .continuous))
-                .onChange(of: model.activeTranscriptWordIndex) { _, activeIndex in
-                    // Follow playback through the transcript, but never yank
-                    // it around while the user is selecting a passage.
-                    guard let activeIndex, model.isPlaying, selection == nil else { return }
-                    withAnimation(.fade) {
-                        proxy.scrollTo(activeIndex, anchor: .center)
-                    }
-                }
-            }
-
-            if let selection {
-                cutSelectionRow(selection)
-            }
-        }
-        .onDeleteCommand(perform: cutSelection)
-        .onExitCommand { selection = nil }
-    }
-
-    private var transcriptFlow: some View {
-        let activeIndex = model.activeTranscriptWordIndex
-        return TranscriptFlowLayout() {
-            ForEach(model.transcriptWords.indices, id: \.self) { index in
-                StudioTranscriptWordView(
-                    text: model.transcriptWords[index].displayText,
-                    isSelected: selection?.contains(index) ?? false,
-                    isActive: index == activeIndex,
-                    isCut: !model.transcriptWordSurvives(index),
-                    isFiller: model.isFillerWord(index)
-                ) {
-                    handleTap(on: index)
-                }
-                .id(index)
-            }
-        }
-    }
-
-    private func cutSelectionRow(_ selection: ClosedRange<Int>) -> some View {
-        HStack(spacing: 6) {
-            InspectorActionButton(
-                selection.count == 1 ? "Cut Word" : "Cut \(selection.count) Words",
-                systemImage: "scissors",
-                role: .destructive,
-                action: cutSelection
-            )
-
-            InspectorClearButton(help: "Clear selection") {
-                self.selection = nil
-            }
-        }
-    }
-
-    private func handleTap(on index: Int) {
-        let shiftHeld = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
-        if shiftHeld, let selection {
-            self.selection = min(selection.lowerBound, index)...max(selection.upperBound, index)
-        } else {
-            selection = index...index
-            model.seekToTranscriptWord(at: index)
-        }
-    }
-
-    private func cutSelection() {
-        guard let selection else { return }
-        model.cutTranscriptWords(in: selection)
-        self.selection = nil
-    }
-}
-
-/// One word in the transcript editor, drawn so the flow reads as a plain
-/// paragraph: the chip's side padding doubles as the inter-word space
-/// (layout spacing is zero), which also makes a multi-word selection's
-/// highlight contiguous like real text selection. The font weight never
-/// changes with state - a width change would reflow the whole paragraph
-/// on every playback tick. Kept to plain stored values so ticks only
-/// re-render the words whose state actually changed.
-private struct StudioTranscriptWordView: View {
-    let text: String
-    let isSelected: Bool
-    let isActive: Bool
-    let isCut: Bool
-    let isFiller: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11.5))
-            .foregroundStyle(foreground)
-            .strikethrough(isCut, color: .secondary.opacity(0.6))
-            .padding(.horizontal, 1.5)
-            .padding(.vertical, 1)
-            .background(
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(background)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture(perform: action)
-    }
-
-    private var foreground: Color {
-        isCut ? Color.secondary.opacity(0.45) : Color.primary
-    }
-
-    private var background: Color {
-        if isSelected {
-            Palette.highlight.opacity(isCut ? 0.12 : 0.24)
-        } else if isActive, !isCut {
-            Palette.highlight.opacity(0.2)
-        } else if isFiller, !isCut {
-            Palette.warning.opacity(0.16)
-        } else {
-            Color.clear
-        }
-    }
-}
-
-/// Minimal left-aligned wrapping layout for the transcript's word chips.
-/// Horizontal spacing lives inside the chips (see StudioTranscriptWordView),
-/// so the layout only separates lines.
-private struct TranscriptFlowLayout: Layout {
-    var spacingX: CGFloat = 0
-    var spacingY: CGFloat = 3
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 240
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacingY
-                rowHeight = 0
-            }
-            x += size.width + spacingX
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: width, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacingY
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacingX
-            rowHeight = max(rowHeight, size.height)
-        }
-    }
-}
 
 // MARK: - Audio export options
 

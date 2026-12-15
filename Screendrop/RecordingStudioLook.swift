@@ -155,7 +155,6 @@ struct RecordingStudioStyleStrip: View {
 
     private func tile(for preset: RecordingStudioStylePreset) -> some View {
         let isApplied = model.appliedStylePresetID == preset.id && preset.matches(model.style)
-        let isDefault = presetStore.activePreset?.id == preset.id
         let isMissing = preset.hasMissingWallpaper
         return VStack(spacing: 4) {
             InspectorTile(title: preset.name, aspectRatio: Self.tileAspect, isSelected: isApplied) {
@@ -182,30 +181,16 @@ struct RecordingStudioStyleStrip: View {
                 }
             }
 
-            HStack(spacing: 3) {
-                if isDefault {
-                    Circle()
-                        .fill(Palette.label)
-                        .frame(width: 4, height: 4)
-                        .help("Used for new recordings")
-                }
-                Text(preset.name)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .font(.system(size: 10, weight: isApplied ? .semibold : .regular))
-            .foregroundStyle(isApplied ? Palette.label : Palette.secondaryLabel)
-            .padding(.horizontal, 2)
+            Text(preset.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .font(.system(size: 10, weight: isApplied ? .semibold : .regular))
+                .foregroundStyle(isApplied ? Palette.label : Palette.secondaryLabel)
+                .padding(.horizontal, 2)
         }
         .frame(width: Self.tileWidth)
         .help(isMissing ? "\(preset.name)’s wallpaper can’t be found" : preset.name)
         .contextMenu {
-            if !isMissing {
-                Button(isDefault ? "Stop Using for New Recordings" : "Use for New Recordings") {
-                    presetStore.setActivePreset(id: isDefault ? nil : preset.id)
-                }
-                Divider()
-            }
             Button("Delete…", role: .destructive) {
                 isPickerPresented = false
                 presetPendingDeletion = preset
@@ -260,7 +245,7 @@ struct RecordingStudioStyleStrip: View {
     private var nameEditor: some View {
         InspectorPopover(
             title: "New Style",
-            message: "Saves the background, frame, cursor size and camera. New recordings start with it.",
+            message: "Saves the background, frame, cursor size and camera, to put on any recording in one click.",
             confirmTitle: "Save",
             isConfirmDisabled: !canSaveName,
             width: 292,
@@ -311,7 +296,6 @@ struct RecordingStudioStyleStrip: View {
             return
         }
         model.appliedStylePresetID = preset.id
-        presetStore.setActivePreset(id: preset.id)
         isNameEditorPresented = false
     }
 

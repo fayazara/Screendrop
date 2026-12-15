@@ -121,7 +121,9 @@ struct StudioActionFooter: View {
         .glassEffectID("export", in: glass)
         .popover(isPresented: $isExportOptionsPresented, arrowEdge: .top) {
             RecordingExportOptionsPopover(
-                initialSettings: model.exportSettings,
+                initialSettings: RecordingExportPreferences.settingsForNextExport(
+                    projectSettings: model.exportSettings
+                ),
                 onConfirm: model.export(settings:)
             )
         }

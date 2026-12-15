@@ -553,7 +553,10 @@ struct StudioTimelineDock: View {
     /// what changes the camera below them, sound last. Layouts arrange the
     /// camera, so a recording without one has no layout track.
     private var tracks: [StudioTrack] {
-        var tracks: [StudioTrack] = [.text, .overlay, .clips, .zooms]
+        var tracks: [StudioTrack] = [.text, .overlay, .clips]
+        // The narration's words run right under the clips they're in.
+        if model.hasTranscriptWords { tracks.append(.words) }
+        tracks.append(.zooms)
         if model.hasCameraVideo { tracks.append(.layouts) }
         // One lane per layer of sound, and always at least one.
         for lane in 0..<model.audioLaneCount { tracks.append(.audio(lane)) }
@@ -946,6 +949,12 @@ struct StudioTimelineDock: View {
                 scale: scale,
                 visibleRange: scale.visibleRange(scrollX: scrollX)
             )
+        case .words:
+            StudioWordLane(
+                model: model,
+                scale: scale,
+                visibleRange: scale.visibleRange(scrollX: scrollX)
+            )
         case .text:
             let rows = textRows
             let isTucked = !textRowsOpen && rows.count > 1
@@ -1032,7 +1041,7 @@ struct StudioTimelineDock: View {
                 : nil
         case .audio:
             model.audioClips.isEmpty ? "Drop music or sound here, or add it with +" : nil
-        case .clips:
+        case .clips, .words:
             nil
         }
     }
@@ -1303,6 +1312,8 @@ private enum StudioTrack: Hashable, Identifiable {
     case clips
     case zooms
     case layouts
+    /// The narration's words, where each plays.
+    case words
     /// An audio lane, 0 at the top.
     case audio(Int)
 
@@ -1313,6 +1324,7 @@ private enum StudioTrack: Hashable, Identifiable {
         case .clips: "clips"
         case .zooms: "zooms"
         case .layouts: "layouts"
+        case .words: "words"
         case .audio(let lane): "audio\(lane)"
         }
     }
@@ -1324,6 +1336,7 @@ private enum StudioTrack: Hashable, Identifiable {
     var height: CGFloat {
         switch self {
         case .clips: 60
+        case .words: 24
         case .audio: Self.audioHeight
         case .text, .overlay, .zooms, .layouts: 30
         }
@@ -1336,6 +1349,7 @@ private enum StudioTrack: Hashable, Identifiable {
         case .clips: "video"
         case .zooms: "viewfinder"
         case .layouts: "person.crop.rectangle"
+        case .words: "text.quote"
         case .audio: "music.note"
         }
     }
@@ -1347,6 +1361,7 @@ private enum StudioTrack: Hashable, Identifiable {
         case .clips: "Clips"
         case .zooms: "Zooms"
         case .layouts: "Camera Layouts"
+        case .words: "Transcript"
         case .audio(let lane): lane == 0 ? "Audio" : "Audio \(lane + 1)"
         }
     }
@@ -2029,6 +2044,57 @@ private struct StudioMediaDropDelegate: DropDelegate {
 
 /// Zoom cues. Dragging across empty track draws out a zoom in the gap it
 /// started in; a click scrubs. Recorded clicks mark the track's floor.
+/// The narration's words under the clips, each where it plays, with a thin
+/// bar for how long it lasts. Click a word to jump to it; the words
+/// themselves are edited in the Script. One Canvas, since a long talk is
+/// thousands of words, far too many for a view each; a word whose label
+/// would run into the last one shows only its bar until zoomed in.
+private struct StudioWordLane: View {
+    @Bindable var model: RecordingStudioModel
+    let scale: StudioTimelineScale
+    let visibleRange: ClosedRange<TimeInterval>
+
+    var body: some View {
+        let visible = model.transcriptWordSpans
+            .filter { $0.editorEnd >= visibleRange.lowerBound && $0.editorStart <= visibleRange.upperBound }
+            .sorted { $0.editorStart < $1.editorStart }
+        Canvas { context, size in
+            var labelEnd = -CGFloat.infinity
+            for span in visible {
+                let x = scale.x(for: span.editorStart)
+                let endX = scale.x(for: span.editorEnd)
+                let bar = CGRect(x: x, y: size.height - 5, width: max(2, endX - x - 1), height: 2)
+                context.fill(
+                    Path(roundedRect: bar, cornerRadius: 1),
+                    with: .color(Palette.highlight.opacity(0.4))
+                )
+                guard x >= labelEnd + 4 else { continue }
+                let label = context.resolve(
+                    Text(span.text)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Palette.secondaryLabel)
+                )
+                let width = label.measure(in: CGSize(width: 320, height: size.height)).width
+                context.draw(label, at: CGPoint(x: x, y: (size.height - 5) / 2), anchor: .leading)
+                labelEnd = x + width
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            SpatialTapGesture().onEnded { value in
+                let time = scale.time(forX: value.location.x)
+                // The word under the click, else the nearest one to it.
+                let span = visible.first { $0.editorStart <= time && time <= $0.editorEnd }
+                    ?? visible.min { abs($0.editorStart - time) < abs($1.editorStart - time) }
+                guard let span else { return }
+                model.pause()
+                model.seek(to: span.editorStart)
+            }
+        )
+        .help("The narration, word by word. Click a word to jump there; edit the words in the Script.")
+    }
+}
+
 private struct StudioZoomLane: View {
     @Bindable var model: RecordingStudioModel
     let scale: StudioTimelineScale

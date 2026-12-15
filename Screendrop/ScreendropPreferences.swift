@@ -633,3 +633,40 @@ extension ScreendropPreferences {
         onboardingCompleted = domain.keys.contains { !ownKeys.contains($0) }
     }
 }
+
+extension ScreendropPreferences {
+    /// Whether Studio transcribes a narrated recording as it opens, so the
+    /// Script is ready by the time it's looked at. Defaults to on.
+    static let studioAutoTranscribeKey = "studioAutoTranscribe"
+    /// Words the transcriber should expect: product names and jargon it
+    /// would otherwise mishear. One per line.
+    static let transcriptionVocabularyKey = "transcriptionVocabulary"
+
+    static var studioAutoTranscribe: Bool {
+        UserDefaults.standard.object(forKey: studioAutoTranscribeKey) as? Bool ?? true
+    }
+
+    static var transcriptionVocabulary: [String] {
+        get {
+            (UserDefaults.standard.string(forKey: transcriptionVocabularyKey) ?? "")
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            UserDefaults.standard.set(newValue.joined(separator: "\n"), forKey: transcriptionVocabularyKey)
+        }
+    }
+
+    /// Adds words to the vocabulary, skipping ones already there in any case.
+    static func addTranscriptionVocabulary(_ words: [String]) {
+        var vocabulary = transcriptionVocabulary
+        var known = Set(vocabulary.map { $0.lowercased() })
+        for word in words {
+            let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, known.insert(trimmed.lowercased()).inserted else { continue }
+            vocabulary.append(trimmed)
+        }
+        transcriptionVocabulary = vocabulary
+    }
+}
