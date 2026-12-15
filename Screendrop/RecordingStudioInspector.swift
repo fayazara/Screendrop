@@ -1154,7 +1154,7 @@ struct StudioInspector: View {
 
     private var keystrokeControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            StudioPlacementPicker(sample: "⌘K", selection: $model.keystrokePlacement)
+            StudioPlacementPicker(selection: $model.keystrokePlacement)
                 .help("Shortcuts you pressed while recording appear as a caption")
 
             if model.hasPlainKeys {
@@ -1217,7 +1217,7 @@ struct StudioInspector: View {
     }
 
     private var speedBadgeControls: some View {
-        StudioPlacementPicker(sample: "2×", selection: $model.speedBadgePlacement)
+        StudioPlacementPicker(selection: $model.speedBadgePlacement)
             .help("Sped-up clips carry a “2× ›››” badge while they play")
     }
 
@@ -2125,70 +2125,71 @@ private extension RecordingKeystrokePlacement {
     }
 }
 
-/// Where a caption-like badge sits, picked on a small picture of the
-/// video: six spots along its top and bottom edges, the chosen one showing
-/// the badge itself, so the control reads as "it goes here".
+/// Where a caption-like badge sits: a row like every other, its value a
+/// small 3×2 grid of the spots along the video's top and bottom edges,
+/// the chosen one filled.
 private struct StudioPlacementPicker: View {
-    let sample: String
     @Binding var selection: RecordingKeystrokePlacement
 
     @State private var hovered: RecordingKeystrokePlacement?
-    @Environment(\.colorScheme) private var colorScheme
 
     private static let rows: [[RecordingKeystrokePlacement]] = [
         [.topLeft, .topCenter, .topRight],
         [.bottomLeft, .bottomCenter, .bottomRight],
     ]
-    /// Between the field and the picture inside it.
-    private static let inset: CGFloat = 5
+    /// Between the row's edge and the grid's well.
+    private static let inset: CGFloat = 4
+    /// Between the well's edge and its spots.
+    private static let wellPadding: CGFloat = 2
+    /// Each spot's click target; the drawn bar sits inside it.
+    private static let cell = CGSize(width: 20, height: 10)
 
     var body: some View {
-        let field = RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
-        // Concentric with the field: its radius less the inset.
-        let screen = RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius - Self.inset, style: .continuous)
+        HStack(spacing: 8) {
+            Text("Position")
+                .font(.inspectorLabel)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            grid
+        }
+        // Lines up with the labels of the switch and slider rows.
+        .padding(.leading, 8)
+        .padding(.trailing, Self.inset)
+        .frame(height: InspectorMetrics.sliderHeight)
+        .inspectorField()
+    }
 
-        VStack(spacing: 0) {
+    private var grid: some View {
+        // Concentric with the row: its radius less the inset.
+        let well = RoundedRectangle(
+            cornerRadius: InspectorMetrics.fieldRadius - Self.inset,
+            style: .continuous
+        )
+        return VStack(spacing: 0) {
             ForEach(Self.rows, id: \.self) { row in
                 HStack(spacing: 0) {
                     ForEach(row) { spot($0) }
                 }
             }
         }
-        .padding(3)
-        .background(screen.fill(InspectorControlPalette.cardFill))
-        .overlay(screen.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        .padding(Self.inset)
-        .frame(height: 76)
-        .background(field.fill(InspectorControlPalette.trackFill(for: colorScheme)))
+        .padding(Self.wellPadding)
+        .background(well.fill(InspectorControlPalette.cardFill))
     }
 
     private func spot(_ placement: RecordingKeystrokePlacement) -> some View {
         let isSelected = placement == selection
-        let isHovered = hovered == placement
+        let opacity = isSelected ? 0.85 : hovered == placement ? 0.32 : 0.14
         return Button {
             selection = placement
         } label: {
-            ZStack {
-                if isSelected {
-                    Text(sample)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(InspectorControlPalette.cardFill)
-                        .padding(.horizontal, 5)
-                        .frame(height: 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.primary.opacity(0.85))
-                        )
-                } else {
-                    Capsule()
-                        .fill(Color.primary.opacity(isHovered ? 0.4 : 0.16))
-                        .frame(width: 16, height: 4)
-                }
-            }
-            .frame(height: 16)
-            .padding(4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
-            .contentShape(Rectangle())
+            // Nested in the well: its radius less the padding and the gap
+            // around the bar.
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color.primary.opacity(opacity))
+                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
+                .frame(width: Self.cell.width, height: Self.cell.height)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
