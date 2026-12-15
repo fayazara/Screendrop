@@ -777,7 +777,8 @@ private struct StudioCanvasComposition: View {
                 if let caption = model.keystrokeCaption(at: time) {
                     StudioKeystrokeCaptionView(
                         caption: caption,
-                        placement: model.keystrokePlacement,
+                        placement: $model.keystrokePlacement,
+                        isMovable: !model.isPlaying && !isEditingVideoCrop && zoomTargetCue == nil,
                         cardSize: layout.cardRect.size
                     )
                 }
@@ -1114,7 +1115,9 @@ private struct StudioCursorOverlay: View {
 /// exporter draws the identical pill.
 private struct StudioKeystrokeCaptionView: View {
     let caption: KeystrokeCaptionFrame
-    let placement: RecordingKeystrokePlacement
+    @Binding var placement: RecordingKeystrokePlacement
+    let isMovable: Bool
+    @GestureState private var dragPosition: CGPoint?
     let cardSize: CGSize
 
     var body: some View {
@@ -1133,10 +1136,29 @@ private struct StudioKeystrokeCaptionView: View {
             )
             .scaleEffect(caption.scale)
             .opacity(caption.opacity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(coordinateSpace: .named("keystrokeCard"))
+                    .updating($dragPosition) { drag, point, _ in point = drag.location }
+                    .onEnded { drag in
+                        guard isMovable else { return }
+                        placement = destination(at: drag.location)
+                    }
+            )
+            .help("Drag to change the position of all keystrokes")
+            .allowsHitTesting(isMovable && caption.opacity > 0.1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: (dragPosition.map(destination(at:)) ?? placement).alignment)
             .padding(metrics.margin)
             .frame(width: cardSize.width, height: cardSize.height)
-            .allowsHitTesting(false)
+            .coordinateSpace(name: "keystrokeCard")
+    }
+
+    private func destination(at point: CGPoint) -> RecordingKeystrokePlacement {
+        let top = point.y < cardSize.height / 2
+        if point.x < cardSize.width / 3 { return top ? .topLeft : .bottomLeft }
+        if point.x > cardSize.width * 2 / 3 { return top ? .topRight : .bottomRight }
+        return top ? .topCenter : .bottomCenter
     }
 }
 
