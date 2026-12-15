@@ -94,7 +94,8 @@ final class RecordingStudioModel {
                 updateCameraBeautyPreview()
             }
             if oldValue.hidesIdleCursor != style.hidesIdleCursor
-                || oldValue.hidesCursorWhileTyping != style.hidesCursorWhileTyping {
+                || oldValue.hidesCursorWhileTyping != style.hidesCursorWhileTyping
+                || oldValue.cursorTilt != style.cursorTilt {
                 rebuildPointerTimeline()
             }
             var unchangedCamera = oldValue.camera
@@ -3194,6 +3195,7 @@ final class RecordingStudioModel {
             fallbackArtwork: PointerArtworkCapture.defaultArtwork(),
             hideAfterInactivity: style.idleCursorHideDelay,
             hidesWhileTyping: style.hidesCursorWhileTyping,
+            tilt: style.cursorTilt,
             clipTimeline: clipTimeline
         )
     }

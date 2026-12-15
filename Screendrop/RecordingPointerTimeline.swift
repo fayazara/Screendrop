@@ -128,6 +128,7 @@ nonisolated struct PointerTimeline: Sendable {
         fallbackArtwork: PointerArtwork? = nil,
         hideAfterInactivity: TimeInterval? = nil,
         hidesWhileTyping: Bool = false,
+        tilt: RecordingCursorTilt = .lean,
         clipTimeline: RecordingClipTimeline? = nil
     ) -> PointerTimeline {
         guard duration.isFinite, duration > 0 else { return .empty }
@@ -301,23 +302,13 @@ nonisolated struct PointerTimeline: Sendable {
             ))
         }
 
-        // The lean follows its target through a soft spring, so a change of
-        // direction swings the pointer back gently instead of rocking it.
-        let tiltOffset = max(1, Int((tiltSampleWindow * stepRate).rounded()))
-        let recordingWidth = max(Double(safeSize.width), 1)
-        var tiltSpring = DampedSpring(position: 0)
-        var latestHardCut = 0
-        for index in frames.indices {
-            if hardCutFrames.contains(index) { latestHardCut = index }
-            let previous = frames[max(latestHardCut, index - tiltOffset)].location
-            let current = frames[index].location
-            let deltaInPoints = (current.x - previous.x) * recordingWidth
-            let target = min(max(
-                deltaInPoints * tiltGain * tiltWeight,
-                -maxTiltDegrees
-            ), maxTiltDegrees)
-            tiltSpring.step(toward: target, using: PointerSpring.lean, dt: dt)
-            frames[index].tiltDegrees = tiltSpring.position
+        switch tilt {
+        case .upright:
+            break
+        case .lean:
+            applyLean(to: &frames, recordingSize: safeSize, hardCutFrames: hardCutFrames)
+        case .follow:
+            applyFollow(to: &frames, recordingSize: safeSize, hardCutFrames: hardCutFrames)
         }
 
         return PointerTimeline(
@@ -392,6 +383,129 @@ nonisolated struct PointerTimeline: Sendable {
             }
         }
         return result
+    }
+
+    /// The lean follows its target through a soft spring, so a change of
+    /// direction swings the pointer back gently instead of rocking it.
+    private static func applyLean(
+        to frames: inout [PointerFrame],
+        recordingSize: CGSize,
+        hardCutFrames: Set<Int>
+    ) {
+        let dt = 1 / stepRate
+        let tiltOffset = max(1, Int((tiltSampleWindow * stepRate).rounded()))
+        let recordingWidth = max(Double(recordingSize.width), 1)
+        var tiltSpring = DampedSpring(position: 0)
+        var latestHardCut = 0
+        for index in frames.indices {
+            if hardCutFrames.contains(index) { latestHardCut = index }
+            let previous = frames[max(latestHardCut, index - tiltOffset)].location
+            let current = frames[index].location
+            let deltaInPoints = (current.x - previous.x) * recordingWidth
+            let target = min(max(
+                deltaInPoints * tiltGain * tiltWeight,
+                -maxTiltDegrees
+            ), maxTiltDegrees)
+            tiltSpring.step(toward: target, using: PointerSpring.lean, dt: dt)
+            frames[index].tiltDegrees = tiltSpring.position
+        }
+    }
+
+    /// Where an arrow's tip points at rest, in degrees on screen (y down):
+    /// up and a little left, like the macOS arrow and the upright vector ones.
+    private static let followRestHeading = -120.0
+    /// The furthest the tip turns toward its heading.
+    private static let followMaxDegrees = 30.0
+    /// Headings within this of the tip get the full turn; beyond it, toward
+    /// travelling tail-first, the turn fades to nothing, so a heading
+    /// straight behind the tip can never flip it from one side to the other.
+    private static let followFullTurnSpan = 135.0
+    /// Speeds below this, in points a second, are a hand resting on the
+    /// mouse, not a move: no turn.
+    private static let followDeadSpeed = 60.0
+    /// How quickly the turn builds with speed. It grows with the square of
+    /// speed at first, so slow, careful aiming barely turns the tip, reaches
+    /// 63% of the most this many points a second past the dead zone, and
+    /// eases toward the most beyond, never hitting a hard stop.
+    private static let followSpeedScale = 900.0
+    /// Velocity is read across this much time either side of a frame, so a
+    /// single frame's wobble can't swing the tip, and the turn starts with
+    /// the move instead of trailing it.
+    private static let followVelocityWindow: TimeInterval = 0.05
+
+    /// Turns the tip toward where the pointer is heading. Everything is read
+    /// from the smoothed path, which has no overshoot, so the heading holds
+    /// steady as a move lands and the tip eases back upright as it slows.
+    private static func applyFollow(
+        to frames: inout [PointerFrame],
+        recordingSize: CGSize,
+        hardCutFrames: Set<Int>
+    ) {
+        guard !frames.isEmpty else { return }
+        let dt = 1 / stepRate
+        let window = max(1, Int((followVelocityWindow * stepRate).rounded()))
+        let width = max(Double(recordingSize.width), 1)
+        let height = max(Double(recordingSize.height), 1)
+
+        // Runs of frames between hard cuts; velocity never reads across one,
+        // where the pointer jumps instead of moving.
+        let cuts = hardCutFrames.filter { $0 > 0 && $0 < frames.count }.sorted()
+        let runStarts = [0] + cuts
+        let runEnds = cuts.map { $0 - 1 } + [frames.count - 1]
+
+        var spring = DampedSpring(position: 0)
+        for run in runStarts.indices {
+            let start = runStarts[run]
+            let end = runEnds[run]
+            guard start <= end else { continue }
+            for index in start...end {
+                let lower = max(start, index - window)
+                let upper = min(end, index + window)
+                var target = 0.0
+                if upper > lower {
+                    let a = frames[lower].location
+                    let b = frames[upper].location
+                    let span = Double(upper - lower) * dt
+                    let vx = Double(b.x - a.x) * width / span
+                    let vy = Double(b.y - a.y) * height / span
+                    if vx.isFinite, vy.isFinite {
+                        target = followTarget(vx: vx, vy: vy)
+                    }
+                }
+                // Footage from another moment starts with its own turn
+                // rather than swinging over from the last clip's.
+                if index == start, run > 0 {
+                    spring.snap(to: target)
+                } else {
+                    spring.step(toward: target, using: PointerSpring.follow, dt: dt)
+                }
+                frames[index].tiltDegrees = spring.position
+            }
+        }
+    }
+
+    /// The turn, in degrees clockwise, for a velocity in points a second.
+    private static func followTarget(vx: Double, vy: Double) -> Double {
+        let speed = (vx * vx + vy * vy).squareRoot()
+        let moving = max(0, speed - followDeadSpeed)
+        guard moving > 0 else { return 0 }
+        let ratio = moving / followSpeedScale
+        let strength = 1 - exp(-ratio * ratio)
+
+        let heading = atan2(vy, vx) * 180 / .pi
+        var offset = (heading - followRestHeading).truncatingRemainder(dividingBy: 360)
+        if offset > 180 { offset -= 360 }
+        if offset <= -180 { offset += 360 }
+
+        let magnitude = abs(offset)
+        let turn: Double
+        if magnitude <= followFullTurnSpan {
+            turn = min(magnitude, followMaxDegrees)
+        } else {
+            let behind = (180 - magnitude) / (180 - followFullTurnSpan)
+            turn = followMaxDegrees * behind
+        }
+        return (offset < 0 ? -turn : turn) * strength
     }
 
     /// Maps retained source events onto edited time before spring integration.
@@ -585,4 +699,7 @@ nonisolated private enum PointerSpring {
     static let track = SpringConstant(tension: 1_000, friction: 40, inertia: 1, clampsOvershoot: true)
     static let settle = SpringConstant(tension: 300, friction: 30, inertia: 0.3)
     static let lean = SpringConstant(tension: 60, friction: 14, inertia: 1)
+    /// Critically damped and quick: the tip turns with the move, is back
+    /// upright about 150 ms after it lands, and never wobbles past.
+    static let follow = SpringConstant(tension: 400, friction: 40, inertia: 1)
 }

@@ -56,6 +56,39 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How an arrow pointer turns while it moves. Hands, circles and other
+/// cursors always stay upright.
+nonisolated enum RecordingCursorTilt: String, Codable, CaseIterable, Sendable {
+    /// Never turns.
+    case upright
+    /// Sways a few degrees with sideways speed.
+    case lean
+    /// Turns its tip toward where it is heading.
+    case follow
+
+    /// Projects saved with a tilt this build doesn't know keep the lean.
+    init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        self = RecordingCursorTilt(rawValue: rawValue) ?? .lean
+    }
+
+    var title: String {
+        switch self {
+        case .upright: "Upright"
+        case .lean: "Lean"
+        case .follow: "Follow"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .upright: "The pointer never turns"
+        case .lean: "The pointer sways a little as it moves sideways"
+        case .follow: "The pointer turns toward where it is heading, and settles back when it stops"
+        }
+    }
+}
+
 nonisolated enum PointerShape: String, CaseIterable, Sendable {
     case pointer
     case rounded

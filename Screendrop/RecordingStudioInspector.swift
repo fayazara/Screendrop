@@ -905,6 +905,19 @@ struct StudioInspector: View {
                 InspectorToggleRow("Invert colors", isOn: $model.style.invertsCursor)
             }
 
+            if model.style.cursorStyle.shape?.isCircle != true {
+                InspectorSegmented(
+                    options: RecordingCursorTilt.allCases,
+                    isSelected: { $0 == model.style.cursorTilt },
+                    onTap: { model.style.cursorTilt = $0 },
+                    label: { tilt in
+                        Text(tilt.title)
+                            .font(.inspectorSegment)
+                            .help(tilt.help)
+                    }
+                )
+            }
+
             InspectorToggleRow("Hide when still", isOn: $model.style.hidesIdleCursor)
                 .help("Fade the pointer out after it rests for a few seconds")
 

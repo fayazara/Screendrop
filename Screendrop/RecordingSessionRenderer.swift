@@ -136,6 +136,7 @@ enum RecordingSessionRenderer {
                 fallbackArtwork: PointerArtworkCapture.defaultArtwork(),
                 hideAfterInactivity: style.idleCursorHideDelay,
                 hidesWhileTyping: style.hidesCursorWhileTyping,
+                tilt: style.cursorTilt,
                 clipTimeline: clipTimeline
             )
             : nil

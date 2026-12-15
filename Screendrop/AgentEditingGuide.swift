@@ -38,6 +38,7 @@ enum AgentEditingGuide {
         exportAspect: \(values(ExportAspectPreset.self))
         exportAspectMode: \(values(ExportAspectContentMode.self))
         style.cursorStyle: \(values(RecordingCursorStyle.self))
+        style.cursorTilt (how an arrow pointer turns as it moves; omitted means lean): \(values(RecordingCursorTilt.self))
         exportSettings.quality: \(values(VideoCompressionQuality.self))
         exportSettings.speed: \(values(VideoCompressionSpeed.self))
         exportSettings.codec: \(values(VideoCompressionCodec.self))
@@ -50,7 +51,7 @@ enum AgentEditingGuide {
         sections.append("""
         ## Project fields (update_project)
         style: background, padding, cornerRadius, shadow, cursorScale, hidesCursor, cursorStyle, \
-        invertsCursor, hidesIdleCursor, hidesCursorWhileTyping, cameraIsVisible, cameraRoundness, cameraLayout, cameraShrinksDuringZoom, \
+        cursorTilt, invertsCursor, hidesIdleCursor, hidesCursorWhileTyping, cameraIsVisible, cameraRoundness, cameraLayout, cameraShrinksDuringZoom, \
         cameraZoomShrinkAmount, cameraFaceLight, cameraSkinSmoothing.
         Toggles: zoomEnabled, showsClickEffects, showsKeystrokes, showsSingleKeys, showsSpeedBadge, showsSubtitles, \
         subtitleWordHighlight. Subtitle look: subtitleVerticalPosition (0.1-0.95), subtitleFontScale (0.6-1.8).

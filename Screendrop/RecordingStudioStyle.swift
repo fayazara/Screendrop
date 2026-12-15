@@ -385,6 +385,8 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     var cursorStyle: RecordingCursorStyle?
     /// Nil unless the vector pointers are inverted.
     var invertsCursor: Bool?
+    /// Nil while it is the lean, which projects saved before it had.
+    var cursorTilt: RecordingCursorTilt?
     /// Nil unless a resting pointer fades away.
     var hidesIdleCursor: Bool?
     /// Nil unless the pointer steps aside while text is typed.
@@ -424,6 +426,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
         hidesCursor = style.hidesCursor ? true : nil
         cursorStyle = style.cursorStyle == .system ? nil : style.cursorStyle
         invertsCursor = style.invertsCursor ? true : nil
+        cursorTilt = style.cursorTilt == .lean ? nil : style.cursorTilt
         hidesIdleCursor = style.hidesIdleCursor ? true : nil
         hidesCursorWhileTyping = style.hidesCursorWhileTyping ? true : nil
         cameraIsVisible = style.camera.isVisible
@@ -463,6 +466,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
             hidesCursor: hidesCursor ?? false,
             cursorStyle: cursorStyle ?? .system,
             invertsCursor: invertsCursor ?? false,
+            cursorTilt: cursorTilt ?? .lean,
             hidesIdleCursor: hidesIdleCursor ?? false,
             hidesCursorWhileTyping: hidesCursorWhileTyping ?? false,
             camera: RecordingCameraBubbleSettings(
@@ -510,6 +514,7 @@ struct RecordingStudioStyle: Equatable {
     var cursorStyle = RecordingCursorStyle.system
     /// Black vector pointers with a white outline.
     var invertsCursor = false
+    var cursorTilt = RecordingCursorTilt.lean
     /// Fades the pointer out once it has rested for `idleCursorDelay`, and
     /// back in just before it moves or clicks again.
     var hidesIdleCursor = false
