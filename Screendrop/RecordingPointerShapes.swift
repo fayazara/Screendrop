@@ -20,6 +20,7 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
     case rounded
     case sharp
     case triangle
+    case soft
     case transparent
 
     /// Projects saved with a style this build no longer has open on the
@@ -37,6 +38,7 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
         case .rounded: "Rounded"
         case .sharp: "Sharp"
         case .triangle: "Triangle"
+        case .soft: "Soft"
         case .transparent: "Circle"
         }
     }
@@ -48,6 +50,7 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
         case .rounded: .rounded
         case .sharp: .sharp
         case .triangle: .triangle
+        case .soft: .soft
         case .transparent: .transparent
         }
     }
@@ -58,6 +61,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
     case rounded
     case sharp
     case triangle
+    case soft
     case hand
     case transparent
 
@@ -137,6 +141,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
         case .rounded: CGPoint(x: 27, y: 27)
         case .sharp: CGPoint(x: 29, y: 29)
         case .triangle: CGPoint(x: 39, y: 39)
+        case .soft: CGPoint(x: 30, y: 30)
         case .hand: CGPoint(x: 78, y: 30)
         case .transparent: CGPoint(x: Self.canvas / 2, y: Self.canvas / 2)
         }
@@ -159,6 +164,13 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
         case .triangle:
             [Outline(fills: true, lineWidth: 20, isRound: false, path: """
             M34.9984 51.7987C31.5201 39.7099 42.7099 28.5201 54.7987 31.9984L221.466 79.953C234.78 83.7836 237.294 101.669 225.836 109.457C176.203 143.195 145.372 173.444 112.534 222.153C104.736 233.719 86.6395 231.279 82.7824 217.873L34.9984 51.7987Z
+            """)]
+        case .soft:
+            // Drawn in Figma on a 116-unit frame, scaled by 2.1 onto the canvas;
+            // its thinner outline is kept in proportion. The right wing mirrors
+            // the bottom one over the diagonal, so the two match exactly.
+            [Outline(fills: true, lineWidth: 14.7, isRound: false, path: """
+            M71.83 217.31L22.3 61.88C14.51 37.43 37.43 14.51 61.88 22.3L217.31 71.83C246.33 81.08 246.64 122.02 217.77 131.71L164.19 149.69C154.77 152.85 152.85 154.77 149.69 164.19L131.71 217.77C122.02 246.64 81.08 246.33 71.83 217.31Z
             """)]
         case .hand:
             [
