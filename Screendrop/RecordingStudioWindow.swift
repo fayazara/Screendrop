@@ -196,7 +196,7 @@ private struct RecordingStudioContent: View {
     private var stage: some View {
         StudioCanvas(model: model, bottomReserve: floatsChrome ? 72 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(AnnotationEditorWorkspaceBackground())
+            .background(AnnotationEditorWorkspaceBackground(fill: InspectorControlPalette.groupedBackground))
             .overlay(alignment: .bottom) {
                 if model.isCroppingVideo {
                     GlassCropBar(
@@ -403,9 +403,10 @@ private struct StudioCanvas: View {
             }
             .coordinateSpace(name: VideoCropOverlay.coordinateSpaceName)
             .frame(width: canvasSize.width, height: canvasSize.height)
-            // Square like the exported video, lifted off the workspace by a
-            // hairline and a soft shadow instead of a rounded mask that also
-            // clipped the camera bubble.
+            // Square like the exported video, set on the workspace the way
+            // the inspector's cards sit on theirs: a hairline and a contact
+            // shadow, no floating-paper drop. (A rounded mask would also
+            // clip the camera bubble.)
             .clipped()
             .overlay {
                 Rectangle()
@@ -415,7 +416,7 @@ private struct StudioCanvas: View {
             .background {
                 Rectangle()
                     .fill(Color.black)
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 14, y: 5)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.06), radius: 3, y: 1)
             }
             .motion(.morphQuick, value: skimTime == nil)
             .position(x: proxy.size.width / 2, y: (proxy.size.height - bottomReserve) / 2)
@@ -432,7 +433,7 @@ private struct StudioCanvas: View {
     }
 
     private var canvasEdge: Color {
-        colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.12)
+        colorScheme == .dark ? Color.white.opacity(0.1) : Color.black.opacity(0.08)
     }
 
     private func togglePlayback() {
