@@ -157,6 +157,7 @@ struct InspectorSlider: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.inspectorUsesCards) private var usesCards
     @FocusState private var focusedPart: FocusedPart?
     @State private var draftText = ""
     @State private var editingBaselineText = ""
@@ -192,7 +193,13 @@ struct InspectorSlider: View {
         .frame(maxWidth: .infinity)
         // No focus ring: like every other control in the panel, the field
         // says it is in use with its fill, and typing shows a caret.
-        .background(shape.fill(fieldFill))
+        .background {
+            if usesCards {
+                valueTrack.clipShape(shape)
+            } else {
+                shape.fill(fieldFill)
+            }
+        }
         .onHover { isHovering = $0 }
         .onAppear(perform: syncDraftText)
         .onDisappear {
@@ -302,6 +309,54 @@ struct InspectorSlider: View {
             .help("Enter an exact value for \(title)")
     }
 
+    /// In a card the field shows where its value sits in the range: a
+    /// quiet fill up to it (from zero, on a signed range) and a short mark
+    /// at its end, so a row reads at a glance without reading the number.
+    private var valueTrack: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let span = fillSpan
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(fieldFill)
+                Rectangle()
+                    .fill(Color.primary.opacity(valueFillOpacity))
+                    .frame(width: max(0, (span.upper - span.lower) * width))
+                    .offset(x: span.lower * width)
+                Capsule()
+                    .fill(Color.primary.opacity(isActive ? 0.42 : 0.24))
+                    .frame(width: 2, height: 14)
+                    .position(
+                        x: min(max(span.mark * width, 4), max(width - 4, 4)),
+                        y: proxy.size.height / 2
+                    )
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var valueFillOpacity: Double {
+        switch (colorScheme == .dark, isActive) {
+        case (true, true): 0.08
+        case (true, false): 0.055
+        case (false, true): 0.06
+        case (false, false): 0.04
+        }
+    }
+
+    /// The filled part of the track and the value's mark, as fractions of
+    /// the width. Non-finite ranges and values draw an empty track.
+    private var fillSpan: (lower: CGFloat, upper: CGFloat, mark: CGFloat) {
+        let span = range.upperBound - range.lowerBound
+        guard span.isFinite, span > 0, value.isFinite else { return (0, 0, 0) }
+        let mark = min(max((value - range.lowerBound) / span, 0), 1)
+        if range.lowerBound < 0, range.upperBound > 0 {
+            let zero = -range.lowerBound / span
+            return (min(zero, mark), max(zero, mark), mark)
+        }
+        return (0, mark, mark)
+    }
+
     /// Hovered, scrubbed, or being typed into. A scrubber keeps keyboard
     /// focus after a drag for the arrow keys, but that alone doesn't keep
     /// the field lit.
@@ -392,8 +447,18 @@ struct InspectorSlider: View {
 /// than stretching across it.
 struct InspectorHalfField<Content: View>: View {
     @ViewBuilder let content: () -> Content
+    @Environment(\.inspectorUsesCards) private var usesCards
 
     var body: some View {
+        // In a card every field is a full row, so there is no grid to keep.
+        if usesCards {
+            content()
+        } else {
+            pair
+        }
+    }
+
+    private var pair: some View {
         InspectorFieldPair {
             content()
         } trailing: {
@@ -407,9 +472,15 @@ struct InspectorHalfField<Content: View>: View {
 struct InspectorFieldPair<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.inspectorUsesCards) private var usesCards
 
     var body: some View {
-        HStack(spacing: InspectorMetrics.rowSpacing) {
+        // Cards stack the pair as two full rows: one label and one value
+        // per line, the way the rest of the card reads.
+        let layout = usesCards
+            ? AnyLayout(VStackLayout(spacing: InspectorMetrics.rowSpacing))
+            : AnyLayout(HStackLayout(spacing: InspectorMetrics.rowSpacing))
+        layout {
             leading()
                 .frame(maxWidth: .infinity)
             trailing()

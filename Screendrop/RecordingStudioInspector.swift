@@ -58,9 +58,15 @@ struct StudioInspector: View {
     @State private var transcriptTab: StudioTranscriptTab = .captions
     @State private var isAudioExportOptionsPresented = false
     @State private var page: StudioInspectorPage?
-    /// Sections folded to their one-line summary, kept across projects and
-    /// launches. Comma-separated section names; everything else is open.
-    @AppStorage("StudioInspectorFoldedSections") private var foldedSectionNames = ""
+
+    private enum SectionID: String {
+        case frame, camera, zoom, cursor, keystrokes, captions, speedBadge, sounds, audio, clip
+    }
+
+    /// Open cards, kept across projects and launches. Comma-separated
+    /// section names; a first run opens only Frame, so the list starts as
+    /// one set of controls and a column of summaries.
+    @AppStorage("StudioInspectorOpenCards") private var openSectionNames = SectionID.frame.rawValue
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -98,7 +104,9 @@ struct StudioInspector: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(.top, InspectorCardMetrics.margin)
             .padding(.bottom, 12)
+            .environment(\.inspectorUsesCards, true)
         }
         // Each page opens at its top.
         .id(content)
@@ -171,18 +179,14 @@ struct StudioInspector: View {
 
     // MARK: Look
 
-    /// One list, ordered by what it touches: what the video looks like, how
-    /// the camera moves, the pointer, text over the video, sound, and the
-    /// clip under the playhead. Each feature is one line while it is off.
+    /// One list of cards, ordered by what they touch: the canvas and frame,
+    /// how the camera moves, the pointer, text over the video, sound, and
+    /// the clip under the playhead. A folded card is one line with a
+    /// summary; a feature that is off is one line with its switch.
     @ViewBuilder
     private var lookPage: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
-
-            canvasControls
-                .padding(.horizontal, InspectorMetrics.horizontalPadding)
-                .padding(.top, 10)
-                .padding(.bottom, 2)
+        VStack(alignment: .leading, spacing: InspectorCardMetrics.spacing) {
+            canvasSection
             frameSection
             if model.hasCameraVideo {
                 cameraSection
@@ -194,32 +198,22 @@ struct StudioInspector: View {
                 cursorSection
             }
 
-            if hasCaptions || model.hasKeystrokes || model.hasSpedUpClips {
-                if hasCaptions {
-                    captionsSection
-                }
-                if model.hasKeystrokes {
-                    keystrokesSection
-                }
-                // Only offered once some clip actually plays faster than recorded.
-                if model.hasSpedUpClips {
-                    speedBadgeSection
-                }
-            }
-
+            if model.hasKeystrokes { keystrokesSection }
+            if hasCaptions { captionsSection }
+            // Only offered once some clip actually plays faster than recorded.
+            if model.hasSpedUpClips { speedBadgeSection }
             audioSection
             if model.hasTypingForSounds || model.hasClicksForSounds {
                 inputSoundsSection
             }
 
             // Always the selected clip, or the one under the playhead, so the
-            // section never comes and goes - the clip lane selects on every
-            // scrub, and a section appearing would shove the list about.
+            // card never comes and goes - the clip lane selects on every
+            // scrub, and a card appearing would shove the list about.
             if let clip = shownClip {
                 clipSection(for: clip)
             }
         }
-        .environment(\.inspectorUsesListHeaders, true)
         // The canvas glides to a new shape, but the panel answers at once:
         // the Fit/Fill row is simply there, and nothing below it drifts for
         // the length of the canvas move.
@@ -228,11 +222,21 @@ struct StudioInspector: View {
         }
     }
 
+    /// The saved look and the canvas shape. Always open: it is two rows.
+    private var canvasSection: some View {
+        InspectorSection("Canvas") {
+            VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
+                canvasControls
+            }
+        }
+    }
+
     private var frameSection: some View {
         InspectorSection(
             "Frame",
             summary: frameSummary,
-            isExpanded: expansion("Frame"),
+            isExpanded: expansion(.frame),
             accessory: {
                 if !usesDefaultLayout {
                     InspectorResetButton(help: "Reset padding, corners and shadow") {
@@ -265,7 +269,7 @@ struct StudioInspector: View {
             summary: model.style.camera.isVisible ? cameraSummary : nil,
             isOn: $model.style.camera.isVisible,
             toggleTitle: "Show camera",
-            isExpanded: expansion("Camera")
+            isExpanded: expansion(.camera)
         ) {
             cameraControls
         }
@@ -277,7 +281,7 @@ struct StudioInspector: View {
             summary: model.zoomEnabled ? zoomSummary : nil,
             isOn: $model.zoomEnabled,
             toggleTitle: "Enable zooms",
-            isExpanded: expansion("Zoom")
+            isExpanded: expansion(.zoom)
         ) {
             zoomControls
         }
@@ -292,7 +296,7 @@ struct StudioInspector: View {
                 set: { model.style.hidesCursor = !$0 }
             ),
             toggleTitle: "Show mouse pointer",
-            isExpanded: expansion("Cursor"),
+            isExpanded: expansion(.cursor),
             accessory: {
                 if model.style.cursorScale != RecordingStudioStyle.defaultCursorScale,
                    !model.style.hidesCursor {
@@ -312,10 +316,10 @@ struct StudioInspector: View {
     private var keystrokesSection: some View {
         InspectorSection(
             "Keystrokes",
-            summary: model.showsKeystrokes ? placementSummary(model.keystrokePlacement) : nil,
+            summary: model.showsKeystrokes ? model.keystrokePlacement.positionTitle : nil,
             isOn: $model.showsKeystrokes,
             toggleTitle: "Show keystrokes",
-            isExpanded: expansion("Keystrokes")
+            isExpanded: expansion(.keystrokes)
         ) {
             keystrokeControls
         }
@@ -335,7 +339,7 @@ struct StudioInspector: View {
                 }
             ),
             toggleTitle: "Play typing and click sounds",
-            isExpanded: expansion("Sounds")
+            isExpanded: expansion(.sounds)
         ) {
             inputSoundControls
         }
@@ -344,10 +348,10 @@ struct StudioInspector: View {
     private var speedBadgeSection: some View {
         InspectorSection(
             "Speed Badge",
-            summary: model.showsSpeedBadge ? placementSummary(model.speedBadgePlacement) : nil,
+            summary: model.showsSpeedBadge ? model.speedBadgePlacement.positionTitle : nil,
             isOn: $model.showsSpeedBadge,
             toggleTitle: "Show speed badge",
-            isExpanded: expansion("Speed Badge")
+            isExpanded: expansion(.speedBadge)
         ) {
             speedBadgeControls
         }
@@ -358,7 +362,7 @@ struct StudioInspector: View {
         InspectorSection(
             "Clip",
             summary: clipSummary(for: clip),
-            isExpanded: expansion("Clip"),
+            isExpanded: expansion(.clip),
             accessory: {
                 if model.canDeleteSelectedClip, model.selectedClipID == clip.id {
                     InspectorIconButton(systemName: "trash", help: "Delete Clip") {
@@ -380,7 +384,7 @@ struct StudioInspector: View {
             summary: captionsToggle?.wrappedValue == false ? nil : captionsSummary,
             isOn: captionsToggle,
             toggleTitle: "Show subtitles",
-            isExpanded: expansion("Captions"),
+            isExpanded: expansion(.captions),
             accessory: {
                 if model.transcriptionState.isTranscribing {
                     ProgressView()
@@ -438,18 +442,18 @@ struct StudioInspector: View {
 
     // MARK: Folding
 
-    private var foldedSections: Set<String> {
-        Set(foldedSectionNames.split(separator: ",").map(String.init))
+    private var openSections: Set<String> {
+        Set(openSectionNames.split(separator: ",").map(String.init))
     }
 
-    /// Whether a section is open; folding one keeps it folded next time.
-    private func expansion(_ section: String) -> Binding<Bool> {
+    /// Whether a card is open; each folds on its own and stays as left.
+    private func expansion(_ section: SectionID) -> Binding<Bool> {
         Binding(
-            get: { !foldedSections.contains(section) },
+            get: { openSections.contains(section.rawValue) },
             set: { isOpen in
-                var folded = foldedSections
-                if isOpen { folded.remove(section) } else { folded.insert(section) }
-                foldedSectionNames = folded.sorted().joined(separator: ",")
+                var open = openSections
+                if isOpen { open.insert(section.rawValue) } else { open.remove(section.rawValue) }
+                openSectionNames = open.sorted().joined(separator: ",")
             }
         )
     }
@@ -489,10 +493,6 @@ struct StudioInspector: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private func placementSummary(_ placement: RecordingKeystrokePlacement) -> String {
-        "\(placement.isTop ? "Top" : "Bottom") \(placement.title.lowercased())"
-    }
-
     private var audioSummary: String? {
         if let replacement = model.replacementAudio { return replacement.displayName }
         guard model.hasAudio else { return nil }
@@ -510,19 +510,16 @@ struct StudioInspector: View {
         return model.clipTimeline.segments.first { $0.id == playheadClipID }
     }
 
-    /// Which clip the section acts on, so a scrub that moves it to another
-    /// clip never goes unnoticed: its place, where it plays, its speed, and
-    /// "At playhead" when it isn't one the user picked.
     private func clipSummary(for clip: RecordingClipSegment) -> String {
         let segments = model.clipTimeline.segments
         let speed = RecordingClipSegment.speedTitle(clip.speed)
-        guard segments.count > 1,
-              let index = segments.firstIndex(where: { $0.id == clip.id }),
-              let range = model.clipTimeline.editorRange(for: clip.id) else {
-            return speed
+        let sound = clip.isMuted ? "Muted" : InspectorValueFormat.percent().displayString(for: CGFloat(clip.volume))
+        let settings = model.hasAudio ? "\(speed) · \(sound)" : speed
+        guard segments.count > 1, let index = segments.firstIndex(where: { $0.id == clip.id }) else {
+            return settings
         }
-        let place = "\(index + 1) of \(segments.count) · \(studioTimecode(range.lowerBound))–\(studioTimecode(range.upperBound)) · \(speed)"
-        return model.selectedClipID == clip.id ? place : "At playhead · \(place)"
+        let location = model.selectedClipID == nil ? "At playhead" : "\(index + 1) of \(segments.count)"
+        return "\(location) · \(settings)"
     }
 
     // MARK: Pages
@@ -582,8 +579,7 @@ struct StudioInspector: View {
                 }
             }
         }
-        .padding(.horizontal, InspectorMetrics.horizontalPadding)
-        .padding(.top, 10)
+        .padding(.horizontal, InspectorCardMetrics.margin + 2)
         .padding(.bottom, 4)
     }
 
@@ -594,11 +590,12 @@ struct StudioInspector: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
-            .padding(.horizontal, InspectorMetrics.horizontalPadding)
-            .padding(.top, InspectorMetrics.headerSpacing)
+            .padding(InspectorCardMetrics.inset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(!isActive)
             .opacity(isActive ? 1 : 0.45)
+            .inspectorCard()
+            .padding(.top, 6)
     }
 
     private func backToLook() {
@@ -632,7 +629,7 @@ struct StudioInspector: View {
         InspectorSection(
             "Audio",
             summary: audioSummary,
-            isExpanded: expansion("Audio"),
+            isExpanded: expansion(.audio),
             accessory: {
                 if model.replacementAudio != nil {
                     Group {
@@ -706,34 +703,11 @@ struct StudioInspector: View {
 
     private var frameControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorFieldPair {
-                InspectorSlider(
-                    "Padding",
-                    value: $model.style.padding,
-                    range: 0...0.18,
-                    format: .percent()
-                )
-            } trailing: {
-                InspectorSlider(
-                    "Corners",
-                    value: $model.style.cornerRadius,
-                    range: 0...0.08,
-                    format: .percent()
-                )
-            }
-
-            InspectorHalfField {
-                InspectorSlider(
-                    "Shadow",
-                    value: $model.style.shadow,
-                    range: 0...1,
-                    format: .percent()
-                )
-                // The shadow falls on the background; with none there is
-                // nothing for it to fall on.
+            InspectorSlider("Padding", value: $model.style.padding, range: 0...0.18, format: .percent())
+            InspectorSlider("Corners", value: $model.style.cornerRadius, range: 0...0.08, format: .percent())
+            InspectorSlider("Shadow", value: $model.style.shadow, range: 0...1, format: .percent())
                 .disabled(model.style.background == .none)
                 .opacity(model.style.background == .none ? 0.4 : 1)
-            }
         }
     }
 
@@ -939,17 +913,10 @@ struct StudioInspector: View {
                     .help("Fade the pointer out as you start typing, until it moves again")
             }
 
+            cursorSizeSlider
             if model.canShowPressEffects {
-                InspectorFieldPair {
-                    cursorSizeSlider
-                } trailing: {
-                    InspectorSwitchField("Clicks", isOn: $model.showsClickEffects)
-                        .help("Highlight each click with a ring")
-                }
-            } else {
-                InspectorHalfField {
-                    cursorSizeSlider
-                }
+                InspectorToggleRow("Highlight clicks", isOn: $model.showsClickEffects)
+                    .help("Highlight each click with a ring")
             }
         }
     }
@@ -1103,30 +1070,26 @@ struct StudioInspector: View {
     /// picture onto an audio lane.
     @ViewBuilder
     private func clipSoundControls(for clip: RecordingClipSegment) -> some View {
-        InspectorFieldPair {
-            InspectorSlider(
-                "Volume",
-                value: Binding(
-                    get: { CGFloat(clip.volume) },
-                    set: { value in
-                        model.editClipSound(id: clip.id, actionName: "Change Clip Volume") {
-                            $0.volume = Double(value)
-                        }
+        InspectorSlider(
+            "Volume",
+            value: Binding(
+                get: { CGFloat(clip.volume) },
+                set: { value in
+                    model.editClipSound(id: clip.id, actionName: "Change Clip Volume") {
+                        $0.volume = Double(value)
                     }
-                ),
-                range: 0...2,
-                format: .percent()
-            )
-            .disabled(clip.isMuted)
-        } trailing: {
-            InspectorActionButton(
-                clip.isMuted ? "Unmute" : "Mute",
-                systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2"
-            ) {
-                model.toggleClipMuted(id: clip.id)
-            }
-            .help("Silence this clip's own sound (V)")
-        }
+                }
+            ),
+            range: 0...2,
+            format: .percent()
+        )
+        .disabled(clip.isMuted)
+
+        InspectorToggleRow("Mute", isOn: Binding(
+            get: { clip.isMuted },
+            set: { if $0 != clip.isMuted { model.toggleClipMuted(id: clip.id) } }
+        ))
+        .help("Silence this clip's own sound (V)")
 
         InspectorActionButton("Detach Audio", systemImage: "waveform.badge.minus") {
             withAnimation(.morphIfAllowed) { model.detachAudio(fromClipID: clip.id) }
@@ -1178,7 +1141,7 @@ struct StudioInspector: View {
 
     private var keystrokeControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            StudioPlacementPicker(selection: $model.keystrokePlacement)
+            StudioPlacementPicker(sample: "⌘K", selection: $model.keystrokePlacement)
                 .help("Shortcuts you pressed while recording appear as a caption")
 
             if model.hasPlainKeys {
@@ -1241,7 +1204,7 @@ struct StudioInspector: View {
     }
 
     private var speedBadgeControls: some View {
-        StudioPlacementPicker(selection: $model.speedBadgePlacement)
+        StudioPlacementPicker(sample: "2×", selection: $model.speedBadgePlacement)
             .help("Sped-up clips carry a “2× ›››” badge while they play")
     }
 
@@ -1445,23 +1408,11 @@ struct StudioInspector: View {
                     .transition(.blurPop)
             }
 
-            // A silent recording has nothing to send out, but it can still
-            // be given a soundtrack - so only the export half is withheld.
-            // With a replaced soundtrack, its sync sits beside the volume:
-            // both are levels of the video's own sound.
-            if model.replacementAudio != nil {
-                InspectorFieldPair {
-                    InspectorSlider("Master", value: $model.audioVolume, range: 0...2, format: .percent())
-                        .help("The level of the whole video's sound, on top of each clip's own volume")
-                } trailing: {
-                    soundtrackSyncSlider
-                }
-            } else if model.hasAudio {
-                InspectorHalfField {
-                    InspectorSlider("Master", value: $model.audioVolume, range: 0...2, format: .percent())
-                        .help("The level of the whole video's sound, on top of each clip's own volume")
-                }
+            if model.hasAudio {
+                InspectorSlider("Master volume", value: $model.audioVolume, range: 0...2, format: .percent())
+                    .help("The level of the whole video's sound, on top of each clip's own volume")
             }
+            if model.replacementAudio != nil { soundtrackSyncSlider }
 
             HStack(spacing: InspectorMetrics.rowSpacing) {
                 if model.hasAudio {
@@ -1688,7 +1639,7 @@ struct StudioInspector: View {
     }
 
     private var sidebarBackground: Color {
-        InspectorControlPalette.panelBackground(for: colorScheme)
+        InspectorControlPalette.groupedBackground
     }
 }
 
@@ -2155,67 +2106,76 @@ private struct StudioCursorStylePicker: View {
     }
 }
 
-/// Where a caption-like badge sits, picked on a little frame: two rows of
-/// three cells standing for the video's top and bottom edges, each with a
-/// bar drawn where the badge would land. One control instead of a Top and a
-/// Bottom row that read as two separate choices.
+private extension RecordingKeystrokePlacement {
+    var positionTitle: String {
+        "\(isTop ? "Top" : "Bottom") \(title.lowercased())"
+    }
+}
+
+/// Where a caption-like badge sits, picked on a small picture of the
+/// video: six spots along its top and bottom edges, the chosen one showing
+/// the badge itself, so the control reads as "it goes here".
 private struct StudioPlacementPicker: View {
+    let sample: String
     @Binding var selection: RecordingKeystrokePlacement
 
     @State private var hovered: RecordingKeystrokePlacement?
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let inset: CGFloat = 3
     private static let rows: [[RecordingKeystrokePlacement]] = [
         [.topLeft, .topCenter, .topRight],
         [.bottomLeft, .bottomCenter, .bottomRight],
     ]
-
-    private var trackShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
-    }
-
-    /// Nested inside the track: its radius less the inset, never equal.
-    private var cellShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius - Self.inset, style: .continuous)
-    }
+    /// Between the field and the picture inside it.
+    private static let inset: CGFloat = 5
 
     var body: some View {
+        let field = RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
+        // Concentric with the field: its radius less the inset.
+        let screen = RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius - Self.inset, style: .continuous)
+
         VStack(spacing: 0) {
             ForEach(Self.rows, id: \.self) { row in
                 HStack(spacing: 0) {
-                    ForEach(row) { placement in
-                        cell(placement)
-                    }
+                    ForEach(row) { spot($0) }
                 }
             }
         }
+        .padding(3)
+        .background(screen.fill(InspectorControlPalette.cardFill))
+        .overlay(screen.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
         .padding(Self.inset)
-        .frame(height: InspectorMetrics.controlHeight * 2 - 8)
-        .background(trackShape.fill(InspectorControlPalette.trackFill(for: colorScheme)))
+        .frame(height: 76)
+        .background(field.fill(InspectorControlPalette.trackFill(for: colorScheme)))
     }
 
-    private func cell(_ placement: RecordingKeystrokePlacement) -> some View {
+    private func spot(_ placement: RecordingKeystrokePlacement) -> some View {
         let isSelected = placement == selection
+        let isHovered = hovered == placement
         return Button {
             selection = placement
         } label: {
-            Capsule()
-                .fill(isSelected ? Palette.accent : Color.primary.opacity(hovered == placement ? 0.45 : 0.25))
-                .frame(width: 18, height: 4)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(of: placement))
-                .background {
-                    if isSelected {
-                        cellShape
-                            .fill(InspectorControlPalette.selectedChipFill(for: colorScheme))
-                            .shadow(color: InspectorControlPalette.selectedChipShadow(for: colorScheme), radius: 1, y: 0.5)
-                    } else if hovered == placement {
-                        cellShape.fill(InspectorControlPalette.hoverFill)
-                    }
+            ZStack {
+                if isSelected {
+                    Text(sample)
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(InspectorControlPalette.cardFill)
+                        .padding(.horizontal, 5)
+                        .frame(height: 16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.primary.opacity(0.85))
+                        )
+                } else {
+                    Capsule()
+                        .fill(Color.primary.opacity(isHovered ? 0.4 : 0.16))
+                        .frame(width: 16, height: 4)
                 }
-                .contentShape(cellShape)
+            }
+            .frame(height: 16)
+            .padding(4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -2226,19 +2186,8 @@ private struct StudioPlacementPicker: View {
                 hovered = nil
             }
         }
-        .help("\(placement.isTop ? "Top" : "Bottom") \(placement.title.lowercased())")
-        .accessibilityLabel("\(placement.isTop ? "Top" : "Bottom") \(placement.title.lowercased())")
+        .help(placement.positionTitle)
+        .accessibilityLabel(placement.positionTitle)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func alignment(of placement: RecordingKeystrokePlacement) -> Alignment {
-        switch placement {
-        case .topLeft: .topLeading
-        case .topCenter: .top
-        case .topRight: .topTrailing
-        case .bottomLeft: .bottomLeading
-        case .bottomCenter: .bottom
-        case .bottomRight: .bottomTrailing
-        }
     }
 }

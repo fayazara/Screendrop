@@ -1264,7 +1264,7 @@ private struct StudioSubtitleBarView: View {
 }
 
 
-private extension RecordingKeystrokePlacement {
+extension RecordingKeystrokePlacement {
     var alignment: Alignment {
         switch self {
         case .topLeft: .topLeading

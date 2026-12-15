@@ -53,6 +53,21 @@ enum InspectorMetrics {
     static let columnMaxWidth: CGFloat = 440
 }
 
+/// Studio's grouped inspector: each section is a card on a recessed panel,
+/// its fields inset concentrically inside it.
+enum InspectorCardMetrics {
+    /// From a card's edge to the fields inside it.
+    static let inset: CGFloat = 8
+    /// Tighter than strictly concentric (field radius + inset = 16), which
+    /// read as too round at sidebar scale.
+    static let radius: CGFloat = 12
+    /// From the panel's edge to a card.
+    static let margin: CGFloat = 10
+    /// Between two cards.
+    static let spacing: CGFloat = 8
+    static let headerHeight: CGFloat = 38
+}
+
 enum InspectorControlPalette {
     /// The opaque surface every fill below is tuned against. Track and
     /// selection fills sit at 4–10% opacity, so they only read as a control
@@ -86,6 +101,16 @@ enum InspectorControlPalette {
     static var selectedForeground: Color { Palette.label }
     /// The ring around a selected swatch or tile.
     static var selectionRing: Color { Palette.accent }
+
+    /// The recessed ground cards sit on.
+    static let groupedBackground = Color(nsColor: NSColor(name: "screendrop.inspectorGrouped") {
+        $0.isDarkAppearance ? NSColor(white: 0.13, alpha: 1) : NSColor(white: 0.955, alpha: 1)
+    })
+
+    /// A card's surface: opaque, so field fills read the same on every card.
+    static let cardFill = Color(nsColor: NSColor(name: "screendrop.inspectorCard") {
+        $0.isDarkAppearance ? NSColor(white: 0.185, alpha: 1) : .white
+    })
 }
 
 // MARK: - Typography
@@ -141,6 +166,28 @@ extension EnvironmentValues {
     /// section's summary set against the trailing edge, before its switch.
     /// Other inspectors keep the compact header.
     @Entry var inspectorUsesListHeaders = false
+    /// Sections draw as cards, and rows as full-width fields.
+    @Entry var inspectorUsesCards = false
+}
+
+private struct InspectorCardSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: InspectorCardMetrics.radius, style: .continuous)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(InspectorControlPalette.cardFill))
+            // Clipped, so a folding body is unrolled by the card's own edge.
+            .clipShape(shape)
+            .hairline(radius: InspectorCardMetrics.radius, opacity: 0.07)
+            .padding(.horizontal, InspectorCardMetrics.margin)
+    }
+}
+
+extension View {
+    /// A card on the grouped panel, inset from its edges.
+    func inspectorCard() -> some View {
+        modifier(InspectorCardSurface())
+    }
 }
 
 /// An on/off choice the size of a scrub field, so it can sit beside one in
@@ -154,16 +201,26 @@ struct InspectorSwitchField: View {
         self._isOn = isOn
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: 6) {
             Text(title)
                 .font(.inspectorLabel)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                // The label is part of the switch, as in a form row.
+                .onTapGesture {
+                    guard isEnabled else { return }
+                    withAnimation(reduceMotion ? nil : .morphQuick) { isOn.toggle() }
+                }
+                .accessibilityHidden(true)
             InspectorToggle(title, isOn: $isOn, size: .small)
         }
-        .padding(.leading, 10)
+        .padding(.leading, 8)
         .padding(.trailing, 7)
         .frame(maxWidth: .infinity)
         .inspectorField()
@@ -194,12 +251,126 @@ struct InspectorSection<Content: View, Accessory: View>: View {
     @State private var isHeaderHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.inspectorUsesListHeaders) private var usesListHeaders
+    @Environment(\.inspectorUsesCards) private var usesCards
 
     private var showsContent: Bool {
         (isOn?.wrappedValue ?? true) && (isExpanded?.wrappedValue ?? true)
     }
 
+    /// A feature that is off has nothing to unfold.
+    private var canExpand: Bool {
+        isExpanded != nil && isOn?.wrappedValue != false
+    }
+
     var body: some View {
+        if usesCards {
+            cardBody
+        } else {
+            listBody
+        }
+    }
+
+    // MARK: Card
+
+    private var cardBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardHeader
+
+            if showsContent {
+                content()
+                    .padding(.horizontal, InspectorCardMetrics.inset)
+                    .padding(.bottom, InspectorCardMetrics.inset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Revealed by the card's edge as it grows, and faded
+                    // with it, so nothing pops in at full strength.
+                    .transition(.opacity)
+            }
+        }
+        .inspectorCard()
+    }
+
+    /// Title on the leading edge; the folded summary, any action, the
+    /// feature's switch and the fold chevron in one trailing column, so
+    /// switches line up from card to card.
+    private var cardHeader: some View {
+        HStack(spacing: 8) {
+            Button(action: toggleExpansion) {
+                HStack(spacing: 6) {
+                    if let symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.highlight)
+                    }
+
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.label)
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    Spacer(minLength: 8)
+
+                    if let summary, !showsContent {
+                        Text(summary)
+                            .font(.inspectorLabel)
+                            .foregroundStyle(Palette.secondaryLabel)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: InspectorCardMetrics.headerHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(canExpand)
+            .accessibilityLabel(title)
+            .accessibilityValue(summary ?? "")
+            .accessibilityHint(canExpand ? (showsContent ? "Collapse" : "Expand") : "")
+            .accessibilityAddTraits(.isHeader)
+
+            accessory()
+
+            if let isOn {
+                InspectorToggle(
+                    toggleTitle.isEmpty ? title : toggleTitle,
+                    isOn: Binding(
+                        get: { isOn.wrappedValue },
+                        set: { value in
+                            withAnimation(.foldIfAllowed) {
+                                isOn.wrappedValue = value
+                                // Turning a feature on opens it, to show
+                                // what it does; off folds it away.
+                                isExpanded?.wrappedValue = value
+                            }
+                        }
+                    ),
+                    size: .small
+                )
+            }
+
+            if isExpanded != nil {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(isHeaderHovering ? Palette.secondaryLabel : Palette.tertiaryLabel)
+                    .rotationEffect(.degrees(showsContent ? 0 : -90))
+                    .frame(width: 14, height: InspectorCardMetrics.headerHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: toggleExpansion)
+                    // Kept in place while off, so the switches stay in line.
+                    .opacity(canExpand ? 1 : 0)
+                    .allowsHitTesting(canExpand)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .onHover { isHeaderHovering = $0 }
+    }
+
+    // MARK: List
+
+    private var listBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
 
@@ -305,7 +476,7 @@ struct InspectorSection<Content: View, Accessory: View>: View {
     }
 
     private func toggleExpansion() {
-        guard let isExpanded else { return }
+        guard canExpand, let isExpanded else { return }
         withAnimation(.foldIfAllowed) {
             isExpanded.wrappedValue.toggle()
         }
@@ -492,6 +663,7 @@ extension ToggleStyle where Self == InkSwitchToggleStyle {
 struct InspectorToggleRow: View {
     let title: String
     @Binding var isOn: Bool
+    @Environment(\.inspectorUsesCards) private var usesCards
 
     init(_ title: String, isOn: Binding<Bool>) {
         self.title = title
@@ -499,6 +671,14 @@ struct InspectorToggleRow: View {
     }
 
     var body: some View {
+        if usesCards {
+            InspectorSwitchField(title, isOn: $isOn)
+        } else {
+            listRow
+        }
+    }
+
+    private var listRow: some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.inspectorLabel)

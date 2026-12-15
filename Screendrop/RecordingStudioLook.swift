@@ -58,7 +58,7 @@ struct RecordingStudioStyleStrip: View {
                 }
 
                 Text(appliedPreset?.name ?? "Custom")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.inspectorValue)
                     .foregroundStyle(.primary.opacity(0.9))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -92,8 +92,6 @@ struct RecordingStudioStyleStrip: View {
         .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
             picker
         }
-        .padding(.horizontal, InspectorMetrics.horizontalPadding)
-        .padding(.top, 12)
         .task(id: model.screenURL) {
             poster = await Self.poster(for: model.screenURL)
         }
