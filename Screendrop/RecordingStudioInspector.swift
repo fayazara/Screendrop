@@ -167,8 +167,6 @@ struct StudioInspector: View {
 
             if model.hasKeystrokes { keystrokesSection }
             if hasCaptions { captionsSection }
-            // Only offered once some clip actually plays faster than recorded.
-            if model.hasSpedUpClips { speedBadgeSection }
             audioSection
             if model.hasTypingForSounds || model.hasClicksForSounds {
                 inputSoundsSection
@@ -180,6 +178,11 @@ struct StudioInspector: View {
             if let clip = shownClip {
                 clipSection(for: clip)
             }
+
+            // Only offered once some clip actually plays faster than
+            // recorded, and below the Clip card: it comes and goes as a
+            // speed is picked there, and must not shove that card about.
+            if model.hasSpedUpClips { speedBadgeSection }
         }
         // The canvas glides to a new shape, but the panel answers at once:
         // the Fit/Fill row is simply there, and nothing below it drifts for
@@ -1062,32 +1065,10 @@ struct StudioInspector: View {
     /// The clip under the playhead: its speed, and deleting it.
     private func clipControls(for clip: RecordingClipSegment) -> some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorSegmented(
-                options: RecordingClipSegment.speedPresets,
-                isSelected: { abs($0 - clip.speed) < 0.001 },
-                onTap: { model.setClipSpeed($0, forClipID: clip.id) },
-                label: { speed in
-                    Text(RecordingClipSegment.speedTitle(speed))
-                        .font(.inspectorSegment)
-                }
-            )
-            .help("Speed of the clip under the playhead. Audio speeds up with it.")
+            StudioClipSpeedPicker(model: model, clip: clip)
 
             if model.hasAudio {
                 clipSoundControls(for: clip)
-            }
-
-            if clip.speed > 1.001, !model.showsSpeedBadge {
-                InspectorToggleRow(
-                    "Show speed badge",
-                    isOn: Binding(
-                        get: { model.showsSpeedBadge },
-                        set: { value in
-                            withAnimation(.foldIfAllowed) { model.showsSpeedBadge = value }
-                        }
-                    )
-                )
-                .transition(AnyTransition(.blurReplace).combined(with: .opacity))
             }
         }
     }
@@ -1714,5 +1695,117 @@ private struct StudioPlacementPicker: View {
         .help(placement.positionTitle)
         .accessibilityLabel(placement.positionTitle)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The clip's speed: five presets and a last segment for any other speed.
+/// That segment shows the custom speed when there is one (an ellipsis
+/// otherwise), and clicking it turns it into a small text box in place,
+/// so the row never changes height.
+private struct StudioClipSpeedPicker: View {
+    let model: RecordingStudioModel
+    let clip: RecordingClipSegment
+
+    private enum Slot: Hashable {
+        case preset(Double)
+        case custom
+    }
+
+    private static let presets: [Double] = [1, 1.5, 2, 3, 4]
+    private static let customWidth: CGFloat = 54
+    private static let format = InspectorValueFormat.magnification(fractionDigits: 2)
+
+    @State private var isEditing = false
+    @State private var draft = ""
+    @State private var selection: TextSelection?
+    @FocusState private var isFieldFocused: Bool
+
+    private var customSpeed: Double? {
+        Self.presets.contains { abs($0 - clip.speed) < 0.001 } ? nil : clip.speed
+    }
+
+    var body: some View {
+        InspectorSegmented(
+            options: Self.presets.map(Slot.preset) + [.custom],
+            isSelected: { slot in
+                switch slot {
+                case .preset(let speed): !isEditing && abs(speed - clip.speed) < 0.001
+                case .custom: isEditing || customSpeed != nil
+                }
+            },
+            onTap: { slot in
+                switch slot {
+                case .preset(let speed):
+                    endEditing(commit: false)
+                    model.setClipSpeed(speed, forClipID: clip.id)
+                case .custom:
+                    beginEditing()
+                }
+            },
+            label: { slot in
+                switch slot {
+                case .preset(let speed):
+                    Text(RecordingClipSegment.speedTitle(speed))
+                        .font(.inspectorSegment)
+                case .custom:
+                    // Wider than the presets, and the same width in every
+                    // state, so "2.22×" has room and nothing shifts as it
+                    // turns into a text box and back.
+                    customLabel
+                        .frame(minWidth: Self.customWidth)
+                }
+            }
+        )
+        .help("Speed of the clip under the playhead. Audio speeds up with it. The last segment takes any speed from 1× to 8×.")
+        // Moving to another clip drops a half-typed speed rather than
+        // landing it on the wrong clip.
+        .onChange(of: clip.id) { _, _ in endEditing(commit: false) }
+        .onChange(of: isFieldFocused) { _, focused in
+            if !focused, isEditing { endEditing(commit: true) }
+        }
+    }
+
+    @ViewBuilder
+    private var customLabel: some View {
+        if isEditing {
+            TextField("Speed", text: $draft, selection: $selection)
+                .textFieldStyle(.plain)
+                .font(.inspectorSegment.monospacedDigit())
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 4)
+                .focused($isFieldFocused)
+                // Focused once it exists: asking before it's in the
+                // hierarchy does nothing.
+                .onAppear { isFieldFocused = true }
+                .onSubmit { endEditing(commit: true) }
+                .onExitCommand { endEditing(commit: false) }
+                .accessibilityLabel("Custom speed")
+        } else if let customSpeed {
+            Text(RecordingClipSegment.speedTitle(customSpeed))
+                .font(.inspectorSegment.monospacedDigit())
+                .accessibilityLabel("Custom speed, \(RecordingClipSegment.speedTitle(customSpeed))")
+        } else {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityLabel("Custom speed")
+        }
+    }
+
+    private func beginEditing() {
+        guard !isEditing else { return }
+        let text = Self.format.editingString(for: CGFloat(clip.speed))
+        draft = text
+        selection = TextSelection(range: text.startIndex..<text.endIndex)
+        isEditing = true
+    }
+
+    private func endEditing(commit: Bool) {
+        guard isEditing else { return }
+        isEditing = false
+        isFieldFocused = false
+        guard commit, let parsed = Self.format.parse(draft) else { return }
+        let speed = (Double(parsed) * 100).rounded() / 100
+        guard speed.isFinite else { return }
+        model.setClipSpeed(speed, forClipID: clip.id)
     }
 }
