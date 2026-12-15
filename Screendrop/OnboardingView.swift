@@ -71,7 +71,7 @@ private struct OnboardingColumn: View {
                     properties: .position,
                     isSource: false
                 )
-                .animation(.spring(duration: 0.6, bounce: 0.18), value: isWelcome)
+                .animation(.boundedSpring(duration: 0.6, bounce: 0.18), value: isWelcome)
         }
     }
 
@@ -179,7 +179,7 @@ private struct RevealModifier: ViewModifier {
             reduceMotion ? .opacity : .asymmetric(
                 insertion: AnyTransition(.blurReplace)
                     .combined(with: .offset(x: 22 * direction))
-                    .animation(.spring(duration: 0.55, bounce: 0.16).delay(0.14 + Double(index) * 0.06)),
+                    .animation(.boundedSpring(duration: 0.55, bounce: 0.16).delay(0.14 + Double(index) * 0.06)),
                 removal: AnyTransition(.blurReplace)
                     .combined(with: .offset(x: -12 * direction))
                     .animation(.easeIn(duration: 0.16))
@@ -202,7 +202,7 @@ private struct StepTicks: View {
                     .frame(width: item == step ? 22 : 7, height: 5)
             }
         }
-        .animation(.spring(duration: 0.5, bounce: 0.25), value: step)
+        .animation(.boundedSpring(duration: 0.5, bounce: 0.25), value: step)
     }
 
     private func color(for item: OnboardingStep) -> Color {

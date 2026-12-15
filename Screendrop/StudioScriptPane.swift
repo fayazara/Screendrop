@@ -965,9 +965,30 @@ private struct StudioSuggestionReview: View {
     @State private var focusedID: String?
     @FocusState private var isFocused: Bool
 
+    init(
+        model: RecordingStudioModel,
+        suggestions: [TranscriptSuggestion],
+        filter: Binding<TranscriptSuggestion.Kind?>,
+        onShow: @escaping (TranscriptSuggestion) -> Void,
+        onDone: @escaping () -> Void
+    ) {
+        self.model = model
+        self.suggestions = suggestions
+        self._filter = filter
+        self.onShow = onShow
+        self.onDone = onDone
+        // Focused from the first frame, so the first row is open as the
+        // review appears rather than opening a frame later.
+        _focusedID = State(initialValue: Self.shown(suggestions, kind: filter.wrappedValue).first?.id)
+    }
+
     private var shown: [TranscriptSuggestion] {
-        guard let filter else { return suggestions }
-        return suggestions.filter { $0.kind == filter }
+        Self.shown(suggestions, kind: filter)
+    }
+
+    private static func shown(_ suggestions: [TranscriptSuggestion], kind: TranscriptSuggestion.Kind?) -> [TranscriptSuggestion] {
+        guard let kind else { return suggestions }
+        return suggestions.filter { $0.kind == kind }
     }
 
     var body: some View {
@@ -1001,6 +1022,10 @@ private struct StudioSuggestionReview: View {
                     .padding(.bottom, 12)
                 }
                 .scrollContentBackground(.hidden)
+                // Another kind is another list: it fades in whole, rather
+                // than each row sliding from where some other row stood.
+                .id(filter)
+                .transition(.opacity.animation(.fade))
                 .onChange(of: focusedID) { _, id in
                     guard let id else { return }
                     withAnimation(.fade) { proxy.scrollTo(id) }
@@ -1022,17 +1047,12 @@ private struct StudioSuggestionReview: View {
             }
         }
         .onExitCommand(perform: onDone)
-        .onAppear {
-            focusedID = shown.first?.id
-            isFocused = true
-        }
-        .onChange(of: filter) {
-            focusedID = self.shown.first?.id
-        }
+        .onAppear { isFocused = true }
         .onChange(of: suggestions.map(\.kind)) {
             // The last of a kind went: show every kind that's left.
             if let filter, !suggestions.contains(where: { $0.kind == filter }) {
                 self.filter = nil
+                focusedID = suggestions.first?.id
             }
         }
     }
@@ -1043,7 +1063,16 @@ private struct StudioSuggestionReview: View {
         return InspectorSegmented(
             options: options,
             isSelected: { $0 == filter },
-            onTap: { filter = $0 }
+            onTap: { kind in
+                // One update for the list and its focus, so the new first
+                // row arrives open instead of opening after it lands.
+                var transaction = Transaction(animation: .fade)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    filter = kind
+                    focusedID = Self.shown(suggestions, kind: kind).first?.id
+                }
+            }
         ) { option in
             let count = option.map { kind in suggestions.count { $0.kind == kind } } ?? suggestions.count
             HStack(spacing: 4) {

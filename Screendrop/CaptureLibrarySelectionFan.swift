@@ -70,13 +70,13 @@ enum SelectionFanGeometry {
     /// cards feel flicked open rather than slid; each card behind waits a
     /// beat for the one in front.
     static func spread(rank: Int) -> Animation {
-        Animation.spring(duration: 0.5, bounce: 0.32).delay(Double(rank) * 0.03)
+        Animation.boundedSpring(duration: 0.5, bounce: 0.32).delay(Double(rank) * 0.03)
     }
     /// The pile chasing the pointer: quick and critically damped, so it
     /// tracks without trailing or wobbling.
     static let follow = Animation.interactiveSpring(response: 0.32, dampingFraction: 0.86)
     /// The lean easing back to centre when the pointer leaves.
-    static let settle = Animation.spring(duration: 0.55, bounce: 0.18)
+    static let settle = Animation.boundedSpring(duration: 0.55, bounce: 0.18)
 }
 
 /// The cards for a given openness and lean, with no state of their own.
