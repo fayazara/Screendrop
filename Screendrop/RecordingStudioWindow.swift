@@ -622,13 +622,25 @@ private struct StudioCanvasComposition: View {
             let timedTexts = isEditingVideoCrop ? [] : model.texts(atEditorTime: time)
             let timedImages = isEditingVideoCrop ? [] : model.images(atEditorTime: time)
 
-            ZStack {
-                StudioBackgroundView(style: model.previewBackground ?? model.style.background)
-                    .frame(width: canvasSize.width, height: canvasSize.height)
-                    .clipped()
+            // The background, card clip and shadow move through the
+            // whole-canvas zoom transform together (identity when that
+            // setting is off); the camera, overlays and captions stay in
+            // canvas space. This layer is clipped to the canvas the way
+            // the exporter clips to its output buffer.
+            let canvasZoom = canvasZoomTransform(layout: layout, state: state)
+            let zoomedCanvasRect = CGRect(origin: .zero, size: canvasSize).applying(canvasZoom)
 
-                screenCard(layout: layout, state: state, time: time)
-                    .opacity(layout.screenOpacity)
+            ZStack {
+                ZStack(alignment: .topLeading) {
+                    StudioBackgroundView(style: model.previewBackground ?? model.style.background)
+                        .frame(width: zoomedCanvasRect.width, height: zoomedCanvasRect.height)
+                        .offset(x: zoomedCanvasRect.minX, y: zoomedCanvasRect.minY)
+
+                    screenCard(layout: layout, state: state, time: time)
+                        .opacity(layout.screenOpacity)
+                }
+                .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+                .clipped()
 
                 if model.showsCameraLayer, layout.bubbleRect.width > 0, layout.cameraOpacity > 0.001 {
                     let settled = model.cameraLayoutTimeline.state(at: time).settledLayout
@@ -781,6 +793,30 @@ private struct StudioCanvasComposition: View {
         return CGSize(width: max(videoSize.width / scale, 160), height: max(videoSize.height / scale, 90))
     }
 
+    /// The whole-canvas zoom transform for this layout and viewport;
+    /// identity when the setting is off, so every use below reduces to
+    /// today's resting card.
+    private func canvasZoomTransform(layout: RecordingStudioLayout, state: ViewportFrame) -> CGAffineTransform {
+        model.style.zoomCanvasAsWell ? layout.canvasZoomTransform(for: state) : .identity
+    }
+
+    private func cardZoomScale(layout: RecordingStudioLayout, state: ViewportFrame) -> CGFloat {
+        canvasZoomTransform(layout: layout, state: state).a
+    }
+
+    /// The card's clip in the card view's local coordinates (its resting
+    /// origin), carried through the whole-canvas zoom transform.
+    private func cardClipShape(layout: RecordingStudioLayout, state: ViewportFrame) -> Path {
+        let transform = canvasZoomTransform(layout: layout, state: state)
+        let rect = layout.cardRect.applying(transform)
+            .offsetBy(dx: -layout.cardRect.minX, dy: -layout.cardRect.minY)
+        return Path(
+            roundedRect: rect,
+            cornerRadius: layout.cardCornerRadius * transform.a,
+            style: .continuous
+        )
+    }
+
     private func screenCard(layout: RecordingStudioLayout, state: ViewportFrame, time: TimeInterval) -> some View {
         // The player layer keeps one size and is scaled to the picture.
         // A video layer can't be animated: resized during a canvas morph
@@ -801,11 +837,16 @@ private struct StudioCanvasComposition: View {
                 y: (0.5 - state.anchor.y) * state.magnification * layout.contentFillSize.height
             )
             .frame(width: layout.cardRect.width, height: layout.cardRect.height)
-            .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius, style: .continuous))
+            // With whole-canvas zooms the clip (and with it the shadow's
+            // silhouette) rides the zoom transform with the background;
+            // the video inside is already magnified around the same
+            // anchor, so the two stay registered. Local coordinates are
+            // the resting card's, hence the offset back by its origin.
+            .clipShape(cardClipShape(layout: layout, state: state))
             .shadow(
                 color: .black.opacity((model.previewBackground ?? model.style.background) == .none ? 0 : 0.55 * model.style.shadow),
-                radius: min(canvasSize.width, canvasSize.height) * 0.045 * model.style.shadow,
-                y: min(canvasSize.width, canvasSize.height) * 0.016 * model.style.shadow
+                radius: min(canvasSize.width, canvasSize.height) * 0.045 * model.style.shadow * cardZoomScale(layout: layout, state: state),
+                y: min(canvasSize.width, canvasSize.height) * 0.016 * model.style.shadow * cardZoomScale(layout: layout, state: state)
             )
             // Above the card and outside its clip and shadow, so a pointer
             // near the edge hangs over onto the background.
