@@ -827,6 +827,9 @@ struct StudioInspector: View {
                 }
                 .help("Add a zoom at the playhead, or drag across the zoom lane")
             }
+
+            InspectorToggleRow("Zoom canvas as well", isOn: $model.style.zoomCanvasAsWell)
+                .help("Zoom and pan the background and card together with the screen, instead of zooming the screen alone inside its card")
         }
     }
 
