@@ -669,6 +669,20 @@ struct StudioInspector: View {
             }
 
             VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
+                InspectorGroupLabel("Camera motion")
+                InspectorSegmented(
+                    options: [false, true],
+                    isSelected: { $0 == model.style.cameraMotionSmooth },
+                    onTap: { model.style.cameraMotionSmooth = $0 },
+                    label: { smooth in
+                        Text(smooth ? "Smooth" : "Snappy")
+                            .font(.inspectorSegment)
+                            .help("How quickly camera layout changes settle")
+                    }
+                )
+            }
+
+            VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
                 InspectorGroupLabel("Touch up")
                 InspectorFieldPair {
                     InspectorSlider(
@@ -831,8 +845,19 @@ struct StudioInspector: View {
             InspectorToggleRow("Zoom canvas as well", isOn: $model.style.zoomCanvasAsWell)
                 .help("Zoom and pan the background and card together with the screen, instead of zooming the screen alone inside its card")
 
-            InspectorToggleRow("Smooth zoom motion", isOn: $model.style.smoothZoomMotion)
-                .help("Slower, eased zooms that take longer to settle, zooming back out just as gently")
+            VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
+                InspectorGroupLabel("Zoom motion")
+                InspectorSegmented(
+                    options: [false, true],
+                    isSelected: { $0 == model.style.canvasZoomSmooth },
+                    onTap: { model.style.canvasZoomSmooth = $0 },
+                    label: { smooth in
+                        Text(smooth ? "Smooth" : "Snappy")
+                            .font(.inspectorSegment)
+                            .help("How quickly zooms settle: brisk, or slow and eased")
+                    }
+                )
+            }
         }
     }
 
