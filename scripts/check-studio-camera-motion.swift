@@ -23,12 +23,14 @@ struct MotionChecks {
                       camera: Bool = true, layout: RecordingCameraLayout,
                       cues: [ZoomCue], capture: PointerCaptureFile = PointerCaptureFile(),
                       clips: RecordingClipTimeline = .legacyTrim(start: nil, end: nil, sourceDuration: 10),
-                      layoutCues: [RecordingCameraLayoutCue] = [], sourceAspect: CGFloat = 16 / 9) -> RecordingStudioMotionTimeline {
+                      layoutCues: [RecordingCameraLayoutCue] = [], sourceAspect: CGFloat = 16 / 9,
+                      motionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile) -> RecordingStudioMotionTimeline {
         RecordingStudioMotionTimeline.build(canvasSize: canvas, style: RecordingStudioStyle(), usesUniformPadding: false,
                                         contentAspect: sourceAspect, contentMode: mode, contentCropRect: crop,
                                         showsCamera: camera,
                                         layoutTimeline: .build(defaultLayout: layout, cues: layoutCues, clipTimeline: clips),
-                                        cues: cues, capture: capture, clipTimeline: clips)
+                                        cues: cues, capture: capture, clipTimeline: clips,
+                                        motionProfile: motionProfile)
     }
     static func edgeFramingChecks() {
         let sourceAspect: CGFloat = 3456 / 2234
@@ -132,9 +134,38 @@ struct MotionChecks {
         }
     }
 
+    /// The smooth profile must resolve a zoom over most of a second -
+    /// still arriving at a quarter second in, settled well before the
+    /// cue ends - and zoom back out just as gradually, while the snappy
+    /// profile is essentially there by half a second. Both land on the
+    /// same magnification while held.
+    static func smoothMotionChecks() {
+        let canvas = CGSize(width: 1920, height: 1080)
+        let cues = [ZoomCue(start: 2, end: 6, zoom: 2, anchorMode: .pinnedAnchor,
+                            pinnedPoint: CGPoint(x: 0.4, y: 0.5))]
+        let snappy = track(canvas: canvas, camera: false, layout: .screenOnly, cues: cues)
+        let smooth = track(canvas: canvas, camera: false, layout: .screenOnly, cues: cues,
+                           motionProfile: ViewportTimeline.smoothMotionProfile)
+        func mag(_ track: RecordingStudioMotionTimeline, at time: TimeInterval) -> CGFloat {
+            track.viewport(at: time)!.magnification
+        }
+        check(mag(snappy, at: 2.5) > 1.9, "Snappy zoom has arrived by half a second: \(mag(snappy, at: 2.5))")
+        let smoothHalf = mag(smooth, at: 2.5)
+        check(smoothHalf > 1.55 && smoothHalf < 1.9, "Smooth zoom is still resolving at half a second: \(smoothHalf)")
+        check(mag(smooth, at: 2.25) < mag(smooth, at: 2.5), "Smooth zoom arrives gradually, in steps")
+        check(mag(smooth, at: 2.5) < mag(smooth, at: 3.0), "Smooth zoom keeps resolving after half a second")
+        near(mag(smooth, at: 4), 2, "Smooth zoom settles on the cue magnification", tolerance: 0.02)
+        near(mag(smooth, at: 4), mag(snappy, at: 4), "Both profiles hold the same zoom", tolerance: 0.02)
+        let snappyOut = mag(snappy, at: 6.25)
+        let smoothOut = mag(smooth, at: 6.25)
+        check(smoothOut > snappyOut + 0.05, "Smooth zoom returns gradually: smooth \(smoothOut) vs snappy \(snappyOut)")
+        near(mag(smooth, at: 7.5), 1, "Smooth zoom comes all the way back out", tolerance: 0.02)
+    }
+
     static func main() {
         edgeFramingChecks()
         canvasZoomChecks()
+        smoothMotionChecks()
         let unit = RecordingVideoCropGeometry.unit
         let manualCrop = CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)
         let canvases = [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920), CGSize(width: 1080, height: 1080)]
