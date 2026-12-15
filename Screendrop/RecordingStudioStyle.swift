@@ -410,6 +410,9 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     /// Optional so projects saved before whole-canvas zooms decode with
     /// them on, matching the current default; nil while on.
     var zoomCanvasAsWell: Bool?
+    /// Optional so projects saved before smooth zoom motion decode with
+    /// it on, matching the current default; nil while on.
+    var smoothZoomMotion: Bool?
 
     init(_ style: RecordingStudioStyle) {
         switch style.background {
@@ -446,6 +449,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
         cameraFaceLight = style.camera.beauty.faceLight > 0 ? Double(style.camera.beauty.faceLight) : nil
         cameraSkinSmoothing = style.camera.beauty.skinSmoothing > 0 ? Double(style.camera.beauty.skinSmoothing) : nil
         zoomCanvasAsWell = style.zoomCanvasAsWell ? nil : false
+        smoothZoomMotion = style.smoothZoomMotion ? nil : false
     }
 
     var value: RecordingStudioStyle {
@@ -467,6 +471,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
             cornerRadius: CGFloat(cornerRadius),
             shadow: CGFloat(shadow),
             zoomCanvasAsWell: zoomCanvasAsWell ?? true,
+            smoothZoomMotion: smoothZoomMotion ?? true,
             cursorScale: CGFloat(cursorScale ?? RecordingStudioStyle.defaultCursorScale),
             hidesCursor: hidesCursor ?? false,
             cursorStyle: cursorStyle ?? .system,
@@ -517,6 +522,10 @@ struct RecordingStudioStyle: Equatable {
     /// together with the screen - instead of magnifying the screen alone
     /// inside a fixed card.
     var zoomCanvasAsWell = true
+    /// Zooms settle on the slow, near-critically-damped spring instead of
+    /// the brisk one: most of a second to arrive, resolving gently at
+    /// both ends of the zoom.
+    var smoothZoomMotion = true
     /// Synthetic cursor magnification (1 = natural size, up to 4).
     var cursorScale: CGFloat = RecordingStudioStyle.defaultCursorScale
     var hidesCursor = false
