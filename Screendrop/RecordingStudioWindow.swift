@@ -806,15 +806,24 @@ private struct StudioCanvasComposition: View {
         canvasZoomTransform(layout: layout, state: state).a
     }
 
-    /// The card's clip in the card view's local coordinates (its resting
-    /// origin), carried through the whole-canvas zoom transform.
-    private func cardClipShape(layout: RecordingStudioLayout, state: ViewportFrame) -> Path {
+    /// The card's clip geometry in the card view's local coordinates
+    /// (its resting origin), carried through the whole-canvas zoom
+    /// transform. Shared by the card's clip shape and the cursor
+    /// overlay's containment/clipping, so both follow the same card.
+    private func cardClipGeometry(
+        layout: RecordingStudioLayout, state: ViewportFrame
+    ) -> (rect: CGRect, cornerRadius: CGFloat) {
         let transform = canvasZoomTransform(layout: layout, state: state)
         let rect = layout.cardRect.applying(transform)
             .offsetBy(dx: -layout.cardRect.minX, dy: -layout.cardRect.minY)
+        return (rect, layout.cardCornerRadius * transform.a)
+    }
+
+    private func cardClipShape(layout: RecordingStudioLayout, state: ViewportFrame) -> Path {
+        let clip = cardClipGeometry(layout: layout, state: state)
         return Path(
-            roundedRect: rect,
-            cornerRadius: layout.cardCornerRadius * transform.a,
+            roundedRect: clip.rect,
+            cornerRadius: clip.cornerRadius,
             style: .continuous
         )
     }
@@ -826,6 +835,7 @@ private struct StudioCanvasComposition: View {
         // while it re-lays out. A scale animates with everything else.
         let playerSize = Self.playerLayerSize(for: model.videoSize)
         let fill = layout.contentFillSize
+        let clip = cardClipGeometry(layout: layout, state: state)
         return StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
             .frame(width: playerSize.width, height: playerSize.height)
             .scaleEffect(
@@ -862,7 +872,9 @@ private struct StudioCanvasComposition: View {
                         contentSize: layout.contentFillSize,
                         cursorScale: model.style.cursorScale,
                         showsClickEffect: model.showsPressEffects,
-                        cardCornerRadius: layout.cardCornerRadius
+                        cardCornerRadius: layout.cardCornerRadius,
+                        cardClipRect: clip.rect,
+                        cardClipCornerRadius: clip.cornerRadius
                     )
                 }
             }
@@ -1105,11 +1117,14 @@ private struct VideoCropOverlay: View {
 private struct StudioCursorClip: Shape {
     let clips: Bool
     let cornerRadius: CGFloat
+    /// The card's clip rect in local coordinates when it differs from
+    /// the proposed rect (a whole-canvas zoom carries the card).
+    var rect: CGRect?
 
-    func path(in rect: CGRect) -> Path {
+    func path(in proposedRect: CGRect) -> Path {
         clips
-            ? RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect)
-            : Path(rect.insetBy(dx: -max(rect.width, rect.height), dy: -max(rect.width, rect.height)))
+            ? RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect ?? proposedRect)
+            : Path(proposedRect.insetBy(dx: -max(proposedRect.width, proposedRect.height), dy: -max(proposedRect.width, proposedRect.height)))
     }
 }
 
@@ -1124,6 +1139,10 @@ private struct StudioCursorOverlay: View {
     let cursorScale: CGFloat
     let showsClickEffect: Bool
     var cardCornerRadius: CGFloat = 0
+    /// The card's clip geometry in local coordinates when a
+    /// whole-canvas zoom carries it; nil uses the resting card.
+    var cardClipRect: CGRect?
+    var cardClipCornerRadius: CGFloat?
 
     var body: some View {
         let content = contentSize ?? cardSize
@@ -1131,10 +1150,12 @@ private struct StudioCursorOverlay: View {
             x: cardSize.width / 2 + content.width * state.magnification * (pointer.location.x - state.anchor.x),
             y: cardSize.height / 2 + content.height * state.magnification * (pointer.location.y - state.anchor.y)
         )
-        let card = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+        let effectiveClipRect = cardClipRect ?? CGRect(origin: .zero, size: cardSize)
+        let effectiveCornerRadius = cardClipCornerRadius ?? cardCornerRadius
         // Overflows the card while the tip is on the screen; a zoom that
         // leaves the tip outside clips it to the card like the pixels.
-        let tipIsOnCard = card.path(in: CGRect(origin: .zero, size: cardSize)).contains(tip)
+        let tipIsOnCard = RoundedRectangle(cornerRadius: effectiveCornerRadius, style: .continuous)
+            .path(in: effectiveClipRect).contains(tip)
 
         ZStack(alignment: .topLeading) {
             if showsClickEffect, let press = pointer.press {
@@ -1199,7 +1220,8 @@ private struct StudioCursorOverlay: View {
             }
         }
         .frame(width: cardSize.width, height: cardSize.height)
-        .clipShape(StudioCursorClip(clips: !tipIsOnCard, cornerRadius: cardCornerRadius))
+        .clipShape(StudioCursorClip(
+            clips: !tipIsOnCard, cornerRadius: effectiveCornerRadius, rect: effectiveClipRect))
         .allowsHitTesting(false)
     }
 }
