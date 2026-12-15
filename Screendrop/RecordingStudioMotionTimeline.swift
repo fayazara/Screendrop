@@ -37,7 +37,11 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
         cues: [ZoomCue],
         capture: PointerCaptureFile,
         clipTimeline: RecordingClipTimeline,
-        motionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile
+        /// The spring the screen's draw rect settles with: the zoom choice.
+        zoomMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile,
+        /// The spring camera layout transitions settle with, chosen
+        /// independently of zooms.
+        layoutMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile
     ) -> RecordingStudioMotionTimeline {
         let duration = clipTimeline.duration
         guard duration.isFinite, duration > 0, canvasSize.width > 0, canvasSize.height > 0 else { return .none }
@@ -61,7 +65,7 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             clipTimeline: clipTimeline,
             sourceBounds: crop,
             smoothsMotion: false,
-            motionProfile: motionProfile
+            motionProfile: zoomMotionProfile
         ) { time, magnification in
             let layout = base.applying(resolver.frame(
                 for: layoutTimeline.layout(at: time),
@@ -73,11 +77,11 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             )
         }
         let initialFrame = resolver.frame(for: layoutTimeline.initial)
-        var layoutSpring = StudioLayoutSpring(initialFrame, profile: motionProfile)
+        var layoutSpring = StudioLayoutSpring(initialFrame, profile: layoutMotionProfile)
         var drawSpring = StudioRectSpring(cropRect(base.applying(initialFrame).frameRect(for: ViewportFrame(
             magnification: 1,
             anchor: CGPoint(x: crop.midX, y: crop.midY)
-        )), crop: crop), profile: motionProfile)
+        )), crop: crop), profile: zoomMotionProfile)
         let dt = 1 / ViewportTimeline.stepRate
         let count = max(2, Int((duration * ViewportTimeline.stepRate).rounded(.up)) + 1)
         var samples: [Sample] = []
@@ -130,8 +134,8 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             // clamped springs on those terms do not preserve that relation.
             let drawnCrop = cropRect(draw, crop: crop)
             if targets.snaps(at: time) {
-                layoutSpring = StudioLayoutSpring(destination, profile: motionProfile)
-                drawSpring = StudioRectSpring(drawnCrop, profile: motionProfile)
+                layoutSpring = StudioLayoutSpring(destination, profile: layoutMotionProfile)
+                drawSpring = StudioRectSpring(drawnCrop, profile: zoomMotionProfile)
             } else if index > 0 {
                 layoutSpring.step(toward: destination, dt: dt)
                 drawSpring.step(toward: drawnCrop, dt: dt)

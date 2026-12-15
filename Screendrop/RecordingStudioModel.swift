@@ -170,7 +170,8 @@ final class RecordingStudioModel {
                 || oldValue.cursorTilt != style.cursorTilt {
                 rebuildPointerTimeline()
             }
-            if oldValue.smoothZoomMotion != style.smoothZoomMotion {
+            if oldValue.canvasZoomSmooth != style.canvasZoomSmooth
+                || oldValue.cameraMotionSmooth != style.cameraMotionSmooth {
                 rebuildViewportTimeline()
                 rebuildMotionTimeline()
             }
@@ -3325,7 +3326,7 @@ final class RecordingStudioModel {
             cues: zoomCues,
             capture: pointerCapture,
             clipTimeline: clipTimeline,
-            motionProfile: ViewportTimeline.profile(smooth: style.smoothZoomMotion)
+            motionProfile: ViewportTimeline.profile(smooth: style.canvasZoomSmooth)
         )
         // The reframe camera derives from the viewport, so it follows
         // every rebuild (zoom edits, cuts, speed changes).
@@ -4486,7 +4487,8 @@ final class RecordingStudioModel {
             cues: zoomEnabled ? zoomCues : [],
             capture: pointerCapture,
             clipTimeline: clipTimeline,
-            motionProfile: ViewportTimeline.profile(smooth: style.smoothZoomMotion)
+            zoomMotionProfile: ViewportTimeline.profile(smooth: style.canvasZoomSmooth),
+            layoutMotionProfile: ViewportTimeline.profile(smooth: style.cameraMotionSmooth)
         )
     }
 
