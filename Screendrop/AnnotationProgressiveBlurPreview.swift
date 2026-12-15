@@ -249,10 +249,22 @@ nonisolated enum AnnotationScenePreviewRenderer {
             ? try downscaled(source, scale: scale, colorSpace: colorSpace)
             : source
 
+        // The extent is in source pixels; this render may be downscaled.
+        let extent = AnnoContentExtent.rect(
+            imageSize: CGSize(width: source.width, height: source.height),
+            shapes: shapes
+        )
+        let extentScale = CGFloat(contentImage.width) / CGFloat(source.width)
         return try AnnotationBackgroundRenderer.compose(
             contentImage: contentImage,
             settings: settings,
             colorSpace: colorSpace,
+            contentExtent: CGRect(
+                x: (extent.minX * extentScale).rounded(),
+                y: (extent.minY * extentScale).rounded(),
+                width: (extent.width * extentScale).rounded(),
+                height: (extent.height * extentScale).rounded()
+            ),
             foregroundOverlay: { context, layout, imageRect, imageClipPath in
                 AnnotationRenderer.drawAnnotations(
                     shapes,

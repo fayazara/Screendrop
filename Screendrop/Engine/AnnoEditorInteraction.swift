@@ -214,9 +214,10 @@ extension AnnoEditor {
     }
 
     /// The pointer held inside `pageLimits`, so an edge or handle being
-    /// dragged stops at the boundary.
+    /// dragged stops at the boundary. Pasted images are exempt: the content
+    /// grows to take them in once the drag ends.
     private func limited(_ pointer: PointerInfo) -> PointerInfo {
-        guard let limits = pageLimits else { return pointer }
+        guard let limits = pageLimits, !selectionContainsImage else { return pointer }
         var pointer = pointer
         pointer.pagePoint = Vec(
             Swift.min(Swift.max(pointer.pagePoint.x, limits.minX), limits.maxX),
@@ -399,8 +400,11 @@ extension AnnoEditor {
     /// Bind an arrow terminal to whatever shape is under the pointer, or clear the binding.
     private func bindTerminal(arrowId: AnnoShapeID, terminal: ArrowTerminal, at pagePoint: Vec, precise: Bool) {
         // Arrows don't bind to arrows, to themselves, or to the tools that aren't really objects.
+        // Nor to pasted images: arrows are drawn on top of those, and binding would clip them to
+        // the image's edge.
         let target = document.shapes.reversed().first { shape in
-            guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction else { return false }
+            guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction,
+                  !shape.isImage else { return false }
             let local = document.pointInShapeSpace(shape, pagePoint)
             return document.geometry(shape).hitTestPoint(
                 local,
@@ -445,7 +449,7 @@ extension AnnoEditor {
         }
         // Keep the whole selection inside the limits. Its box where the
         // move began is today's box less however far it has moved so far.
-        if let limits = pageLimits,
+        if let limits = pageLimits, !selectionContainsImage,
            let (firstID, firstStart) = initial.first,
            let first = document.shape(firstID) {
             let boxes = initial.keys.compactMap { document.pageBounds($0) }
@@ -495,7 +499,8 @@ extension AnnoEditor {
             if origin != anchor.y { scaleY = (pointerInSelection.y - anchor.y) / (origin - anchor.y) }
         }
 
-        if pointer.shift, handle.isCorner {
+        // Pasted images always keep their proportions from a corner; side handles still stretch.
+        if handle.isCorner, pointer.shift || selectionContainsImage {
             // Preserve the aspect ratio from the larger of the two scales.
             let s = abs(scaleX) > abs(scaleY) ? abs(scaleX) : abs(scaleY)
             scaleX = s * (scaleX < 0 ? -1 : 1)
@@ -557,6 +562,10 @@ extension AnnoEditor {
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))
                 shape.kind = .highlight(props)
+            case var .image(props):
+                props.w = Swift.max(1, abs(props.w * sx))
+                props.h = Swift.max(1, abs(props.h * sy))
+                shape.kind = .image(props)
             case var .numbered(props):
                 // A callout stays a circle, so it takes the average of the two scales.
                 props.diameter = Swift.max(8, abs(props.diameter * (abs(sx) + abs(sy)) / 2))
