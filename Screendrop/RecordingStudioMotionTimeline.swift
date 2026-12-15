@@ -133,9 +133,20 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             // origin is fullOrigin + cropOrigin * fullSize; independent
             // clamped springs on those terms do not preserve that relation.
             let drawnCrop = cropRect(draw, crop: crop)
+            // While no zoom is in flight the draw rect's motion is the
+            // layout's, so it follows the layout spring's profile;
+            // settling at different rates would read as a brief
+            // magnification change during layout-only morphs. A zoom
+            // keeps its own profile until the spring has come back
+            // to 1x, so the return journey stays on it too.
+            let currentMagnification = layout.contentFillSize.width > 0 && crop.width > 0
+                ? drawSpring.rect.width / (layout.contentFillSize.width * crop.width)
+                : 1
+            drawSpring.profile = (zoomed || currentMagnification > 1.0001)
+                ? zoomMotionProfile : layoutMotionProfile
             if targets.snaps(at: time) {
                 layoutSpring = StudioLayoutSpring(destination, profile: layoutMotionProfile)
-                drawSpring = StudioRectSpring(drawnCrop, profile: zoomMotionProfile)
+                drawSpring = StudioRectSpring(drawnCrop, profile: drawSpring.profile)
             } else if index > 0 {
                 layoutSpring.step(toward: destination, dt: dt)
                 drawSpring.step(toward: drawnCrop, dt: dt)
@@ -297,7 +308,9 @@ nonisolated private struct StudioRectSpring {
     private var y: DampedSpring
     private var width: DampedSpring
     private var height: DampedSpring
-    private let profile: SpringConstant
+    /// Set per sample by the timeline: the profile currently driving
+    /// this rect (zoom motion while zoomed, layout motion otherwise).
+    var profile: SpringConstant
 
     init(_ rect: CGRect, profile: SpringConstant = ViewportTimeline.snappyMotionProfile) {
         x = DampedSpring(position: rect.minX)

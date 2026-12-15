@@ -185,6 +185,29 @@ struct MotionChecks {
         let smoothCamera = layoutSmooth.layoutFrame(at: 5.75, canvasSize: canvas)!.cameraRect.height
         check(abs(snappyCamera - smoothCamera) > 1,
               "Smooth camera motion settles layouts more slowly: snappy \(snappyCamera) vs smooth \(smoothCamera)")
+
+        // Mixed profiles must not manufacture a zoom: with no zoom cue,
+        // a layout morph keeps magnification at 1 throughout, even
+        // though the draw and layout springs settle at different rates.
+        // Split-fill is the reshaping case: the card changes aspect, so
+        // the draw rect's target moves with the layout destination.
+        let splitCues = [RecordingCameraLayoutCue(
+            start: 5.5, end: 7, layout: RecordingCameraLayout(kind: .split, screenFit: .fill))]
+        let morphOnly = track(canvas: canvas, layout: .screenOnly, cues: [], layoutCues: splitCues,
+                              zoomMotionProfile: ViewportTimeline.snappyMotionProfile,
+                              layoutMotionProfile: ViewportTimeline.smoothMotionProfile)
+        let morphOnlyReversed = track(canvas: canvas, layout: .screenOnly, cues: [], layoutCues: splitCues,
+                                      zoomMotionProfile: ViewportTimeline.smoothMotionProfile,
+                                      layoutMotionProfile: ViewportTimeline.snappyMotionProfile)
+        var maxMagnification: CGFloat = 1
+        var minMagnification: CGFloat = 1
+        for step in 0...65 {
+            let time = 5.5 + Double(step) * 0.02
+            maxMagnification = max(maxMagnification, mag(morphOnly, at: time), mag(morphOnlyReversed, at: time))
+            minMagnification = min(minMagnification, mag(morphOnly, at: time), mag(morphOnlyReversed, at: time))
+        }
+        check(maxMagnification < 1.02 && minMagnification > 0.98,
+              "Layout-only morph with mixed profiles holds 1x: max \(maxMagnification) min \(minMagnification)")
     }
 
     static func main() {
