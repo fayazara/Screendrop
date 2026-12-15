@@ -87,8 +87,54 @@ struct MotionChecks {
         }
     }
 
+    /// The whole-canvas zoom transform must be the affine registration
+    /// between the resting and zoomed frames: identity at rest, the
+    /// magnification as its scale, and the viewport anchor landing where
+    /// `frameRect` pins it - the card center.
+    static func canvasZoomChecks() {
+        let unit = RecordingVideoCropGeometry.unit
+        let crop = CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)
+        for canvas in [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920)] {
+            for contentCrop in [unit, crop] {
+                for mode in [RecordingStudioLayout.ContentMode.fill, .fit] {
+                    let layout = base(canvas: canvas, crop: contentCrop, mode: mode)
+                    let rest = layout.canvasZoomTransform(for: ViewportFrame(
+                        magnification: 1,
+                        anchor: CGPoint(x: contentCrop.midX, y: contentCrop.midY)))
+                    near(rest.a, 1, "Canvas zoom rests at 1x", tolerance: 0.0001)
+                    near(rest.tx, 0, "Canvas zoom rests without pan", tolerance: 0.0001)
+                    near(rest.ty, 0, "Canvas zoom rests without pan", tolerance: 0.0001)
+                    for (mag, anchor) in [(1.5, CGPoint(x: 0.3, y: 0.5)),
+                                          (2.0, CGPoint(x: 0.85, y: 0.15)),
+                                          (3.5, CGPoint(x: 0.5, y: 0.5))] {
+                        let viewport = ViewportFrame(magnification: mag, anchor: anchor)
+                        let t = layout.canvasZoomTransform(for: viewport)
+                        near(t.a, CGFloat(mag), "Canvas zoom scale equals magnification", tolerance: 0.0001)
+                        near(t.d, CGFloat(mag), "Canvas zoom is a uniform scale", tolerance: 0.0001)
+                        let mapped = layout.restingFrameRect.applying(t)
+                        let zoomed = layout.frameRect(for: viewport)
+                        near(mapped.minX, zoomed.minX, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        near(mapped.minY, zoomed.minY, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        near(mapped.width, zoomed.width, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        near(mapped.height, zoomed.height, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        let restingAnchor = CGPoint(
+                            x: layout.restingFrameRect.minX + anchor.x * layout.restingFrameRect.width,
+                            y: layout.restingFrameRect.minY + anchor.y * layout.restingFrameRect.height)
+                        let landed = restingAnchor.applying(t)
+                        near(landed.x, layout.cardRect.midX, "Canvas zoom pins the anchor to the card center", tolerance: 0.01)
+                        near(landed.y, layout.cardRect.midY, "Canvas zoom pins the anchor to the card center", tolerance: 0.01)
+                        let card = layout.cardRect.applying(t)
+                        near(card.width, layout.cardRect.width * CGFloat(mag), "Canvas zoom scales the card with the screen", tolerance: 0.01)
+                        near(card.height, layout.cardRect.height * CGFloat(mag), "Canvas zoom scales the card with the screen", tolerance: 0.01)
+                    }
+                }
+            }
+        }
+    }
+
     static func main() {
         edgeFramingChecks()
+        canvasZoomChecks()
         let unit = RecordingVideoCropGeometry.unit
         let manualCrop = CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)
         let canvases = [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920), CGSize(width: 1080, height: 1080)]
