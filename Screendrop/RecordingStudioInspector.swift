@@ -364,11 +364,13 @@ struct StudioInspector: View {
             switch model.transcriptionState {
             case .transcribing:
                 InspectorHint("Transcribing narration on this Mac…")
-            case .failed(let message):
+            case .failed(let failure):
                 VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                    InspectorHint(message, tint: .orange)
-                    InspectorActionButton("Try Again", systemImage: "waveform") {
-                        model.transcribe()
+                    StudioTranscriptionNotice(failure: failure)
+                    if failure.canRetry {
+                        InspectorActionButton("Try Again", systemImage: "arrow.clockwise") {
+                            model.transcribe()
+                        }
                     }
                 }
             case .idle:
@@ -393,7 +395,7 @@ struct StudioInspector: View {
     private var captionsSummary: String? {
         switch model.transcriptionState {
         case .transcribing: return "Transcribing…"
-        case .failed: return "Failed"
+        case .failed(let failure): return failure.summary
         case .idle:
             return model.hasSubtitles
                 ? "\(model.subtitleCues.count) Line\(model.subtitleCues.count == 1 ? "" : "s")"
@@ -1559,10 +1561,6 @@ private struct StudioCursorStylePicker: View {
             if let preview = Self.previews[PreviewKey(style: style, inverted: inverted)] {
                 let scale = proxy.size.width / 40
                 let size = CGSize(width: preview.size.width * scale, height: preview.size.height * scale)
-                let shape = style.shape
-                if shape?.isCircle == true {
-                    textLines(in: proxy.size)
-                }
                 Image(nsImage: preview.image)
                     .resizable()
                     .interpolation(.high)
@@ -1573,18 +1571,6 @@ private struct StudioCursorStylePicker: View {
                     )
             }
         }
-    }
-
-    /// Something for a see-through circle to show, blur, or bend.
-    private func textLines(in size: CGSize) -> some View {
-        VStack(alignment: .leading, spacing: size.height * 0.1) {
-            ForEach([0.62, 0.48, 0.56], id: \.self) { fraction in
-                Capsule()
-                    .fill(Color.primary.opacity(0.4))
-                    .frame(width: size.width * fraction, height: size.height * 0.08)
-            }
-        }
-        .frame(width: size.width, height: size.height)
     }
 
     /// The tiles show each pointer at about a twentieth of its artwork's

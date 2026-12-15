@@ -18,10 +18,81 @@ import Observation
 enum RecordingTranscriptionState: Equatable {
     case idle
     case transcribing
-    case failed(String)
+    case failed(RecordingTranscriptionFailure)
 
     var isTranscribing: Bool {
         self == .transcribing
+    }
+}
+
+/// Why a transcription ended without a transcript, worded for the UI.
+/// Only failures a second attempt could fix offer one: silence and a
+/// missing language come back the same every time.
+struct RecordingTranscriptionFailure: Equatable {
+    enum Kind: Equatable {
+        case noSpeech
+        case noNarration
+        case unsupportedLanguage
+        case unreadable
+        case other
+    }
+
+    var kind: Kind
+    /// The full sentence, for agents and logs.
+    var message: String
+
+    init(_ error: Error) {
+        message = error.localizedDescription
+        switch error as? RecordingTranscriptionService.TranscriptionError {
+        case .noSpeechDetected: kind = .noSpeech
+        case .noNarrationTrack: kind = .noNarration
+        case .unsupportedLocale: kind = .unsupportedLanguage
+        case .narrationUnreadable: kind = .unreadable
+        case nil: kind = .other
+        }
+    }
+
+    var title: String {
+        switch kind {
+        case .noSpeech: "No speech found"
+        case .noNarration: "No narration"
+        case .unsupportedLanguage: "Language not supported"
+        case .unreadable: "Couldn't read the narration"
+        case .other: "Transcription failed"
+        }
+    }
+
+    var detail: String {
+        switch kind {
+        case .noSpeech: "The narration is silent, or too quiet to transcribe."
+        case .noNarration: "This recording has no microphone audio."
+        case .unsupportedLanguage: "On-device transcription isn't available for your language yet."
+        case .unreadable: "The microphone audio couldn't be opened."
+        case .other: message
+        }
+    }
+
+    var systemImage: String {
+        switch kind {
+        case .noSpeech: "waveform.slash"
+        case .noNarration: "mic.slash"
+        case .unsupportedLanguage: "character.bubble"
+        case .unreadable, .other: "exclamationmark.triangle"
+        }
+    }
+
+    /// The header summary of a folded Captions card.
+    var summary: String {
+        switch kind {
+        case .noSpeech: "No speech"
+        case .noNarration: "No narration"
+        case .unsupportedLanguage: "Unavailable"
+        case .unreadable, .other: "Failed"
+        }
+    }
+
+    var canRetry: Bool {
+        kind == .unreadable || kind == .other
     }
 }
 
@@ -3642,7 +3713,7 @@ final class RecordingStudioModel {
                 self?.applyTranscription(transcript, automatic: automatic)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.transcriptionState = .failed(error.localizedDescription)
+                self?.transcriptionState = .failed(RecordingTranscriptionFailure(error))
             }
         }
     }

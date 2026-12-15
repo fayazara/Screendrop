@@ -157,12 +157,19 @@ struct StudioScriptPane: View {
                     .font(.inspectorLabel)
                     .foregroundStyle(.secondary)
             }
-        case .failed(let message) where !model.hasTranscriptWords:
+        case .failed(let failure) where !model.hasTranscriptWords:
             placeholder {
-                InspectorHint(message, tint: .orange)
-                    .multilineTextAlignment(.center)
-                if model.canTranscribe {
-                    InspectorActionButton("Try Again", systemImage: "waveform") {
+                Image(systemName: failure.systemImage)
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                VStack(spacing: 4) {
+                    Text(failure.title)
+                        .font(.system(size: 13, weight: .medium))
+                    InspectorHint(failure.detail)
+                        .multilineTextAlignment(.center)
+                }
+                if failure.canRetry, model.canTranscribe {
+                    InspectorActionButton("Try Again", systemImage: "arrow.clockwise") {
                         model.transcribe()
                     }
                     .frame(width: 160)
@@ -1341,5 +1348,38 @@ struct TranscriptFlowLayout: Layout {
             x += size.width + spacingX
             rowHeight = max(rowHeight, size.height)
         }
+    }
+}
+
+/// A transcription that ended without a transcript, as a quiet row in the
+/// Captions card: what happened in a line, why underneath, no alarm colour.
+struct StudioTranscriptionNotice: View {
+    let failure: RecordingTranscriptionFailure
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: failure.systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(InspectorControlPalette.cardFill)
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(failure.title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(failure.detail)
+                    .font(.inspectorLabel)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(6)
+        .padding(.trailing, 4)
+        // Concentric with the icon tile: 4 + the 6pt inset.
+        .inspectorField(height: nil, cornerRadius: 10)
     }
 }

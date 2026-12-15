@@ -321,9 +321,10 @@ nonisolated extension PointerShape {
         context.fillEllipse(in: disc)
         context.restoreGState()
 
-        // A see-through grey disc: the video reads clearly beneath it, and
-        // a faint light rim keeps it visible over dark footage.
-        context.setFillColor(CGColor(gray: 0.6, alpha: 0.55))
+        // A see-through light grey disc: the video reads clearly beneath
+        // it without a dark smudge on light pages, and a faint light rim
+        // keeps it visible over dark footage.
+        context.setFillColor(CGColor(gray: 0.72, alpha: 0.45))
         context.fillEllipse(in: disc)
         context.setStrokeColor(CGColor(gray: 1, alpha: 0.18))
         context.setLineWidth(2)

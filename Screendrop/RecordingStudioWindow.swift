@@ -61,6 +61,10 @@ private struct RecordingStudioContent: View {
     @State private var isInspectorPresented = true
     @State private var closeGuard = EditorCloseGuard()
     @AppStorage(StudioScriptPaneMetrics.openKey) private var isScriptOpen = false
+    /// The remembered open state only brings the pane back for a recording
+    /// that has a script. Once it's been opened (or shown) in this window it
+    /// stays put, so Transcribe, a failed attempt or Remove keep it in view.
+    @State private var keepsScriptOpen = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,6 +91,9 @@ private struct RecordingStudioContent: View {
                     stage
                 }
                 .motion(.panel, value: showsScript)
+                .onChange(of: showsScript) { _, shown in
+                    if shown { keepsScriptOpen = true }
+                }
                 StudioTimelineDock(model: model)
             }
         }
@@ -99,13 +106,20 @@ private struct RecordingStudioContent: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if hasScript {
                     Button {
-                        withAnimation(.panelIfAllowed) { isScriptOpen.toggle() }
+                        withAnimation(.panelIfAllowed) {
+                            if showsScript {
+                                isScriptOpen = false
+                            } else {
+                                isScriptOpen = true
+                                keepsScriptOpen = true
+                            }
+                        }
                     } label: {
                         Label("Script", systemImage: "text.quote")
                             .labelStyle(.titleAndIcon)
                     }
                     .keyboardShortcut("t", modifiers: [.command, .option])
-                    .help(isScriptOpen ? "Hide the Script (⌥⌘T)" : "Read and edit the video by its transcript (⌥⌘T)")
+                    .help(showsScript ? "Hide the Script (⌥⌘T)" : "Read and edit the video by its transcript (⌥⌘T)")
                 }
 
                 Button {
@@ -223,7 +237,7 @@ private struct RecordingStudioContent: View {
     }
 
     private var showsScript: Bool {
-        isScriptOpen && hasScript
+        isScriptOpen && hasScript && (model.hasSubtitles || keepsScriptOpen)
     }
 
     private var floatsChrome: Bool {

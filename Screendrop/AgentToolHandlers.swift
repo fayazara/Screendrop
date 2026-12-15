@@ -217,8 +217,8 @@ extension AgentTools {
                 try await Task.sleep(for: .milliseconds(500))
                 waited += 0.5
             }
-            if case .failed(let message) = model.transcriptionState {
-                throw AgentToolError.message("Transcription failed: \(message)")
+            if case .failed(let failure) = model.transcriptionState {
+                throw AgentToolError.message("Transcription failed: \(failure.message)")
             }
             model.flushDraft()
         }
