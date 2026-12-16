@@ -281,6 +281,13 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         guard let data = try? Data(contentsOf: renderStampURL),
               let renderStamp = try? CaptureManifest.decoder.decode(RenderStamp.self, from: data),
               renderStamp.layoutVersion == RenderStamp.currentLayoutVersion else { return nil }
+        // The stamp is published separately, after the video: a video
+        // newer than its stamp was installed by an interrupted or
+        // silently failed stamp write, which no surviving stamp can
+        // describe (under any build's framing rules). Re-render.
+        guard let videoModified = (try? FileManager.default.attributesOfItem(atPath: existing.path))?[.modificationDate] as? Date,
+              let stampModified = (try? FileManager.default.attributesOfItem(atPath: renderStampURL.path))?[.modificationDate] as? Date,
+              videoModified <= stampModified else { return nil }
         if stamp == document { return existing }
         // Swapping only the container leaves every encoded sample intact, so
         // the render survives and export converts it on the way out.
