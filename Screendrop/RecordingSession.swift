@@ -243,7 +243,13 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     // MARK: - Render stamp
 
     private struct RenderStamp: Codable {
-        var layoutVersion = 1
+        /// Bumped when the framing rules change (whole-canvas zooms
+        /// carry the background with the screen): a render stamped by
+        /// older rules is never fresh, even when the saved document
+        /// compares equal under the new defaults.
+        static let currentLayoutVersion = 2
+
+        var layoutVersion = Self.currentLayoutVersion
         var document: RecordingEditDocument?
     }
 
@@ -267,13 +273,21 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     func freshFinalURL(matching document: RecordingEditDocument?) -> URL? {
         guard let existing = existingFinalURL else { return nil }
         let stamp = loadRenderStamp()
-        // Original's geometry changed even when no edit settings changed.
-        // This also versions default renders that have no edit document yet.
-        if document?.exportAspectPreset ?? .original == .original {
-            guard let data = try? Data(contentsOf: renderStampURL),
-                  let stamp = try? CaptureManifest.decoder.decode(RenderStamp.self, from: data),
-                  stamp.layoutVersion == 1 else { return nil }
-        }
+        // Framing rules are versioned: a render stamped under older
+        // rules (or by an older build, whose stamp decodes here with
+        // the previous layoutVersion) is never fresh for this build,
+        // whatever the document says. This also versions default
+        // renders that have no edit document yet.
+        guard let data = try? Data(contentsOf: renderStampURL),
+              let renderStamp = try? CaptureManifest.decoder.decode(RenderStamp.self, from: data),
+              renderStamp.layoutVersion == RenderStamp.currentLayoutVersion else { return nil }
+        // The stamp is published separately, after the video: a video
+        // newer than its stamp was installed by an interrupted or
+        // silently failed stamp write, which no surviving stamp can
+        // describe (under any build's framing rules). Re-render.
+        guard let videoModified = (try? FileManager.default.attributesOfItem(atPath: existing.path))?[.modificationDate] as? Date,
+              let stampModified = (try? FileManager.default.attributesOfItem(atPath: renderStampURL.path))?[.modificationDate] as? Date,
+              videoModified <= stampModified else { return nil }
         if stamp == document { return existing }
         // Swapping only the container leaves every encoded sample intact, so
         // the render survives and export converts it on the way out.

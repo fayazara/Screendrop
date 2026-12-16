@@ -1077,6 +1077,28 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         return RecordingVideoCropGeometry.viewport(base, crop: videoCropRect)
     }
 
+    /// The whole-canvas zoom transform at an editor time: the affine the
+    /// screen plane carries resting canvas points through. Identity when
+    /// whole-canvas zooms are off, so every use reduces to the resting
+    /// backdrop and card.
+    private func canvasZoomTransform(layout: RecordingStudioLayout, at editorTime: TimeInterval) -> CGAffineTransform {
+        guard style.zoomCanvasAsWell else { return .identity }
+        return layout.canvasZoomTransform(for: viewportFrame(at: editorTime))
+    }
+
+    /// Whether the whole-canvas transform moves anything this frame:
+    /// magnification beyond rest, or a pure translation (a split-fill
+    /// resting rect anchors away from the crop midpoint at 1x, which
+    /// is also a non-identity transform the settled Metal clip must
+    /// not ignore). The settled Metal pass bakes its backdrop and
+    /// card clip at rest, so active frames take the morph Metal pass,
+    /// whose card, shadow and backdrop transform are per-frame;
+    /// identity-transform frames keep the settled fast path.
+    private func canvasZoomActive(transform: CGAffineTransform) -> Bool {
+        style.zoomCanvasAsWell
+            && (abs(transform.a - 1) > 0.0001 || abs(transform.tx) > 0.5 || abs(transform.ty) > 0.5)
+    }
+
     /// Only settled, single-sample frames qualify. Include the actual
     /// interpolated geometry and every overlay's displayed state: a layout
     /// label or a stationary cursor alone is insufficient to establish that
@@ -1086,6 +1108,11 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         let camera: CVPixelBuffer?
         let layout: RecordingStudioLayout
         let screenRect: CGRect?
+        /// The effective (coverage-clamped) background transform.
+        /// When the screen is hidden (camera-only), sampleRects is
+        /// empty and this is the only key component that changes as
+        /// a zoom moves the background behind the camera.
+        let backdropTransform: CGAffineTransform
         let pointer: PointerFrame?
         let keystroke: KeystrokeCaptionFrame?
         let speedBadge: SpeedBadgeFrame?
@@ -1094,7 +1121,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
 
         static func == (a: Self, b: Self) -> Bool {
             a.screen === b.screen && a.camera === b.camera && a.layout == b.layout
-                && a.screenRect == b.screenRect && a.pointer == b.pointer
+                && a.screenRect == b.screenRect && a.backdropTransform == b.backdropTransform
+                && a.pointer == b.pointer
                 && a.keystroke == b.keystroke && a.speedBadge == b.speedBadge
                 && a.subtitle == b.subtitle && a.karaoke == b.karaoke
         }
@@ -1118,6 +1146,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             camera: showsCamera ? cameraFrame : nil,
             layout: layout,
             screenRect: sampleRects.first,
+            backdropTransform: RecordingStudioLayout.clampedBackdropTransform(
+                canvasZoomTransform(layout: layout, at: editorTime), canvasSize: canvasSize),
             pointer: showsScreen ? pointerTimeline?.frame(at: editorTime) : nil,
             keystroke: showsScreen ? keystrokeTimeline?.frame(at: sourceTime) : nil,
             speedBadge: showsScreen ? speedBadgeTimeline?.frame(at: editorTime) : nil,
@@ -1211,11 +1241,14 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         let submission: StudioMetalScreenRenderer.Submission? = if plansRestore {
             nil
         } else if settled == nil {
-            submitMorphMetal(screenFrame: screenFrame, sampleRects: sampleRects, layout: frameLayout, into: destination)
+            submitMorphMetal(
+                screenFrame: screenFrame, sampleRects: sampleRects, layout: frameLayout,
+                editorTime: editorTime, into: destination
+            )
         } else {
             submitMetal(
                 screenFrame: screenFrame, sampleRects: sampleRects, settled: settled,
-                layout: frameLayout, into: destination
+                layout: frameLayout, editorTime: editorTime, into: destination
             )
         }
         let resources = settled.map { resources(for: $0, layout: frameLayout) }
@@ -1270,7 +1303,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         if !reusedScreen,
            let submission = frame.submission ?? submitMetal(
                screenFrame: screenFrame, sampleRects: sampleRects, settled: settled,
-               layout: frame.layout, into: destination
+               layout: frame.layout, editorTime: frame.editorTime, into: destination
            ) {
             let waitStart = CFAbsoluteTimeGetCurrent()
             // The submission holds its own command buffer, so it can be
@@ -1292,13 +1325,26 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         }
 
         let screenOpacity = layout.screenOpacity
+        let canvasTransform = canvasZoomTransform(layout: layout, at: editorTime)
         if !reusedScreen, !renderedWithMetal {
-            if let resources {
-                drawBackdrop(resources.backdrop, in: context)
+            if let resources,
+               RecordingStudioLayout.clampedBackdropTransform(canvasTransform, canvasSize: canvasSize)
+                   != canvasTransform {
+                // The backdrop's baked shadow sits at the resting card.
+                // When the coverage clamp moves the backdrop image
+                // differently from the exact card transform, drawing
+                // that image would detach the shadow from the card:
+                // use the plain backdrop (clamped, inside drawBackdrop)
+                // and cast the shadow separately with the exact
+                // transform, like the morph path does.
+                drawBackdrop(plainBackdrop, in: context, canvasTransform: canvasTransform)
+                drawCardShadow(for: layout, in: context, canvasTransform: canvasTransform)
+            } else if let resources {
+                drawBackdrop(resources.backdrop, in: context, canvasTransform: canvasTransform)
             } else {
                 // Inside a morph the card moves, so its shadow does too.
-                drawBackdrop(plainBackdrop, in: context)
-                drawCardShadow(for: layout, in: context)
+                drawBackdrop(plainBackdrop, in: context, canvasTransform: canvasTransform)
+                drawCardShadow(for: layout, in: context, canvasTransform: canvasTransform)
             }
         }
 
@@ -1313,7 +1359,10 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             // exactly one output frame - no per-call time tracking needed.
             if settled != nil {
                 context.saveGState()
-                context.addPath(roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius))
+                context.addPath(roundedPath(
+                    for: layout.cardRect.applying(canvasTransform),
+                    radius: layout.cardCornerRadius * canvasTransform.a
+                ))
                 context.clip()
                 for (sample, drawRect) in sampleRects.enumerated() {
                     // Drawing sample i at alpha 1/(i+1) keeps the buffer equal to
@@ -1461,30 +1510,48 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         context.restoreGState()
     }
 
-    private func drawBackdrop(_ backdrop: CGImage?, in context: CGContext) {
+    /// The backdrop (wallpaper plus, for settled layouts, the card's baked
+    /// shadow) drawn through the whole-canvas zoom transform: the image
+    /// itself is rendered at rest and the transform carries it - and the
+    /// shadow baked into it - with the screen plane. At rest the transform
+    /// is identity and this is the full-canvas draw it always was.
+    private func drawBackdrop(_ backdrop: CGImage?, in context: CGContext, canvasTransform: CGAffineTransform) {
+        let backdropTransform = RecordingStudioLayout.clampedBackdropTransform(
+            canvasTransform, canvasSize: canvasSize)
+        let rect = flipped(CGRect(origin: .zero, size: canvasSize).applying(backdropTransform))
         if let backdrop {
-            context.draw(backdrop, in: CGRect(origin: .zero, size: canvasSize))
+            if backdropTransform != .identity {
+                // The transformed backdrop covers the canvas at every
+                // reachable zoom; fill first so a corner the transform
+                // ever missed shows the plain background, not garbage.
+                context.setFillColor(CGColor(gray: 0, alpha: 1))
+                context.fill(CGRect(origin: .zero, size: canvasSize))
+            }
+            context.draw(backdrop, in: rect)
         } else {
             context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.fill(CGRect(origin: .zero, size: canvasSize))
+            context.fill(rect)
         }
     }
 
     /// The moving card's shadow, rendered small and drawn up to size.
-    private func drawCardShadow(for layout: RecordingStudioLayout, in context: CGContext) {
+    private func drawCardShadow(for layout: RecordingStudioLayout, in context: CGContext, canvasTransform: CGAffineTransform) {
         let opacity = layout.screenOpacity
         guard opacity > 0.001, style.shadow > 0.01, style.background != .none,
               let shadowContext = morphShadowContext else { return }
         let scale = Self.morphShadowScale
         let minDimension = min(canvasSize.width, canvasSize.height)
-        let blur = minDimension * 0.045 * style.shadow
+        let blur = minDimension * 0.045 * style.shadow * canvasTransform.a
         let small = CGRect(x: 0, y: 0, width: shadowContext.width, height: shadowContext.height)
         shadowContext.clear(small)
         shadowContext.saveGState()
         shadowContext.scaleBy(x: 1 / scale, y: 1 / scale)
         // Shadows ignore the CTM, so their blur and offset are scaled by hand.
         Self.castShadow(
-            of: roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius),
+            of: roundedPath(
+                for: layout.cardRect.applying(canvasTransform),
+                radius: layout.cardCornerRadius * canvasTransform.a
+            ),
             in: shadowContext,
             offset: CGSize(width: 0, height: -blur * 0.35 / scale),
             blur: blur / scale,
@@ -1499,32 +1566,55 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         context.restoreGState()
     }
 
-    /// A morph frame's screen pass: the backdrop with the card's shadow
-    /// where the card is now, and the card itself as the clip.
-    private func submitMorphMetal(
-        screenFrame: CVPixelBuffer,
-        sampleRects: [CGRect],
-        layout: RecordingStudioLayout,
-        into destination: CVPixelBuffer
-    ) -> StudioMetalScreenRenderer.Submission? {
-        guard !sampleRects.isEmpty, !forceCoreGraphics, !metalFailed, !morphRendererFailed,
-              StudioMetalScreenRenderer.shouldAccelerate(screenFrame: screenFrame, sampleRects: sampleRects)
-        else { return nil }
+    /// The shared morph renderer, built on first use over the plain
+    /// backdrop (no baked shadow: the morph pass casts per frame).
+    private func ensureMorphRenderer() -> StudioMetalScreenRenderer? {
         if morphRenderer == nil {
             morphRenderer = StudioMetalScreenRenderer(
                 canvasSize: canvasSize, backdrop: plainBackdrop,
                 cardPath: CGPath(rect: .zero, transform: nil), colorSpace: colorSpace
             )
         }
+        return morphRenderer
+    }
+
+    /// The morph pass's card for a layout: its clip, corner radius and
+    /// shadow carried through the whole-canvas zoom transform (identity
+    /// when zooms are off or at rest).
+    private func morphCard(
+        for layout: RecordingStudioLayout, canvasTransform: CGAffineTransform
+    ) -> StudioMetalScreenRenderer.MorphCard {
+        StudioMetalScreenRenderer.MorphCard(
+            rect: layout.cardRect.applying(canvasTransform),
+            cornerRadius: layout.cardCornerRadius * canvasTransform.a,
+            opacity: layout.screenOpacity,
+            shadow: cardShadow(for: layout, scaledBy: canvasTransform.a),
+            // The card follows the screen plane exactly; the backdrop
+            // uses the coverage-clamped transform (see
+            // RecordingStudioLayout.backdropCanvasZoomTransform).
+            backdropTransform: RecordingStudioLayout.clampedBackdropTransform(
+                canvasTransform, canvasSize: canvasSize)
+        )
+    }
+
+    /// A morph frame's screen pass: the backdrop with the card's shadow
+    /// where the card is now, and the card itself as the clip.
+    private func submitMorphMetal(
+        screenFrame: CVPixelBuffer,
+        sampleRects: [CGRect],
+        layout: RecordingStudioLayout,
+        editorTime: TimeInterval,
+        into destination: CVPixelBuffer
+    ) -> StudioMetalScreenRenderer.Submission? {
+        guard !sampleRects.isEmpty, !forceCoreGraphics, !metalFailed, !morphRendererFailed,
+              StudioMetalScreenRenderer.shouldAccelerate(screenFrame: screenFrame, sampleRects: sampleRects)
+        else { return nil }
         let submitStart = CFAbsoluteTimeGetCurrent()
         defer { metalSeconds += CFAbsoluteTimeGetCurrent() - submitStart }
-        guard let submission = morphRenderer?.submitMorph(
+        guard let submission = ensureMorphRenderer()?.submitMorph(
             screenFrame: screenFrame,
             sampleRects: sampleRects,
-            card: StudioMetalScreenRenderer.MorphCard(
-                rect: layout.cardRect, cornerRadius: layout.cardCornerRadius,
-                opacity: layout.screenOpacity, shadow: cardShadow(for: layout)
-            ),
+            card: morphCard(for: layout, canvasTransform: canvasZoomTransform(layout: layout, at: editorTime)),
             into: destination
         ) else {
             morphRendererFailed = true
@@ -1534,9 +1624,9 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     }
 
     /// The card's shadow, as `renderBackdrop` casts it for a settled layout.
-    private func cardShadow(for layout: RecordingStudioLayout) -> StudioMorphShadow? {
+    private func cardShadow(for layout: RecordingStudioLayout, scaledBy scale: CGFloat = 1) -> StudioMorphShadow? {
         guard layout.screenOpacity > 0.001, style.shadow > 0.01, style.background != .none else { return nil }
-        let blur = min(canvasSize.width, canvasSize.height) * 0.045 * style.shadow
+        let blur = min(canvasSize.width, canvasSize.height) * 0.045 * style.shadow * scale
         return StudioMorphShadow(offset: blur * 0.35, blur: blur, alpha: 0.55 * style.shadow * layout.screenOpacity)
     }
 
@@ -1570,9 +1660,13 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         context.setBlendMode(.plusLighter)
         for time in times {
             let sample = frameLayout(at: time).layout
+            let sampleTransform = canvasZoomTransform(layout: sample, at: time)
             context.saveGState()
             context.setAlpha(1 / CGFloat(times.count))
-            context.addPath(roundedPath(for: sample.cardRect, radius: sample.cardCornerRadius))
+            context.addPath(roundedPath(
+                for: sample.cardRect.applying(sampleTransform),
+                radius: sample.cardCornerRadius * sampleTransform.a
+            ))
             context.clip()
             context.draw(screenImage, in: flipped(sample.frameRect(for: viewportFrame(at: time))))
             context.restoreGState()
@@ -1779,12 +1873,35 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         sampleRects: [CGRect],
         settled: SettledLayout?,
         layout: RecordingStudioLayout,
+        editorTime: TimeInterval,
         into destination: CVPixelBuffer
     ) -> StudioMetalScreenRenderer.Submission? {
         // Morph frames move the card clip every frame; Core Graphics draws them.
         guard let settled, !sampleRects.isEmpty, !forceCoreGraphics, !metalFailed,
               StudioMetalScreenRenderer.shouldAccelerate(screenFrame: screenFrame, sampleRects: sampleRects)
         else { return nil }
+        let canvasTransform = canvasZoomTransform(layout: layout, at: editorTime)
+        if canvasZoomActive(transform: canvasTransform) {
+            // The settled pass bakes its backdrop and clip at rest; an
+            // active whole-canvas zoom moves both every frame, so the
+            // morph pass - per-frame card, shadow and backdrop transform
+            // over the plain backdrop - draws this frame instead.
+            // A renderer whose setup already failed isn't retried on
+            // every later zoomed frame; Core Graphics draws this one.
+            guard !morphRendererFailed else { return nil }
+            let submitStart = CFAbsoluteTimeGetCurrent()
+            defer { metalSeconds += CFAbsoluteTimeGetCurrent() - submitStart }
+            guard let submission = ensureMorphRenderer()?.submitMorph(
+                screenFrame: screenFrame,
+                sampleRects: sampleRects,
+                card: morphCard(for: layout, canvasTransform: canvasTransform),
+                into: destination
+            ) else {
+                morphRendererFailed = true
+                return nil
+            }
+            return submission
+        }
         let resources = resources(for: settled, layout: layout)
         if resources.metalRenderer == nil {
             resources.metalRenderer = StudioMetalScreenRenderer(
@@ -2019,10 +2136,13 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             bounds = bounds.union(artworkPlacement.rect.applying(artworkPlacement.transform))
         }
         guard !bounds.isNull else { return }
-        let card = flipped(layout.cardRect)
-        let radius = min(layout.cardCornerRadius, min(card.width, card.height) / 2)
+        let zoomTransform = canvasZoomTransform(layout: layout, at: editorTime)
+        let zoomedCardRect = layout.cardRect.applying(zoomTransform)
+        let card = flipped(zoomedCardRect)
+        let zoomedRadius = layout.cardCornerRadius * zoomTransform.a
+        let radius = min(zoomedRadius, min(card.width, card.height) / 2)
         let paddedBounds = bounds.insetBy(dx: -2, dy: -2)
-        let cardPath = roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius)
+        let cardPath = roundedPath(for: zoomedCardRect, radius: zoomedRadius)
         let needsClip = !cardPath.contains(tip)
             && !card.insetBy(dx: radius, dy: 0).contains(paddedBounds)
             && !card.insetBy(dx: 0, dy: radius).contains(paddedBounds)

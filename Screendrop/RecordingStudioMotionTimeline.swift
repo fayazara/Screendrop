@@ -36,7 +36,12 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
         layoutTimeline: RecordingCameraLayoutTimeline,
         cues: [ZoomCue],
         capture: PointerCaptureFile,
-        clipTimeline: RecordingClipTimeline
+        clipTimeline: RecordingClipTimeline,
+        /// The spring the screen's draw rect settles with: the zoom choice.
+        zoomMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile,
+        /// The spring camera layout transitions settle with, chosen
+        /// independently of zooms.
+        layoutMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile
     ) -> RecordingStudioMotionTimeline {
         let duration = clipTimeline.duration
         guard duration.isFinite, duration > 0, canvasSize.width > 0, canvasSize.height > 0 else { return .none }
@@ -59,7 +64,8 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             capture: capture,
             clipTimeline: clipTimeline,
             sourceBounds: crop,
-            smoothsMotion: false
+            smoothsMotion: false,
+            motionProfile: zoomMotionProfile
         ) { time, magnification in
             let layout = base.applying(resolver.frame(
                 for: layoutTimeline.layout(at: time),
@@ -71,11 +77,11 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             )
         }
         let initialFrame = resolver.frame(for: layoutTimeline.initial)
-        var layoutSpring = StudioLayoutSpring(initialFrame)
+        var layoutSpring = StudioLayoutSpring(initialFrame, profile: layoutMotionProfile)
         var drawSpring = StudioRectSpring(cropRect(base.applying(initialFrame).frameRect(for: ViewportFrame(
             magnification: 1,
             anchor: CGPoint(x: crop.midX, y: crop.midY)
-        )), crop: crop))
+        )), crop: crop), profile: zoomMotionProfile)
         let dt = 1 / ViewportTimeline.stepRate
         let count = max(2, Int((duration * ViewportTimeline.stepRate).rounded(.up)) + 1)
         var samples: [Sample] = []
@@ -127,9 +133,20 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             // origin is fullOrigin + cropOrigin * fullSize; independent
             // clamped springs on those terms do not preserve that relation.
             let drawnCrop = cropRect(draw, crop: crop)
+            // While no zoom is in flight the draw rect's motion is the
+            // layout's, so it follows the layout spring's profile;
+            // settling at different rates would read as a brief
+            // magnification change during layout-only morphs. A zoom
+            // keeps its own profile until the spring has come back
+            // to 1x, so the return journey stays on it too.
+            let currentMagnification = layout.contentFillSize.width > 0 && crop.width > 0
+                ? drawSpring.rect.width / (layout.contentFillSize.width * crop.width)
+                : 1
+            drawSpring.profile = (zoomed || currentMagnification > 1.0001)
+                ? zoomMotionProfile : layoutMotionProfile
             if targets.snaps(at: time) {
-                layoutSpring = StudioLayoutSpring(destination)
-                drawSpring = StudioRectSpring(drawnCrop)
+                layoutSpring = StudioLayoutSpring(destination, profile: layoutMotionProfile)
+                drawSpring = StudioRectSpring(drawnCrop, profile: drawSpring.profile)
             } else if index > 0 {
                 layoutSpring.step(toward: destination, dt: dt)
                 drawSpring.step(toward: drawnCrop, dt: dt)
@@ -291,21 +308,25 @@ nonisolated private struct StudioRectSpring {
     private var y: DampedSpring
     private var width: DampedSpring
     private var height: DampedSpring
+    /// Set per sample by the timeline: the profile currently driving
+    /// this rect (zoom motion while zoomed, layout motion otherwise).
+    var profile: SpringConstant
 
-    init(_ rect: CGRect) {
+    init(_ rect: CGRect, profile: SpringConstant = ViewportTimeline.snappyMotionProfile) {
         x = DampedSpring(position: rect.minX)
         y = DampedSpring(position: rect.minY)
         width = DampedSpring(position: rect.width)
         height = DampedSpring(position: rect.height)
+        self.profile = profile
     }
 
     var rect: CGRect { CGRect(x: x.position, y: y.position, width: width.position, height: height.position) }
 
     mutating func step(toward rect: CGRect, dt: Double) {
-        x.motionStep(toward: rect.minX, dt: dt)
-        y.motionStep(toward: rect.minY, dt: dt)
-        width.motionStep(toward: rect.width, dt: dt)
-        height.motionStep(toward: rect.height, dt: dt)
+        x.motionStep(toward: rect.minX, dt: dt, profile: profile)
+        y.motionStep(toward: rect.minY, dt: dt, profile: profile)
+        width.motionStep(toward: rect.width, dt: dt, profile: profile)
+        height.motionStep(toward: rect.height, dt: dt, profile: profile)
     }
 
     func isSettled(on rect: CGRect) -> Bool {
@@ -323,14 +344,17 @@ nonisolated private struct StudioLayoutSpring {
     private var cameraCutout: DampedSpring
     private var cameraFloats: DampedSpring
 
-    init(_ frame: RecordingCameraLayoutFrame) {
-        screen = StudioRectSpring(frame.screenRect)
-        camera = StudioRectSpring(frame.cameraRect)
+    private let profile: SpringConstant
+
+    init(_ frame: RecordingCameraLayoutFrame, profile: SpringConstant = ViewportTimeline.snappyMotionProfile) {
+        screen = StudioRectSpring(frame.screenRect, profile: profile)
+        camera = StudioRectSpring(frame.cameraRect, profile: profile)
         radius = DampedSpring(position: frame.cameraCornerRadius)
         screenOpacity = DampedSpring(position: frame.screenOpacity)
         cameraOpacity = DampedSpring(position: frame.cameraOpacity)
         cameraCutout = DampedSpring(position: frame.cameraCutout)
         cameraFloats = DampedSpring(position: frame.cameraFloats)
+        self.profile = profile
     }
 
     var frame: RecordingCameraLayoutFrame {
@@ -345,11 +369,11 @@ nonisolated private struct StudioLayoutSpring {
     mutating func step(toward frame: RecordingCameraLayoutFrame, dt: Double) {
         screen.step(toward: frame.screenRect, dt: dt)
         camera.step(toward: frame.cameraRect, dt: dt)
-        radius.motionStep(toward: frame.cameraCornerRadius, dt: dt)
-        screenOpacity.motionStep(toward: frame.screenOpacity, dt: dt)
-        cameraOpacity.motionStep(toward: frame.cameraOpacity, dt: dt)
-        cameraCutout.motionStep(toward: frame.cameraCutout, dt: dt)
-        cameraFloats.motionStep(toward: frame.cameraFloats, dt: dt)
+        radius.motionStep(toward: frame.cameraCornerRadius, dt: dt, profile: profile)
+        screenOpacity.motionStep(toward: frame.screenOpacity, dt: dt, profile: profile)
+        cameraOpacity.motionStep(toward: frame.cameraOpacity, dt: dt, profile: profile)
+        cameraCutout.motionStep(toward: frame.cameraCutout, dt: dt, profile: profile)
+        cameraFloats.motionStep(toward: frame.cameraFloats, dt: dt, profile: profile)
     }
 
     func isSettled(on frame: RecordingCameraLayoutFrame) -> Bool {
@@ -362,8 +386,8 @@ nonisolated private struct StudioLayoutSpring {
 }
 
 private extension DampedSpring {
-    mutating func motionStep(toward target: Double, dt: Double) {
-        step(toward: target, using: ViewportTimeline.motionProfile, dt: dt)
+    mutating func motionStep(toward target: Double, dt: Double, profile: SpringConstant) {
+        step(toward: target, using: profile, dt: dt)
         if isSettled(on: target) { snap(to: target) }
     }
 

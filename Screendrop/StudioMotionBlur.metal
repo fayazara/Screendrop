@@ -175,9 +175,12 @@ static float4 castShadow(float4 below, float2 center, float4 rect, float radius,
 // The screen pass for a frame inside a morph: the plain background, the
 // card's shadow, then the shutter samples clipped to the card.
 // shape[0] is the card rect; shape[1] is (radius, opacity, -, -); shape[2]
-// is its shadow.
+// is its shadow. shape[3] is the backdrop transform (scale, tx, ty, -):
+// the backdrop is sampled at (center - t) / scale, so a whole-canvas
+// zoom carries the background with the card. Identity (1, 0, 0, 0)
+// samples each backdrop texel exactly as a plain read would.
 kernel void studioMorphScreen(texture2d<float, access::sample> source [[texture(0)]],
-                              texture2d<float, access::read> backdrop [[texture(1)]],
+                              texture2d<float, access::sample> backdrop [[texture(1)]],
                               texture2d<float, access::write> output [[texture(2)]],
                               constant float4 *rects [[buffer(0)]],
                               constant uint &count [[buffer(1)]],
@@ -187,7 +190,11 @@ kernel void studioMorphScreen(texture2d<float, access::sample> source [[texture(
     float2 center = float2(pixel) + 0.5f;
     float4 card = shape[0];
     float radius = shape[1].x;
-    float4 result = castShadow(backdrop.read(pixel), center, card, radius, shape[2]);
+    float backdropScale = shape[3].x > 0.0f ? shape[3].x : 1.0f;
+    float2 backdropSize = float2(backdrop.get_width(), backdrop.get_height());
+    float2 backdropPoint = (center - shape[3].yz) / backdropScale;
+    float4 background = reconstruct(backdrop, backdropPoint / backdropSize, backdropSize * backdropScale);
+    float4 result = castShadow(background, center, card, radius, shape[2]);
     float coverage = clamp(0.5f - roundedRectDistance(center, card, radius), 0.0f, 1.0f) * shape[1].y;
     if (coverage > 0) {
         for (uint i = 0; i < count; ++i) {

@@ -50,7 +50,7 @@ enum AgentEditingGuide {
 
         sections.append("""
         ## Project fields (update_project)
-        style: background, padding, cornerRadius, shadow, cursorScale, hidesCursor, cursorStyle, \
+        style: background, padding, cornerRadius, shadow, zoomCanvasAsWell, canvasZoomSmooth, cameraMotionSmooth, cursorScale, hidesCursor, cursorStyle, \
         cursorTilt, invertsCursor, hidesIdleCursor, hidesCursorWhileTyping, cameraIsVisible, cameraRoundness, cameraLayout, cameraShrinksDuringZoom, \
         cameraZoomShrinkAmount, cameraFaceLight, cameraSkinSmoothing.
         Toggles: zoomEnabled, showsClickEffects, showsKeystrokes, showsSingleKeys, showsSpeedBadge, showsSubtitles, \

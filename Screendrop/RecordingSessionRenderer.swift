@@ -113,7 +113,9 @@ enum RecordingSessionRenderer {
             )
         }
         let viewportTimeline = zoomEnabled
-            ? ViewportTimeline.build(cues: zoomCues, capture: capture, clipTimeline: clipTimeline)
+            ? ViewportTimeline.build(
+                cues: zoomCues, capture: capture, clipTimeline: clipTimeline,
+                motionProfile: ViewportTimeline.profile(smooth: style.canvasZoomSmooth))
             : .identity
         let cameraLayoutTimeline = RecordingCameraLayoutTimeline.build(
             defaultLayout: style.camera.layout,
@@ -181,7 +183,9 @@ enum RecordingSessionRenderer {
             layoutTimeline: cameraLayoutTimeline,
             cues: zoomEnabled ? zoomCues : [],
             capture: capture,
-            clipTimeline: clipTimeline
+            clipTimeline: clipTimeline,
+            zoomMotionProfile: ViewportTimeline.profile(smooth: style.canvasZoomSmooth),
+            layoutMotionProfile: ViewportTimeline.profile(smooth: style.cameraMotionSmooth)
         )
 
         var configuration = RecordingStudioExporter.Configuration(

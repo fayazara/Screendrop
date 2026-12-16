@@ -227,7 +227,19 @@ nonisolated struct ViewportTimeline: Sendable {
     /// springs; it only interpolates this immutable source-time timeline.
     static let stepRate: Double = 120
 
-    static let motionProfile = SpringConstant(tension: 125, friction: 12, inertia: 1.5, clampsOvershoot: true)
+    /// The original brisk camera spring: most of a zoom lands within a
+    /// third of a second, braked to a stop at the target by the overshoot
+    /// clamp.
+    static let snappyMotionProfile = SpringConstant(tension: 125, friction: 12, inertia: 1.5, clampsOvershoot: true)
+    /// A slower, near-critically-damped spring in the Screen Studio
+    /// manner: the camera takes most of a second to arrive and resolves
+    /// without a snap at either end of the zoom, zooming back out just
+    /// as gently.
+    static let smoothMotionProfile = SpringConstant(tension: 42, friction: 16, inertia: 1.5, clampsOvershoot: true)
+
+    static func profile(smooth: Bool) -> SpringConstant {
+        smooth ? smoothMotionProfile : snappyMotionProfile
+    }
     private static let anticipationWindow: TimeInterval = 0.5
 
     private let frames: [ViewportFrame]
@@ -310,6 +322,9 @@ nonisolated struct ViewportTimeline: Sendable {
     /// - Parameter sourceBounds: The selected source crop, in source units.
     /// - Parameter smoothsMotion: False supplies destination intent to the
     ///   Studio motion track, which integrates layout and zoom together.
+    /// - Parameter motionProfile: The spring the camera settles with;
+    ///   the style's smooth-zoom choice selects between the brisk and
+    ///   gentle constants above.
     /// - Parameter visibleFractionAtTime: Destination card geometry when
     ///   the layout or output aspect changes the visible source fraction.
     static func build(
@@ -319,6 +334,7 @@ nonisolated struct ViewportTimeline: Sendable {
         visibleFraction: CGSize = CGSize(width: 1, height: 1),
         sourceBounds: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
         smoothsMotion: Bool = true,
+        motionProfile: SpringConstant = snappyMotionProfile,
         visibleFractionAtTime: ((TimeInterval, Double) -> CGSize)? = nil,
         steadiesPointer: Bool = true
     ) -> ViewportTimeline {

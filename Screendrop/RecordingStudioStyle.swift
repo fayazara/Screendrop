@@ -407,6 +407,13 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     /// nil while off.
     var cameraFaceLight: Double?
     var cameraSkinSmoothing: Double?
+    /// Optional so projects saved before whole-canvas zooms decode with
+    /// them on, matching the current default; nil while on.
+    var zoomCanvasAsWell: Bool?
+    /// Optional so projects saved before zoom motion choices decode
+    /// snappy, matching the current default; nil while snappy.
+    var canvasZoomSmooth: Bool?
+    var cameraMotionSmooth: Bool?
 
     init(_ style: RecordingStudioStyle) {
         switch style.background {
@@ -442,6 +449,9 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
             : Double(style.camera.zoomShrinkAmount)
         cameraFaceLight = style.camera.beauty.faceLight > 0 ? Double(style.camera.beauty.faceLight) : nil
         cameraSkinSmoothing = style.camera.beauty.skinSmoothing > 0 ? Double(style.camera.beauty.skinSmoothing) : nil
+        zoomCanvasAsWell = style.zoomCanvasAsWell ? nil : false
+        canvasZoomSmooth = style.canvasZoomSmooth ? true : nil
+        cameraMotionSmooth = style.cameraMotionSmooth ? true : nil
     }
 
     var value: RecordingStudioStyle {
@@ -462,6 +472,9 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
             padding: CGFloat(padding),
             cornerRadius: CGFloat(cornerRadius),
             shadow: CGFloat(shadow),
+            zoomCanvasAsWell: zoomCanvasAsWell ?? true,
+            canvasZoomSmooth: canvasZoomSmooth ?? false,
+            cameraMotionSmooth: cameraMotionSmooth ?? false,
             cursorScale: CGFloat(cursorScale ?? RecordingStudioStyle.defaultCursorScale),
             hidesCursor: hidesCursor ?? false,
             cursorStyle: cursorStyle ?? .system,
@@ -508,6 +521,17 @@ struct RecordingStudioStyle: Equatable {
     var cornerRadius: CGFloat = 0.02
     /// Shadow strength 0...1.
     var shadow: CGFloat = 0.45
+    /// Zooms move the whole canvas - background, card clip and shadow
+    /// together with the screen - instead of magnifying the screen alone
+    /// inside a fixed card.
+    var zoomCanvasAsWell = true
+    /// How quickly zooms settle: the brisk spring, or, when true, the
+    /// slow near-critically-damped one that takes most of a second to
+    /// arrive and resolves gently at both ends of the zoom.
+    var canvasZoomSmooth = false
+    /// How quickly camera layout transitions settle, chosen
+    /// independently of zooms.
+    var cameraMotionSmooth = false
     /// Synthetic cursor magnification (1 = natural size, up to 4).
     var cursorScale: CGFloat = RecordingStudioStyle.defaultCursorScale
     var hidesCursor = false
@@ -781,6 +805,63 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
             width: drawWidth,
             height: drawHeight
         )
+    }
+
+    /// Where the full source draws at magnification 1, centered on the
+    /// content crop: the resting rect every zoom departs from.
+    var restingFrameRect: CGRect {
+        frameRect(for: ViewportFrame(
+            magnification: 1,
+            anchor: CGPoint(x: contentCropRect.midX, y: contentCropRect.midY)
+        ))
+    }
+
+    /// The canvas-space transform (top-left origin) taking resting canvas
+    /// points to where the screen plane carries them at `viewport`'s zoom:
+    /// the affine mapping the resting frame onto the zoomed frame. Applying
+    /// it to the backdrop and the card clip makes a zoom move the whole
+    /// canvas as one piece. Identity at rest. Callers gate it on
+    /// `RecordingStudioStyle.zoomCanvasAsWell`.
+    func canvasZoomTransform(for viewport: ViewportFrame) -> CGAffineTransform {
+        let resting = restingFrameRect
+        let zoomed = frameRect(for: viewport)
+        guard resting.width > 0, resting.height > 0 else { return .identity }
+        let scaleX = zoomed.width / resting.width
+        let scaleY = zoomed.height / resting.height
+        guard scaleX > 0, scaleY > 0, scaleX.isFinite, scaleY.isFinite else { return .identity }
+        // Uniform by construction (`frameRect` scales both axes by the same
+        // magnification); average away any rounding difference.
+        let scale = (scaleX + scaleY) / 2
+        return CGAffineTransform(
+            a: scale, b: 0, c: 0, d: scale,
+            tx: zoomed.minX - scale * resting.minX,
+            ty: zoomed.minY - scale * resting.minY
+        )
+    }
+
+    /// The backdrop's canvas-zoom transform: `canvasZoomTransform` with
+    /// its translation clamped so the transformed canvas always covers
+    /// the output. Zooming toward a point outside the resting visible
+    /// window (a pinned anchor in a fill-cropped portrait canvas, say)
+    /// can otherwise slide the backdrop plane off one edge, leaving a
+    /// strip with no backdrop on it; there the background simply stops
+    /// glued to the screen plane instead. Identity at rest, and
+    /// identical to `canvasZoomTransform` whenever coverage holds.
+    func backdropCanvasZoomTransform(for viewport: ViewportFrame) -> CGAffineTransform {
+        Self.clampedBackdropTransform(canvasZoomTransform(for: viewport), canvasSize: canvasSize)
+    }
+
+    static func clampedBackdropTransform(
+        _ transform: CGAffineTransform, canvasSize: CGSize
+    ) -> CGAffineTransform {
+        let scale = transform.a
+        guard scale >= 1, scale.isFinite, transform.tx.isFinite, transform.ty.isFinite else {
+            return transform
+        }
+        var clamped = transform
+        clamped.tx = min(max(transform.tx, canvasSize.width - scale * canvasSize.width), 0)
+        clamped.ty = min(max(transform.ty, canvasSize.height - scale * canvasSize.height), 0)
+        return clamped
     }
 }
 

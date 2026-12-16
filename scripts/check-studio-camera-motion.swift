@@ -23,12 +23,16 @@ struct MotionChecks {
                       camera: Bool = true, layout: RecordingCameraLayout,
                       cues: [ZoomCue], capture: PointerCaptureFile = PointerCaptureFile(),
                       clips: RecordingClipTimeline = .legacyTrim(start: nil, end: nil, sourceDuration: 10),
-                      layoutCues: [RecordingCameraLayoutCue] = [], sourceAspect: CGFloat = 16 / 9) -> RecordingStudioMotionTimeline {
+                      layoutCues: [RecordingCameraLayoutCue] = [], sourceAspect: CGFloat = 16 / 9,
+                      zoomMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile,
+                      layoutMotionProfile: SpringConstant = ViewportTimeline.snappyMotionProfile) -> RecordingStudioMotionTimeline {
         RecordingStudioMotionTimeline.build(canvasSize: canvas, style: RecordingStudioStyle(), usesUniformPadding: false,
                                         contentAspect: sourceAspect, contentMode: mode, contentCropRect: crop,
                                         showsCamera: camera,
                                         layoutTimeline: .build(defaultLayout: layout, cues: layoutCues, clipTimeline: clips),
-                                        cues: cues, capture: capture, clipTimeline: clips)
+                                        cues: cues, capture: capture, clipTimeline: clips,
+                                        zoomMotionProfile: zoomMotionProfile,
+                                        layoutMotionProfile: layoutMotionProfile)
     }
     static func edgeFramingChecks() {
         let sourceAspect: CGFloat = 3456 / 2234
@@ -87,8 +91,129 @@ struct MotionChecks {
         }
     }
 
+    /// The whole-canvas zoom transform must be the affine registration
+    /// between the resting and zoomed frames: identity at rest, the
+    /// magnification as its scale, and the viewport anchor landing where
+    /// `frameRect` pins it - the card center.
+    static func canvasZoomChecks() {
+        let unit = RecordingVideoCropGeometry.unit
+        let crop = CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)
+        for canvas in [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920)] {
+            for contentCrop in [unit, crop] {
+                for mode in [RecordingStudioLayout.ContentMode.fill, .fit] {
+                    let layout = base(canvas: canvas, crop: contentCrop, mode: mode)
+                    let rest = layout.canvasZoomTransform(for: ViewportFrame(
+                        magnification: 1,
+                        anchor: CGPoint(x: contentCrop.midX, y: contentCrop.midY)))
+                    near(rest.a, 1, "Canvas zoom rests at 1x", tolerance: 0.0001)
+                    near(rest.tx, 0, "Canvas zoom rests without pan", tolerance: 0.0001)
+                    near(rest.ty, 0, "Canvas zoom rests without pan", tolerance: 0.0001)
+                    for (mag, anchor) in [(1.5, CGPoint(x: 0.3, y: 0.5)),
+                                          (2.0, CGPoint(x: 0.85, y: 0.15)),
+                                          (3.5, CGPoint(x: 0.5, y: 0.5))] {
+                        let viewport = ViewportFrame(magnification: mag, anchor: anchor)
+                        let t = layout.canvasZoomTransform(for: viewport)
+                        near(t.a, CGFloat(mag), "Canvas zoom scale equals magnification", tolerance: 0.0001)
+                        near(t.d, CGFloat(mag), "Canvas zoom is a uniform scale", tolerance: 0.0001)
+                        let mapped = layout.restingFrameRect.applying(t)
+                        let zoomed = layout.frameRect(for: viewport)
+                        near(mapped.minX, zoomed.minX, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        near(mapped.minY, zoomed.minY, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        near(mapped.width, zoomed.width, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        near(mapped.height, zoomed.height, "Canvas zoom maps resting frame onto zoomed frame", tolerance: 0.01)
+                        let restingAnchor = CGPoint(
+                            x: layout.restingFrameRect.minX + anchor.x * layout.restingFrameRect.width,
+                            y: layout.restingFrameRect.minY + anchor.y * layout.restingFrameRect.height)
+                        let landed = restingAnchor.applying(t)
+                        near(landed.x, layout.cardRect.midX, "Canvas zoom pins the anchor to the card center", tolerance: 0.01)
+                        near(landed.y, layout.cardRect.midY, "Canvas zoom pins the anchor to the card center", tolerance: 0.01)
+                        let card = layout.cardRect.applying(t)
+                        near(card.width, layout.cardRect.width * CGFloat(mag), "Canvas zoom scales the card with the screen", tolerance: 0.01)
+                        near(card.height, layout.cardRect.height * CGFloat(mag), "Canvas zoom scales the card with the screen", tolerance: 0.01)
+                        // The backdrop transform must keep covering the
+                        // output for every anchor, or a corner would lose
+                        // the backdrop; the clamp guarantees it.
+                        let zoomedCanvas = CGRect(origin: .zero, size: canvas)
+                            .applying(layout.backdropCanvasZoomTransform(for: viewport))
+                        check(zoomedCanvas.minX <= 0.01 && zoomedCanvas.minY <= 0.01
+                              && zoomedCanvas.maxX >= canvas.width - 0.01
+                              && zoomedCanvas.maxY >= canvas.height - 0.01,
+                              "Canvas zoom keeps the backdrop covering the canvas: \(zoomedCanvas) in \(canvas)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The smooth profile must resolve a zoom over most of a second -
+    /// still arriving at a quarter second in, settled well before the
+    /// cue ends - and zoom back out just as gradually, while the snappy
+    /// profile is essentially there by half a second. Both land on the
+    /// same magnification while held.
+    static func smoothMotionChecks() {
+        let canvas = CGSize(width: 1920, height: 1080)
+        let cues = [ZoomCue(start: 2, end: 6, zoom: 2, anchorMode: .pinnedAnchor,
+                            pinnedPoint: CGPoint(x: 0.4, y: 0.5))]
+        let snappy = track(canvas: canvas, camera: false, layout: .screenOnly, cues: cues)
+        let smooth = track(canvas: canvas, camera: false, layout: .screenOnly, cues: cues,
+                           zoomMotionProfile: ViewportTimeline.smoothMotionProfile)
+        func mag(_ track: RecordingStudioMotionTimeline, at time: TimeInterval) -> CGFloat {
+            track.viewport(at: time)!.magnification
+        }
+        check(mag(snappy, at: 2.5) > 1.9, "Snappy zoom has arrived by half a second: \(mag(snappy, at: 2.5))")
+        let smoothHalf = mag(smooth, at: 2.5)
+        check(smoothHalf > 1.55 && smoothHalf < 1.9, "Smooth zoom is still resolving at half a second: \(smoothHalf)")
+        check(mag(smooth, at: 2.25) < mag(smooth, at: 2.5), "Smooth zoom arrives gradually, in steps")
+        check(mag(smooth, at: 2.5) < mag(smooth, at: 3.0), "Smooth zoom keeps resolving after half a second")
+        near(mag(smooth, at: 4), 2, "Smooth zoom settles on the cue magnification", tolerance: 0.02)
+        near(mag(smooth, at: 4), mag(snappy, at: 4), "Both profiles hold the same zoom", tolerance: 0.02)
+        let snappyOut = mag(snappy, at: 6.25)
+        let smoothOut = mag(smooth, at: 6.25)
+        check(smoothOut > snappyOut + 0.05, "Smooth zoom returns gradually: smooth \(smoothOut) vs snappy \(snappyOut)")
+        near(mag(smooth, at: 7.5), 1, "Smooth zoom comes all the way back out", tolerance: 0.02)
+
+        // The camera-motion choice is independent of zooms: it changes
+        // how fast layout transitions settle without touching zoom
+        // magnification.
+        let layoutCues = [RecordingCameraLayoutCue(start: 5.5, end: 7, layout: .cameraOnly)]
+        let layoutSnappy = track(canvas: canvas, layout: .screenOnly, cues: cues, layoutCues: layoutCues)
+        let layoutSmooth = track(canvas: canvas, layout: .screenOnly, cues: cues, layoutCues: layoutCues,
+                                 layoutMotionProfile: ViewportTimeline.smoothMotionProfile)
+        near(mag(layoutSmooth, at: 2.5), mag(layoutSnappy, at: 2.5),
+             "Camera motion choice does not change zooms", tolerance: 0.001)
+        let snappyCamera = layoutSnappy.layoutFrame(at: 5.75, canvasSize: canvas)!.cameraRect.height
+        let smoothCamera = layoutSmooth.layoutFrame(at: 5.75, canvasSize: canvas)!.cameraRect.height
+        check(abs(snappyCamera - smoothCamera) > 1,
+              "Smooth camera motion settles layouts more slowly: snappy \(snappyCamera) vs smooth \(smoothCamera)")
+
+        // Mixed profiles must not manufacture a zoom: with no zoom cue,
+        // a layout morph keeps magnification at 1 throughout, even
+        // though the draw and layout springs settle at different rates.
+        // Split-fill is the reshaping case: the card changes aspect, so
+        // the draw rect's target moves with the layout destination.
+        let splitCues = [RecordingCameraLayoutCue(
+            start: 5.5, end: 7, layout: RecordingCameraLayout(kind: .split, screenFit: .fill))]
+        let morphOnly = track(canvas: canvas, layout: .screenOnly, cues: [], layoutCues: splitCues,
+                              zoomMotionProfile: ViewportTimeline.snappyMotionProfile,
+                              layoutMotionProfile: ViewportTimeline.smoothMotionProfile)
+        let morphOnlyReversed = track(canvas: canvas, layout: .screenOnly, cues: [], layoutCues: splitCues,
+                                      zoomMotionProfile: ViewportTimeline.smoothMotionProfile,
+                                      layoutMotionProfile: ViewportTimeline.snappyMotionProfile)
+        var maxMagnification: CGFloat = 1
+        var minMagnification: CGFloat = 1
+        for step in 0...65 {
+            let time = 5.5 + Double(step) * 0.02
+            maxMagnification = max(maxMagnification, mag(morphOnly, at: time), mag(morphOnlyReversed, at: time))
+            minMagnification = min(minMagnification, mag(morphOnly, at: time), mag(morphOnlyReversed, at: time))
+        }
+        check(maxMagnification < 1.02 && minMagnification > 0.98,
+              "Layout-only morph with mixed profiles holds 1x: max \(maxMagnification) min \(minMagnification)")
+    }
+
     static func main() {
         edgeFramingChecks()
+        canvasZoomChecks()
+        smoothMotionChecks()
         let unit = RecordingVideoCropGeometry.unit
         let manualCrop = CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)
         let canvases = [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920), CGSize(width: 1080, height: 1080)]

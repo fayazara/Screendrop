@@ -92,6 +92,9 @@ nonisolated final class StudioMetalScreenRenderer {
         /// The screen's coverage, for a card fading in or out.
         var opacity: CGFloat
         var shadow: StudioMorphShadow?
+        /// The whole-canvas zoom transform carrying the backdrop with
+        /// the card; identity for an ordinary layout morph.
+        var backdropTransform: CGAffineTransform = .identity
     }
 
     /// Rectangles use the same top-left canvas coordinates as StudioLayout.
@@ -169,10 +172,18 @@ nonisolated final class StudioMetalScreenRenderer {
         if let morph, let morphPipeline {
             pipeline = morphPipeline
             encoder.setTexture(outputTexture, index: 2)
+            let backdrop = morph.backdropTransform
+            let backdropValid = backdrop.a > 0 && backdrop.a.isFinite
+                && backdrop.tx.isFinite && backdrop.ty.isFinite
             let shape: [SIMD4<Float>] = [
                 SIMD4(Float(morph.rect.minX), Float(morph.rect.minY), Float(morph.rect.width), Float(morph.rect.height)),
                 SIMD4(Float(morph.cornerRadius), Float(morph.opacity), 0, 0),
-                morph.shadow?.parameters ?? .zero
+                morph.shadow?.parameters ?? .zero,
+                // (scale, tx, ty, -): identity unless a whole-canvas zoom
+                // carries the backdrop with the card.
+                SIMD4(Float(backdropValid ? backdrop.a : 1),
+                      Float(backdropValid ? backdrop.tx : 0),
+                      Float(backdropValid ? backdrop.ty : 0), 0)
             ]
             shape.withUnsafeBytes { bytes in
                 encoder.setBytes(bytes.baseAddress!, length: bytes.count, index: 2)

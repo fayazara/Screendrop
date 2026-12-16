@@ -298,6 +298,7 @@ Screendrop records interaction data separately from the screen pixels, so presen
 - **Auto Zoom** turns recorded clicks into smooth camera moves.
 - Add, remove, enable, resize, and retime zooms manually.
 - Let a zoom follow the pointer or give it a fixed focal point with a visual focus pad.
+- Zoom the whole canvas - background and card together with the screen - or only the screen inside its card, and choose Snappy or Smooth settle motion for zooms and for camera layouts independently.
 - Adjust the reconstructed cursor size after recording.
 - Toggle click highlights.
 - Toggle keystroke captions and place them across six top or bottom positions.
