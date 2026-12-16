@@ -1886,6 +1886,9 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             // active whole-canvas zoom moves both every frame, so the
             // morph pass - per-frame card, shadow and backdrop transform
             // over the plain backdrop - draws this frame instead.
+            // A renderer whose setup already failed isn't retried on
+            // every later zoomed frame; Core Graphics draws this one.
+            guard !morphRendererFailed else { return nil }
             let submitStart = CFAbsoluteTimeGetCurrent()
             defer { metalSeconds += CFAbsoluteTimeGetCurrent() - submitStart }
             guard let submission = ensureMorphRenderer()?.submitMorph(
