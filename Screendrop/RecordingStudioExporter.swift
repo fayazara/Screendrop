@@ -1086,13 +1086,17 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         return layout.canvasZoomTransform(for: viewportFrame(at: editorTime))
     }
 
-    /// Whether a whole-canvas zoom is active enough to move the backdrop
-    /// this frame. The settled Metal pass bakes its backdrop and card
-    /// clip at rest, so active frames take the morph Metal pass, whose
-    /// card, shadow and backdrop transform are per-frame; unzoomed
-    /// frames keep the settled fast path.
+    /// Whether the whole-canvas transform moves anything this frame:
+    /// magnification beyond rest, or a pure translation (a split-fill
+    /// resting rect anchors away from the crop midpoint at 1x, which
+    /// is also a non-identity transform the settled Metal clip must
+    /// not ignore). The settled Metal pass bakes its backdrop and
+    /// card clip at rest, so active frames take the morph Metal pass,
+    /// whose card, shadow and backdrop transform are per-frame;
+    /// identity-transform frames keep the settled fast path.
     private func canvasZoomActive(transform: CGAffineTransform) -> Bool {
-        style.zoomCanvasAsWell && transform.a > 1.0001
+        style.zoomCanvasAsWell
+            && (abs(transform.a - 1) > 0.0001 || abs(transform.tx) > 0.5 || abs(transform.ty) > 0.5)
     }
 
     /// Only settled, single-sample frames qualify. Include the actual
@@ -1104,6 +1108,11 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         let camera: CVPixelBuffer?
         let layout: RecordingStudioLayout
         let screenRect: CGRect?
+        /// The effective (coverage-clamped) background transform.
+        /// When the screen is hidden (camera-only), sampleRects is
+        /// empty and this is the only key component that changes as
+        /// a zoom moves the background behind the camera.
+        let backdropTransform: CGAffineTransform
         let pointer: PointerFrame?
         let keystroke: KeystrokeCaptionFrame?
         let speedBadge: SpeedBadgeFrame?
@@ -1112,7 +1121,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
 
         static func == (a: Self, b: Self) -> Bool {
             a.screen === b.screen && a.camera === b.camera && a.layout == b.layout
-                && a.screenRect == b.screenRect && a.pointer == b.pointer
+                && a.screenRect == b.screenRect && a.backdropTransform == b.backdropTransform
+                && a.pointer == b.pointer
                 && a.keystroke == b.keystroke && a.speedBadge == b.speedBadge
                 && a.subtitle == b.subtitle && a.karaoke == b.karaoke
         }
@@ -1136,6 +1146,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             camera: showsCamera ? cameraFrame : nil,
             layout: layout,
             screenRect: sampleRects.first,
+            backdropTransform: RecordingStudioLayout.clampedBackdropTransform(
+                canvasZoomTransform(layout: layout, at: editorTime), canvasSize: canvasSize),
             pointer: showsScreen ? pointerTimeline?.frame(at: editorTime) : nil,
             keystroke: showsScreen ? keystrokeTimeline?.frame(at: sourceTime) : nil,
             speedBadge: showsScreen ? speedBadgeTimeline?.frame(at: editorTime) : nil,
