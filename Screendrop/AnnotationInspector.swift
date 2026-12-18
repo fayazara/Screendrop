@@ -43,6 +43,8 @@ struct AnnotationEditorInspector: View {
 
     /// Cards or the plain list, shared with Studio. Settings → Experimental.
     @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCards = false
+    /// A small copy of the screenshot for the blur's focus pad.
+    @State private var focusPadImage: CGImage?
 
     var body: some View {
         ScrollView(.vertical) {
@@ -149,6 +151,11 @@ struct AnnotationEditorInspector: View {
                             get: { model.backgroundSettings.progressiveBlur },
                             set: { model.backgroundSettings.progressiveBlur = $0 }
                         ),
+                        scene: AnnotationFocusPadScene(
+                            image: focusPadImage,
+                            imageSize: model.imageSize,
+                            background: model.backgroundSettings
+                        ),
                         onEditorAction: onEditorAction
                     )
                 }
@@ -188,6 +195,11 @@ struct AnnotationEditorInspector: View {
         }
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
+        // Only while the blur is on: the pad is the one thing that needs it.
+        .task(id: focusPadImageKey) {
+            guard focusPadImageKey != nil else { return }
+            focusPadImage = await AnnotationFocusPadScene.thumbnail(of: model.previewImage)
+        }
         .background(sidebarBackground)
         .inspectorColumnWidth(
             min: InspectorMetrics.columnMinWidth,
@@ -200,6 +212,11 @@ struct AnnotationEditorInspector: View {
             maxHeight: .infinity,
             alignment: .topLeading
         )
+    }
+
+    private var focusPadImageKey: ObjectIdentifier? {
+        guard model.backgroundSettings.progressiveBlur.isEnabled else { return nil }
+        return model.previewImage.map(ObjectIdentifier.init)
     }
 
     private var usesDefaultFrame: Bool {
