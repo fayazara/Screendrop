@@ -41,46 +41,13 @@ struct AnnotationEditorInspector: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var expandedAdvancedSections: Set<AnnotationInspectorAdvancedSection> = AnnotationInspectorSectionState.loadExpandedSections()
 
+    /// Cards or the plain list, shared with Studio. Settings → Experimental.
+    @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCards = false
+
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                AnnotationStyleStrip(
-                    model: model,
-                    presetStore: backgroundPresetStore,
-                    onEditorAction: onEditorAction
-                )
-
-                // Only while a styled tool is picked or an annotation is
-                // selected; with nothing to style it would be filler.
-                if model.hasInspectorStyleControls {
-                    InspectorSection("Annotation") {
-                        styleControls
-                    }
-                }
-
-                // The canvas shape leads the look, as in Studio: no title of
-                // its own, just the choice.
-                InspectorSegmented(
-                    options: AnnotationBackgroundAspectRatio.allCases,
-                    isSelected: { $0 == model.backgroundSettings.aspectRatio },
-                    onTap: { ratio in
-                        onEditorAction()
-                        model.backgroundSettings.aspectRatio = ratio
-                    },
-                    label: { ratio in
-                        Text(ratio.title)
-                            .font(.inspectorSegment)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                )
-                // The ratio shapes the background canvas; there is none
-                // to shape without one.
-                .disabled(!model.backgroundSettings.usesCanvasLayout)
-                .opacity(model.backgroundSettings.usesCanvasLayout ? 1 : 0.4)
-                .padding(.horizontal, InspectorMetrics.horizontalPadding)
-                .padding(.top, 10)
-                .padding(.bottom, 2)
+            VStack(alignment: .leading, spacing: usesCards ? InspectorCardMetrics.spacing : 0) {
+                canvasSection
 
                 InspectorSection(
                     "Frame",
@@ -214,7 +181,10 @@ struct AnnotationEditorInspector: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .environment(\.inspectorUsesListHeaders, true)
+            .padding(.top, usesCards ? InspectorCardMetrics.margin : 0)
+            .padding(.bottom, usesCards ? 12 : 0)
+            .environment(\.inspectorUsesCards, usesCards)
+            .environment(\.inspectorUsesListHeaders, !usesCards)
         }
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
@@ -243,7 +213,77 @@ struct AnnotationEditorInspector: View {
     }
 
     private var sidebarBackground: Color {
-        colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : .white
+        if usesCards { return InspectorControlPalette.groupedBackground }
+        return colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : .white
+    }
+
+    // MARK: Canvas
+
+    /// The saved style and the canvas shape, then the selection's style.
+    /// In cards they are one Canvas card, as in Studio; in the list they
+    /// head the panel untitled, with the Annotation section between them.
+    @ViewBuilder
+    private var canvasSection: some View {
+        if usesCards {
+            InspectorSection("Canvas") {
+                VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                    styleStrip
+                    aspectRatioPicker
+                }
+            }
+            annotationSection
+        } else {
+            styleStrip
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, 12)
+            annotationSection
+            aspectRatioPicker
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
+        }
+    }
+
+    private var styleStrip: some View {
+        AnnotationStyleStrip(
+            model: model,
+            presetStore: backgroundPresetStore,
+            onEditorAction: onEditorAction
+        )
+    }
+
+    /// Only while a styled tool is picked or an annotation is selected;
+    /// with nothing to style it would be filler.
+    @ViewBuilder
+    private var annotationSection: some View {
+        if model.hasInspectorStyleControls {
+            InspectorSection("Annotation") {
+                styleControls
+            }
+        }
+    }
+
+    /// The canvas shape leads the look, as in Studio: no title of its own
+    /// in the list, just the choice.
+    private var aspectRatioPicker: some View {
+        InspectorSegmented(
+            options: AnnotationBackgroundAspectRatio.allCases,
+            isSelected: { $0 == model.backgroundSettings.aspectRatio },
+            onTap: { ratio in
+                onEditorAction()
+                model.backgroundSettings.aspectRatio = ratio
+            },
+            label: { ratio in
+                Text(ratio.title)
+                    .font(.inspectorSegment)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        )
+            // The ratio shapes the background canvas; there is none
+            // to shape without one.
+            .disabled(!model.backgroundSettings.usesCanvasLayout)
+            .opacity(model.backgroundSettings.usesCanvasLayout ? 1 : 0.4)
     }
 
     private func expansionBinding(

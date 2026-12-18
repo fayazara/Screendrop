@@ -92,8 +92,6 @@ struct AnnotationStyleStrip: View {
         .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
             picker
         }
-        .padding(.horizontal, InspectorMetrics.horizontalPadding)
-        .padding(.top, 12)
         .disabled(model.sourceURL == nil)
         .task(id: model.sourceURL) {
             thumbnail = await Self.thumbnail(for: model.sourceURL)

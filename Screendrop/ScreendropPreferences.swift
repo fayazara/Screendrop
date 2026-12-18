@@ -26,6 +26,10 @@ enum ScreendropPreferences {
     static let playSoundsKey = "playSounds"
     static let showMenuBarIconKey = "showMenuBarIcon"
     static let hideDockIconKey = "hideDockIcon"
+    /// Settings → Experimental: the Studio and screenshot editor inspectors
+    /// as cards instead of the plain list. The key keeps its first name so
+    /// the choice already made carries over.
+    static let studioCardInspectorKey = "studioCardInspector"
     static let includeAppWindowsInCapturesKey = "includeAppWindowsInCaptures"
     static let captureWindowShadowKey = "captureWindowShadow"
     static let captureDelaySecondsKey = "captureDelaySeconds"

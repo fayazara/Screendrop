@@ -54,6 +54,11 @@ struct StudioInspector: View {
     @AppStorage(StudioScriptPaneMetrics.openKey) private var isScriptPaneOpen = false
     @Environment(\.colorScheme) private var colorScheme
 
+    /// Cards (rounded groups on a recessed panel, one full-width row per
+    /// control) or the plain list: bare section headers on the panel, with
+    /// related fields paired two to a row. Settings → Experimental.
+    @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCards = false
+
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
@@ -87,9 +92,10 @@ struct StudioInspector: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.top, InspectorCardMetrics.margin)
+            .padding(.top, usesCards ? InspectorCardMetrics.margin : 0)
             .padding(.bottom, 12)
-            .environment(\.inspectorUsesCards, true)
+            .environment(\.inspectorUsesCards, usesCards)
+            .environment(\.inspectorUsesListHeaders, !usesCards)
         }
         // Each page opens at its top.
         .id(content)
@@ -152,7 +158,7 @@ struct StudioInspector: View {
     /// summary; a feature that is off is one line with its switch.
     @ViewBuilder
     private var lookPage: some View {
-        VStack(alignment: .leading, spacing: InspectorCardMetrics.spacing) {
+        VStack(alignment: .leading, spacing: usesCards ? InspectorCardMetrics.spacing : 0) {
             canvasSection
             frameSection
             if model.hasCameraVideo {
@@ -193,12 +199,25 @@ struct StudioInspector: View {
     }
 
     /// The saved look and the canvas shape. Always open: it is two rows.
+    @ViewBuilder
     private var canvasSection: some View {
-        InspectorSection("Canvas") {
+        if usesCards {
+            InspectorSection("Canvas") {
+                VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                    RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
+                    canvasControls
+                }
+            }
+        } else {
+            // Heads the list without a title, as the look it sets is the
+            // first thing the panel is about.
             VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
                 RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
                 canvasControls
             }
+            .padding(.horizontal, InspectorMetrics.horizontalPadding)
+            .padding(.top, 12)
+            .padding(.bottom, 2)
         }
     }
 
@@ -551,23 +570,34 @@ struct StudioInspector: View {
                 }
             }
         }
-        .padding(.horizontal, InspectorCardMetrics.margin + 2)
+        .padding(.horizontal, usesCards ? InspectorCardMetrics.margin + 2 : InspectorMetrics.horizontalPadding)
+        .padding(.top, usesCards ? 0 : 10)
         .padding(.bottom, 4)
     }
 
     /// A page's controls. A feature that is switched off keeps its controls
     /// on show, dimmed, so the page still says what turning it on would do.
+    @ViewBuilder
     private func pageBody<Content: View>(
         isActive: Bool = true,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        content()
-            .padding(InspectorCardMetrics.inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .disabled(!isActive)
-            .opacity(isActive ? 1 : 0.45)
-            .inspectorCard()
-            .padding(.top, 6)
+        if usesCards {
+            content()
+                .padding(InspectorCardMetrics.inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(!isActive)
+                .opacity(isActive ? 1 : 0.45)
+                .inspectorCard()
+                .padding(.top, 6)
+        } else {
+            content()
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, InspectorMetrics.headerSpacing)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(!isActive)
+                .opacity(isActive ? 1 : 0.45)
+        }
     }
 
     private var audioSection: some View {
@@ -648,11 +678,19 @@ struct StudioInspector: View {
 
     private var frameControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorSlider("Padding", value: $model.style.padding, range: 0...0.18, format: .percent())
-            InspectorSlider("Corners", value: $model.style.cornerRadius, range: 0...0.08, format: .percent())
-            InspectorSlider("Shadow", value: $model.style.shadow, range: 0...1, format: .percent())
-                .disabled(model.style.background == .none)
-                .opacity(model.style.background == .none ? 0.4 : 1)
+            // A pair stacks as two rows in a card, and a half field fills it.
+            InspectorFieldPair {
+                InspectorSlider("Padding", value: $model.style.padding, range: 0...0.18, format: .percent())
+            } trailing: {
+                InspectorSlider("Corners", value: $model.style.cornerRadius, range: 0...0.08, format: .percent())
+            }
+            InspectorHalfField {
+                InspectorSlider("Shadow", value: $model.style.shadow, range: 0...1, format: .percent())
+                    // The shadow falls on the background; with none there
+                    // is nothing for it to fall on.
+                    .disabled(model.style.background == .none)
+                    .opacity(model.style.background == .none ? 0.4 : 1)
+            }
         }
     }
 
@@ -871,10 +909,21 @@ struct StudioInspector: View {
                     .help("Fade the pointer out as you start typing, until it moves again")
             }
 
-            cursorSizeSlider
-            if model.canShowPressEffects {
-                InspectorToggleRow("Highlight clicks", isOn: $model.showsClickEffects)
-                    .help("Highlight each click with a ring")
+            if usesCards {
+                cursorSizeSlider
+                if model.canShowPressEffects {
+                    InspectorToggleRow("Highlight clicks", isOn: $model.showsClickEffects)
+                        .help("Highlight each click with a ring")
+                }
+            } else if model.canShowPressEffects {
+                InspectorFieldPair {
+                    cursorSizeSlider
+                } trailing: {
+                    InspectorSwitchField("Clicks", isOn: $model.showsClickEffects)
+                        .help("Highlight each click with a ring")
+                }
+            } else {
+                InspectorHalfField { cursorSizeSlider }
             }
         }
     }
@@ -1028,7 +1077,7 @@ struct StudioInspector: View {
     /// picture onto an audio lane.
     @ViewBuilder
     private func clipSoundControls(for clip: RecordingClipSegment) -> some View {
-        InspectorSlider(
+        let volume = InspectorSlider(
             "Volume",
             value: Binding(
                 get: { CGFloat(clip.volume) },
@@ -1043,11 +1092,27 @@ struct StudioInspector: View {
         )
         .disabled(clip.isMuted)
 
-        InspectorToggleRow("Mute", isOn: Binding(
-            get: { clip.isMuted },
-            set: { if $0 != clip.isMuted { model.toggleClipMuted(id: clip.id) } }
-        ))
-        .help("Silence this clip's own sound (V)")
+        if usesCards {
+            volume
+
+            InspectorToggleRow("Mute", isOn: Binding(
+                get: { clip.isMuted },
+                set: { if $0 != clip.isMuted { model.toggleClipMuted(id: clip.id) } }
+            ))
+            .help("Silence this clip's own sound (V)")
+        } else {
+            InspectorFieldPair {
+                volume
+            } trailing: {
+                InspectorActionButton(
+                    clip.isMuted ? "Unmute" : "Mute",
+                    systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2"
+                ) {
+                    model.toggleClipMuted(id: clip.id)
+                }
+                .help("Silence this clip's own sound (V)")
+            }
+        }
 
         InspectorActionButton("Detach Audio", systemImage: "waveform.badge.minus") {
             withAnimation(.morphIfAllowed) { model.detachAudio(fromClipID: clip.id) }
@@ -1126,15 +1191,17 @@ struct StudioInspector: View {
             }
 
             if model.inputSounds.isEnabled {
-                InspectorSlider(
-                    "Volume",
-                    value: Binding(
-                        get: { CGFloat(model.inputSounds.volume) },
-                        set: { model.inputSounds.volume = Double($0) }
-                    ),
-                    range: 0...2,
-                    format: .percent()
-                )
+                InspectorHalfField {
+                    InspectorSlider(
+                        "Volume",
+                        value: Binding(
+                            get: { CGFloat(model.inputSounds.volume) },
+                            set: { model.inputSounds.volume = Double($0) }
+                        ),
+                        range: 0...2,
+                        format: .percent()
+                    )
+                }
             }
         }
     }
@@ -1149,24 +1216,27 @@ struct StudioInspector: View {
         let verticalRange = SubtitleBarStyle.verticalRange
         let fontScaleRange = SubtitleBarStyle.fontScaleRange
         return VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorSlider(
-                "Position",
-                value: Binding(
-                    get: { CGFloat(model.subtitleStyle.verticalPosition) },
-                    set: { model.subtitleStyle.verticalPosition = Double($0) }
-                ),
-                range: CGFloat(verticalRange.lowerBound)...CGFloat(verticalRange.upperBound),
-                format: .percent()
-            )
-            InspectorSlider(
-                "Size",
-                value: Binding(
-                    get: { CGFloat(model.subtitleStyle.fontScale) },
-                    set: { model.subtitleStyle.fontScale = Double($0) }
-                ),
-                range: CGFloat(fontScaleRange.lowerBound)...CGFloat(fontScaleRange.upperBound),
-                format: .magnification(fractionDigits: 1)
-            )
+            InspectorFieldPair {
+                InspectorSlider(
+                    "Position",
+                    value: Binding(
+                        get: { CGFloat(model.subtitleStyle.verticalPosition) },
+                        set: { model.subtitleStyle.verticalPosition = Double($0) }
+                    ),
+                    range: CGFloat(verticalRange.lowerBound)...CGFloat(verticalRange.upperBound),
+                    format: .percent()
+                )
+            } trailing: {
+                InspectorSlider(
+                    "Size",
+                    value: Binding(
+                        get: { CGFloat(model.subtitleStyle.fontScale) },
+                        set: { model.subtitleStyle.fontScale = Double($0) }
+                    ),
+                    range: CGFloat(fontScaleRange.lowerBound)...CGFloat(fontScaleRange.upperBound),
+                    format: .magnification(fractionDigits: 1)
+                )
+            }
 
             if model.hasTranscriptWords {
                 InspectorToggleRow(
@@ -1192,11 +1262,27 @@ struct StudioInspector: View {
                     .transition(.blurPop)
             }
 
-            if model.hasAudio {
-                InspectorSlider("Master volume", value: $model.audioVolume, range: 0...2, format: .percent())
-                    .help("The level of the whole video's sound, on top of each clip's own volume")
+            if usesCards {
+                if model.hasAudio {
+                    InspectorSlider("Master volume", value: $model.audioVolume, range: 0...2, format: .percent())
+                        .help("The level of the whole video's sound, on top of each clip's own volume")
+                }
+                if model.replacementAudio != nil { soundtrackSyncSlider }
+            } else if model.replacementAudio != nil {
+                // A replaced soundtrack's sync sits beside the volume: both
+                // are levels of the video's own sound.
+                InspectorFieldPair {
+                    InspectorSlider("Master", value: $model.audioVolume, range: 0...2, format: .percent())
+                        .help("The level of the whole video's sound, on top of each clip's own volume")
+                } trailing: {
+                    soundtrackSyncSlider
+                }
+            } else if model.hasAudio {
+                InspectorHalfField {
+                    InspectorSlider("Master", value: $model.audioVolume, range: 0...2, format: .percent())
+                        .help("The level of the whole video's sound, on top of each clip's own volume")
+                }
             }
-            if model.replacementAudio != nil { soundtrackSyncSlider }
 
             HStack(spacing: InspectorMetrics.rowSpacing) {
                 if model.hasAudio {
@@ -1423,7 +1509,9 @@ struct StudioInspector: View {
     }
 
     private var sidebarBackground: Color {
-        InspectorControlPalette.groupedBackground
+        usesCards
+            ? InspectorControlPalette.groupedBackground
+            : InspectorControlPalette.panelBackground(for: colorScheme)
     }
 }
 

@@ -16,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case library
     case cloud
     case mcp
+    case experimental
     case about
 
     var id: Self { self }
@@ -31,6 +32,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .library: "Library"
         case .cloud: "Cloud"
         case .mcp: "MCP"
+        case .experimental: "Experimental"
         case .about: "About"
         }
     }
@@ -46,6 +48,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .library: "photo.on.rectangle.angled"
         case .cloud: "cloud.fill"
         case .mcp: "sparkle"
+        case .experimental: "flask.fill"
         case .about: "info.circle.fill"
         }
     }
@@ -63,6 +66,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .library: ["analyze", "ocr", "search", "text", "categories", "sort", "apple intelligence", "similar"]
         case .cloud: ["upload", "worker", "token", "cloudflare", "r2", "share", "link"]
         case .mcp: ["ai agents", "claude", "codex", "agent", "server", "model context protocol", "ai"]
+        case .experimental: ["labs", "beta", "preview", "inspector", "cards", "studio", "screenshot", "editor", "layout"]
         case .about: ["version", "updates", "github", "license"]
         }
     }
@@ -284,6 +288,8 @@ private struct SettingsDetailView: View {
                 MCPSettingsPane()
             case .cloud:
                 CloudSettingsPane()
+            case .experimental:
+                ExperimentalSettingsPane()
             case .about:
                 SettingsAboutPane()
             }

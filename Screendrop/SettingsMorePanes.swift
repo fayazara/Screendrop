@@ -2,7 +2,7 @@
 //  SettingsMorePanes.swift
 //  Screendrop
 //
-//  Settings → Annotate and Library.
+//  Settings → Annotate, Library and Experimental.
 //
 
 import AppKit
@@ -84,6 +84,29 @@ struct LibrarySettingsPane: View {
                         detail: "Every screenshot and recording, searchable by the text inside it."
                     )
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Experimental
+
+struct ExperimentalSettingsPane: View {
+    @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var studioCardInspector = false
+
+    var body: some View {
+        SettingsPage {
+            Section {
+                Toggle(isOn: $studioCardInspector) {
+                    SettingsControlLabel(
+                        "Card inspector",
+                        detail: "Group the sidebar in Studio and the screenshot editor into rounded cards, one control per row. Open windows switch right away."
+                    )
+                }
+            } footer: {
+                Text("Features still being tried out. They may change or go away.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }

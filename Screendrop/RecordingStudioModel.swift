@@ -176,7 +176,9 @@ final class RecordingStudioModel {
                 rebuildCameraLayoutTimeline()
             } else if unchangedCamera != style.camera || oldValue.padding != style.padding
                 || oldValue.cornerRadius != style.cornerRadius {
-                rebuildMotionTimeline()
+                // These arrive once per pointer move while a field is
+                // scrubbed; rebuilding in place each time stalls the window.
+                scheduleMotionTimelineRebuild()
             }
             scheduleProjectSave()
         }
@@ -310,6 +312,8 @@ final class RecordingStudioModel {
     private(set) var previewReframe: ReframeTrack?
     /// Shared screen, clipping-card, and camera motion for preview and export.
     private(set) var motionTimeline = RecordingStudioMotionTimeline.none
+    /// A background rebuild of `motionTimeline` after a scrubbed edit.
+    @ObservationIgnored private var motionRebuildTask: Task<Void, Never>?
     private var reframeFocusTimeline: PointerTimeline?
     private var reframeFocusResolved = false
     private(set) var subtitleCues: [RecordingSubtitleCue] = []
@@ -4463,30 +4467,79 @@ final class RecordingStudioModel {
 
     /// Shared screen and camera motion, on the same canvas used by export.
     private func makeMotionTimeline(reframe: ReframeTrack?) -> RecordingStudioMotionTimeline {
-        guard sourceDuration > 0 else { return .none }
+        motionTimelineBuilder(reframe: reframe)()
+    }
+
+    /// The build with its inputs read now, so it can run off the main actor.
+    private func motionTimelineBuilder(reframe: ReframeTrack?) -> @Sendable () -> RecordingStudioMotionTimeline {
+        guard sourceDuration > 0 else { return { .none } }
         let fitContentAspect: CGFloat? =
             (exportAspect == .original || exportAspectMode == .fit) && videoSize.height > 0
                 ? videoSize.width / videoSize.height
                 : nil
-        return RecordingStudioMotionTimeline.build(
-            canvasSize: basePreviewCanvasSize,
-            style: style,
-            usesUniformPadding: exportAspect == .original,
-            contentAspect: reframe?.sourceAspect ?? fitContentAspect,
-            contentMode: fitContentAspect != nil && reframe == nil ? .fit : .fill,
-            contentCropRect: videoCropRect,
-            showsCamera: showsCameraLayer,
-            cameraAspect: cameraVideoAspect,
-            layoutTimeline: cameraLayoutTimeline,
-            cues: zoomEnabled ? zoomCues : [],
-            capture: pointerCapture,
-            clipTimeline: clipTimeline
-        )
+        let canvasSize = basePreviewCanvasSize
+        let style = style
+        let usesUniformPadding = exportAspect == .original
+        let contentAspect = reframe?.sourceAspect ?? fitContentAspect
+        let contentMode: RecordingStudioLayout.ContentMode = fitContentAspect != nil && reframe == nil ? .fit : .fill
+        let contentCropRect = videoCropRect
+        let showsCamera = showsCameraLayer
+        let cameraAspect = cameraVideoAspect
+        let layoutTimeline = cameraLayoutTimeline
+        let cues = zoomEnabled ? zoomCues : []
+        let capture = pointerCapture
+        let clipTimeline = clipTimeline
+        return {
+            RecordingStudioMotionTimeline.build(
+                canvasSize: canvasSize,
+                style: style,
+                usesUniformPadding: usesUniformPadding,
+                contentAspect: contentAspect,
+                contentMode: contentMode,
+                contentCropRect: contentCropRect,
+                showsCamera: showsCamera,
+                cameraAspect: cameraAspect,
+                layoutTimeline: layoutTimeline,
+                cues: cues,
+                capture: capture,
+                clipTimeline: clipTimeline
+            )
+        }
     }
 
     private func rebuildMotionTimeline() {
         guard isLoaded else { return }
+        cancelMotionTimelineRebuild()
         motionTimeline = makeMotionTimeline(reframe: previewReframe)
+    }
+
+    private static let motionRebuildDelay: Duration = .milliseconds(120)
+
+    /// Rebuilds the motion timeline off the main actor once the edit has
+    /// rested. The build samples the whole recording 120 times a second,
+    /// far too slow to repeat on every tick of a scrubbed padding. Until it
+    /// lands the preview draws the plain layout, which already shows the
+    /// new value; only zoom and camera movement go unsprung meanwhile.
+    private func scheduleMotionTimelineRebuild() {
+        guard isLoaded else { return }
+        cancelMotionTimelineRebuild()
+        motionTimeline = .none
+        let build = motionTimelineBuilder(reframe: previewReframe)
+        motionRebuildTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.motionRebuildDelay)
+            guard !Task.isCancelled else { return }
+            let timeline = await Task.detached(priority: .userInitiated, operation: build).value
+            guard !Task.isCancelled, let self else { return }
+            self.motionTimeline = timeline
+            self.motionRebuildTask = nil
+        }
+    }
+
+    /// Any rebuild in place supersedes a pending one, so a slower
+    /// background build can't land afterwards with older inputs.
+    private func cancelMotionTimelineRebuild() {
+        motionRebuildTask?.cancel()
+        motionRebuildTask = nil
     }
 
     /// The crop-and-follow camera for non-original aspect exports. Focus
@@ -4527,6 +4580,7 @@ final class RecordingStudioModel {
     private func rebuildPreviewReframe() {
         guard isLoaded else { return }
         previewReframe = makeReframeTrack()
+        cancelMotionTimelineRebuild()
         motionTimeline = makeMotionTimeline(reframe: previewReframe)
     }
 

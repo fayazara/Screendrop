@@ -16,6 +16,8 @@ struct AnnotationEditorWindow: View {
     @State private var wallpaperStore = AnnotationWallpaperStore.shared
     @State private var backgroundPresetStore = AnnotationBackgroundPresetStore.shared
     @State private var isInspectorPresented = true
+    /// The inspector's card look, so the footer sits on the same ground.
+    @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCardInspector = false
     /// The tool dock and the crop bar share glass, so one morphs into the
     /// other.
     @Namespace private var toolbarGlass
@@ -114,7 +116,7 @@ struct AnnotationEditorWindow: View {
                 .disabled(model.isCropping || model.isCommitting)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     actionFooter
-                        .background(Palette.panel)
+                        .background(usesCardInspector ? InspectorControlPalette.groupedBackground : Palette.panel)
                 }
             }
     }
