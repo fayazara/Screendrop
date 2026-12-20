@@ -27,6 +27,40 @@
     -->
 
     <item>
+      <title>Version 0.45.0</title>
+      <sparkle:version>54</sparkle:version>
+      <sparkle:shortVersionString>0.45.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Sun, 20 Dec 2026 12:04:30 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.45.0</h2>
+        <ul>
+          <li>Show the mouse pointer in screenshots: switch on Pointer in the editor and it appears exactly where it was when you captured, as the arrow or the pointing hand. Pick a style, resize it and drag it anywhere</li>
+          <li>Progressive blur has a new focus pad with a live blurred preview: drag to move the sharp area, size it from the edge, turn it in Directional mode, with snapping to thirds and center (hold ⌥ to move freely)</li>
+          <li>Studio: transcript editing moves into a Script pane beside the preview, with caption styling staying in the inspector</li>
+          <li>Studio: a redesigned inspector, plus an optional card layout for Studio and the screenshot editor in Settings → Experimental</li>
+          <li>Studio: new cursor tilt setting (Upright, Lean or Follow) and a new softer cursor style</li>
+          <li>Studio: hide the pointer while typing or when it rests</li>
+          <li>Studio: show single key presses in keystroke captions, and drag the caption on the paused canvas to place it</li>
+          <li>Studio: type any clip speed from 1× to 8× right in the speed picker</li>
+          <li>Studio: Export remembers the settings you last confirmed</li>
+          <li>Studio: clearer transcription errors, with Try Again only when a retry can help</li>
+          <li>Library: Duplicate captures (⌘D), and drag selected captures out to other apps</li>
+          <li>Library: multiple selections now show as a fanned stack of prints</li>
+          <li>Keystrokes typed into password fields or terminals are never recorded as text</li>
+          <li>Smoother, calmer animations throughout, and no more stalls while dragging padding or corner sliders in Studio</li>
+          <li>The Frosted cursor style is retired; projects using it open with the Circle style</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.45.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="UkJLZvmLZBJ9eNiNlfc9YhKDGlSKP+b7TzmCB/r+aefZv0QHqee+L/EHU0V7oKrBsDRnh60VM4aGbfVEYj9FCA=="
+        length="12214737"
+      />
+    </item>
+
+    <item>
       <title>Version 0.44.0</title>
       <sparkle:version>53</sparkle:version>
       <sparkle:shortVersionString>0.44.0</sparkle:shortVersionString>
