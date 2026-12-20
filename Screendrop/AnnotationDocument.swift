@@ -137,12 +137,18 @@ struct StoredBackground: Codable, Equatable {
 }
 
 struct StoredScreenshotBorder: Codable, Equatable {
+    var style: AnnotationScreenshotBorderSettings.Style?
+    var tint: AnnotationScreenshotBorderSettings.Tint?
+    var blur: Double?
     var isEnabled: Bool
     var color: CodableSwatch
     var thickness: Double
     var opacity: Double
 
     init(_ settings: AnnotationScreenshotBorderSettings) {
+        style = settings.style
+        tint = settings.tint
+        blur = Double(settings.blur)
         isEnabled = settings.isEnabled
         color = CodableSwatch(swatch: settings.color)
         thickness = Double(settings.thickness)
@@ -151,6 +157,9 @@ struct StoredScreenshotBorder: Codable, Equatable {
 
     var settings: AnnotationScreenshotBorderSettings {
         AnnotationScreenshotBorderSettings(
+            style: style ?? .solid,
+            tint: tint ?? .dark,
+            blur: CGFloat(min(max(blur ?? 0.45, 0), 1)),
             isEnabled: isEnabled,
             color: color.annotationSwatch,
             thickness: CGFloat(thickness),

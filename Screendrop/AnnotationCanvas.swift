@@ -368,6 +368,28 @@ struct AnnotationCanvas: View {
                     .position(x: canvasFrame.midX, y: canvasFrame.midY)
             }
 
+            let border = model.backgroundSettings.border
+            let frost = border.frostRadius(for: screenshotGeometry.imageRect.size, background: backgroundStyle)
+            if showsBackground, frost > 0 {
+                // Project only the mask. The wallpaper stays fixed when the card moves.
+                AnnotationBackgroundStageFill(style: backgroundStyle)
+                    .frame(width: canvasFrame.width, height: canvasFrame.height)
+                    .blur(radius: frost)
+                    .clipped()
+                    .position(x: canvasFrame.midX, y: canvasFrame.midY)
+                    .frame(width: viewportSize.width, height: viewportSize.height)
+                    .mask {
+                        UnevenRoundedRectangle(
+                            cornerRadii: swiftUICornerRadii(screenshotGeometry.cardCornerRadii),
+                            style: .continuous
+                        )
+                        .frame(width: screenshotGeometry.cardRect.width, height: screenshotGeometry.cardRect.height)
+                        .position(x: screenshotGeometry.cardRect.midX, y: screenshotGeometry.cardRect.midY)
+                        .projectionEffect(projection.swiftUITransform)
+                    }
+                    .opacity(border.opacity)
+            }
+
             transformedCameraForeground(
                 viewportSize: viewportSize,
                 screenshotGeometry: screenshotGeometry,
@@ -651,8 +673,24 @@ struct AnnotationCanvas: View {
                     strength: castsShadow ? settings.shadow : 0,
                     style: settings.shadowStyle
                 )
-                UnevenRoundedRectangle(cornerRadii: cardCornerRadii, style: .continuous)
-                    .fill(settings.border.color.color.opacity(min(max(settings.border.opacity, 0), 1)))
+                let border = settings.border
+                let card = UnevenRoundedRectangle(cornerRadii: cardCornerRadii, style: .continuous)
+                card.fill(border.frameColor.color.opacity(border.fillOpacity))
+                if border.style == .glass {
+                    let inner = UnevenRoundedRectangle(cornerRadii: imageCornerRadii, style: .continuous)
+                    Canvas { graphics, size in
+                        let bounds = CGRect(origin: .zero, size: size)
+                        let inset = geometry.borderWidth
+                        graphics.withCGContext { context in
+                            AnnotationBackgroundRenderer.drawGlassEdges(
+                                geometry, card: card.path(in: bounds).cgPath,
+                                image: inner.path(in: bounds.insetBy(dx: inset, dy: inset)).cgPath,
+                                opacity: border.opacity, top: 0, in: context
+                            )
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
             }
             .frame(width: geometry.cardRect.width, height: geometry.cardRect.height)
             .position(x: geometry.cardRect.midX, y: geometry.cardRect.midY)

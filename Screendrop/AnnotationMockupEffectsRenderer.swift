@@ -39,6 +39,12 @@ nonisolated enum AnnotationMockupEffectsRenderer {
         return renderedImage
     }
 
+    static func frostedBackground(_ image: CGImage, radius: CGFloat, colorSpace: CGColorSpace) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: radius)
+        return context.createCGImage(blurred, from: input.extent, format: .RGBA8, colorSpace: colorSpace)
+    }
+
     static func drawProjectedForeground(
         _ image: CGImage,
         sourceRect: CGRect,

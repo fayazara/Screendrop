@@ -11,10 +11,30 @@ struct AnnotationScreenshotBorderInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorRow("Color") {
-                AnnotationSwatchStrip(selectedSwatch: settings.color) { color in
-                    onEditorAction()
-                    settings.color = color
+            InspectorSegmented(
+                options: AnnotationScreenshotBorderSettings.Style.allCases,
+                isSelected: { $0 == settings.style },
+                onTap: { onEditorAction(); settings.style = $0 },
+                label: { Text($0.rawValue.capitalized).font(.inspectorSegment) }
+            )
+            .accessibilityLabel("Border style")
+
+            if settings.style == .glass {
+                InspectorRow("Tint") {
+                    InspectorSegmented(
+                        options: AnnotationScreenshotBorderSettings.Tint.allCases,
+                        isSelected: { $0 == settings.tint },
+                        onTap: { onEditorAction(); settings.tint = $0 },
+                        label: { Text($0.rawValue.capitalized).font(.inspectorSegment) }
+                    )
+                }
+            }
+            if settings.style == .solid || settings.tint == .custom {
+                InspectorRow("Color") {
+                    AnnotationSwatchStrip(selectedSwatch: settings.color) { color in
+                        onEditorAction()
+                        settings.color = color
+                    }
                 }
             }
 
@@ -32,6 +52,9 @@ struct AnnotationScreenshotBorderInspector: View {
                     range: 0...1,
                     format: .percent()
                 )
+            }
+            if settings.style == .glass {
+                InspectorSlider("Blur", value: binding(\.blur), range: 0...1, format: .percent())
             }
         }
     }

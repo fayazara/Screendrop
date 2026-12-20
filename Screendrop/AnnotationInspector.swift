@@ -449,7 +449,8 @@ private enum AnnotationInspectorSummary {
     static func border(_ settings: AnnotationScreenshotBorderSettings) -> String? {
         guard settings.isEnabled else { return nil }
         let thickness = InspectorValueFormat.percent(fractionDigits: 1).displayString(for: settings.thickness)
-        return "\(settings.color.title) · \(thickness)"
+        let title = settings.style == .glass ? "Glass" : settings.color.title
+        return "\(title) · \(thickness)"
     }
 
     static func camera(_ settings: AnnotationCameraSettings) -> String? {

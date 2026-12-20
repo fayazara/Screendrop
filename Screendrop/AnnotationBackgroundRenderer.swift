@@ -73,6 +73,24 @@ nonisolated enum AnnotationBackgroundRenderer {
             cardRect: imageRect.insetBy(dx: -borderWidth, dy: -borderWidth),
             settings: settings
         )
+        let projection = settings.camera.hasEffect ? AnnotationCameraGeometry.projection(
+            sourceRect: canvasRect,
+            imageRect: flipped(imageRect, canvasHeight: canvasRect.height),
+            canvasSize: canvasRect.size,
+            settings: settings.camera
+        ) : nil
+        let frost = settings.border.frostRadius(for: contentSize, background: settings.style)
+        if frost > 0, let background = context.makeImage(),
+           let blurred = AnnotationMockupEffectsRenderer.frostedBackground(
+               background, radius: frost, colorSpace: colorSpace
+           ) {
+            context.saveGState()
+            context.addPath(frostPath(frameGeometry, canvas: canvasRect, projection: projection))
+            context.clip()
+            context.setAlpha(settings.border.opacity)
+            context.draw(blurred, in: canvasRect)
+            context.restoreGState()
+        }
         let clipPath = frameGeometry.imagePath
         let usesSceneBlur = settings.progressiveBlur.isActive
             && settings.progressiveBlur.edgeMode == .bleed
@@ -86,7 +104,7 @@ nonisolated enum AnnotationBackgroundRenderer {
             contentImage
         }
 
-        if settings.camera.hasEffect {
+        if let projection {
             // Perspective can bring pixels outside the original canvas back
             // into view. Keep the shadow's full falloff in the source bitmap;
             // clipping it here exposes a hard, transformed canvas edge.
@@ -133,13 +151,6 @@ nonisolated enum AnnotationBackgroundRenderer {
                 throw CocoaError(.fileWriteUnknown)
             }
 
-            let topLeftImageRect = flipped(imageRect, canvasHeight: CGFloat(height))
-            let projection = AnnotationCameraGeometry.projection(
-                sourceRect: canvasRect,
-                imageRect: topLeftImageRect,
-                canvasSize: canvasRect.size,
-                settings: settings.camera
-            )
             try AnnotationMockupEffectsRenderer.drawProjectedForeground(
                 foregroundImage,
                 sourceRect: flipped(foregroundBounds, canvasHeight: CGFloat(height)),
@@ -195,6 +206,30 @@ nonisolated enum AnnotationBackgroundRenderer {
         context.restoreGState()
     }
 
+    // Map the glass footprint into background space, leaving the wallpaper
+    // stationary even when the foreground is tilted or panned.
+    private static func frostPath(
+        _ geometry: AnnotationScreenshotFrameGeometry, canvas: CGRect, projection: AnnotationCameraProjection?
+    ) -> CGPath {
+        guard let projection else { return geometry.cardPath }
+        func project(_ point: CGPoint) -> CGPoint {
+            let p = projection.project(CGPoint(x: point.x, y: canvas.height - point.y))
+            return CGPoint(x: p.x, y: canvas.height - p.y)
+        }
+        let path = CGMutablePath()
+        Path(geometry.cardPath).forEach { element in
+            switch element {
+            case .move(let p): path.move(to: project(p))
+            case .line(let p): path.addLine(to: project(p))
+            case .quadCurve(let p, let c): path.addQuadCurve(to: project(p), control: project(c))
+            case .curve(let p, let a, let b):
+                path.addCurve(to: project(p), control1: project(a), control2: project(b))
+            case .closeSubpath: path.closeSubpath()
+            }
+        }
+        return path
+    }
+
     private static func drawScreenshotFrameBacking(
         _ settings: AnnotationBackgroundSettings,
         geometry: AnnotationScreenshotFrameGeometry,
@@ -202,8 +237,8 @@ nonisolated enum AnnotationBackgroundRenderer {
         context: CGContext
     ) {
         if settings.border.isVisible, geometry.borderWidth > 0 {
-            let opacity = min(max(settings.border.opacity, 0), 1)
-                * min(max(settings.border.color.alpha, 0), 1)
+            let border = settings.border
+            let opacity = border.fillOpacity * min(max(border.frameColor.alpha, 0), 1)
 
             if castsShadow {
                 drawShadow(
@@ -215,10 +250,16 @@ nonisolated enum AnnotationBackgroundRenderer {
             }
             context.saveGState()
             context.setFillColor(
-                settings.border.color.nsColor.withAlphaComponent(opacity).cgColor
+                border.frameColor.nsColor.withAlphaComponent(opacity).cgColor
             )
             context.addPath(geometry.cardPath)
             context.fillPath()
+            if border.style == .glass {
+                drawGlassEdges(
+                    geometry, card: geometry.cardPath, image: geometry.imagePath,
+                    opacity: border.opacity, top: geometry.cardRect.maxY, in: context
+                )
+            }
             context.restoreGState()
         } else if castsShadow {
             drawShadow(
@@ -226,6 +267,54 @@ nonisolated enum AnnotationBackgroundRenderer {
                 strength: settings.shadow,
                 style: settings.shadowStyle,
                 context: context
+            )
+        }
+    }
+
+    // Preview and export supply their own rounded paths and vertical axis.
+    // The inner bezel stays dark as the tint fades. Only the outer lip
+    // picks up the wallpaper, with a narrow reflection along its bevel.
+    static func drawGlassEdges(
+        _ geometry: AnnotationScreenshotFrameGeometry, card: CGPath, image: CGPath,
+        opacity: CGFloat, top: CGFloat, in context: CGContext
+    ) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.addPath(card)
+        context.clip()
+
+        let width = geometry.borderWidth
+        let edge = geometry.glassHighlightWidth
+        let strength = min(max(opacity, 0), 1)
+        let bezel = 1 - pow(1 - strength, 7)
+        func stroke(_ path: CGPath, _ lineWidth: CGFloat, _ white: CGFloat, _ alpha: CGFloat) {
+            context.setStrokeColor(gray: white, alpha: alpha)
+            context.setLineWidth(lineWidth)
+            context.addPath(path)
+            context.strokePath()
+        }
+
+        // Overlapping strokes feather the transition over a fraction of the
+        // frame width without blurring the screenshot or allocating a mask.
+        stroke(image, width * 1.26, 0, 0.10 * bezel)
+        stroke(image, width * 1.12, 0, 0.24 * bezel)
+        stroke(image, width * 1.04, 0, 0.50 * bezel)
+        stroke(image, width * 0.97, 0.035, 0.91 * bezel)
+        stroke(image, edge * 3, 1, 0.018 * bezel)
+        stroke(image, edge * 1.6, 1, 0.085 * bezel)
+
+        // Dark keyline outside the reflection keeps it visible on pale fills.
+        stroke(card, edge * 4, 0, 0.09 * bezel)
+        stroke(card, edge, 0, 0.60 * bezel)
+        context.addPath(card.copy(strokingWithWidth: edge * 3, lineCap: .butt, lineJoin: .miter, miterLimit: 4))
+        context.addPath(card.copy(strokingWithWidth: edge, lineCap: .butt, lineJoin: .miter, miterLimit: 4))
+        context.clip(using: .evenOdd)
+        let colors = [0.42, 0.28, 0.12].map { CGColor(gray: 1, alpha: $0 * bezel) }
+        if let light = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: colors as CFArray, locations: nil) {
+            let bounds = card.boundingBoxOfPath
+            context.drawLinearGradient(
+                light, start: CGPoint(x: bounds.minX, y: top),
+                end: CGPoint(x: bounds.maxX, y: 2 * bounds.midY - top), options: []
             )
         }
     }
