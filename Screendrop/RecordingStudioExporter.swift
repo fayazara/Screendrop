@@ -2067,8 +2067,13 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
 
         if let artworkPlacement {
             context.setAlpha(CGFloat(min(max(pointer.opacity, 0), 1)) * overlayOpacity)
-            context.concatenate(artworkPlacement.transform)
-            context.draw(artworkPlacement.image, in: artworkPlacement.rect)
+            let rect = artworkPlacement.rect.applying(artworkPlacement.transform)
+            if style.cursorStyle != .liquidGlass || !LiquidGlassCursor.draw(
+                in: context, center: tip, radius: rect.height * PointerShape.circleRadiusRatio
+            ) {
+                context.concatenate(artworkPlacement.transform)
+                context.draw(artworkPlacement.image, in: artworkPlacement.rect)
+            }
         }
         context.restoreGState()
     }

@@ -1124,8 +1124,7 @@ private struct StudioCursorOverlay: View {
                     .position(x: pressTip.x, y: pressTip.y)
             }
 
-            if let artwork,
-               let image = StudioCursorImageCache.image(for: artwork) {
+            if let artwork {
                 let anchor = artwork.normalizedAnchor
                 let height = content.height
                     * PointerArtworkMetrics.heightRatio
@@ -1135,24 +1134,37 @@ private struct StudioCursorOverlay: View {
                     width: height * artwork.aspectRatio,
                     height: height
                 )
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: size.width, height: size.height)
-                    .scaleEffect(
-                        CGFloat(pointer.magnification),
-                        anchor: UnitPoint(x: anchor.x, y: anchor.y)
-                    )
-                    .rotationEffect(
-                        .degrees(artwork.leans ? pointer.tiltDegrees : 0),
-                        anchor: UnitPoint(x: anchor.x, y: anchor.y)
-                    )
-                    .position(
-                        x: tip.x + (0.5 - anchor.x) * size.width,
-                        y: tip.y + (0.5 - anchor.y) * size.height
-                    )
-                    .opacity(pointer.opacity)
-                    .blur(radius: CGFloat(pointer.blurRadius))
+                Group {
+                    if PointerShape(artworkID: artwork.artworkID) == .liquidGlass {
+                        // Keep the native material at the size used to calibrate
+                        // the exporter, including during click animations.
+                        let diameter = height * PointerShape.circleRadiusRatio * 2
+                        Color.clear
+                            .frame(width: 40, height: 40)
+                            .glassEffect(.clear, in: .circle)
+                            .scaleEffect(diameter * CGFloat(pointer.magnification) / 40)
+                            .position(tip)
+                    } else if let image = StudioCursorImageCache.image(for: artwork) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: size.width, height: size.height)
+                            .scaleEffect(
+                                CGFloat(pointer.magnification),
+                                anchor: UnitPoint(x: anchor.x, y: anchor.y)
+                            )
+                            .rotationEffect(
+                                .degrees(artwork.leans ? pointer.tiltDegrees : 0),
+                                anchor: UnitPoint(x: anchor.x, y: anchor.y)
+                            )
+                            .position(
+                                x: tip.x + (0.5 - anchor.x) * size.width,
+                                y: tip.y + (0.5 - anchor.y) * size.height
+                            )
+                    }
+                }
+                .opacity(pointer.opacity)
+                .blur(radius: CGFloat(pointer.blurRadius))
             }
         }
         .frame(width: cardSize.width, height: cardSize.height)

@@ -22,10 +22,11 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
     case triangle
     case soft
     case transparent
+    case liquidGlass
 
     /// Projects saved with a style this build no longer has open on the
     /// macOS arrow instead of failing to load; the retired frosted circle
-    /// becomes the one circle left.
+    /// keeps its existing Circle fallback.
     init(from decoder: Decoder) throws {
         let rawValue = try decoder.singleValueContainer().decode(String.self)
         self = rawValue == "frosted" ? .transparent : RecordingCursorStyle(rawValue: rawValue) ?? .system
@@ -40,6 +41,7 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
         case .triangle: "Triangle"
         case .soft: "Soft"
         case .transparent: "Circle"
+        case .liquidGlass: "Liquid Glass"
         }
     }
 
@@ -52,6 +54,7 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
         case .triangle: .triangle
         case .soft: .soft
         case .transparent: .transparent
+        case .liquidGlass: .liquidGlass
         }
     }
 }
@@ -97,6 +100,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
     case soft
     case hand
     case transparent
+    case liquidGlass
 
     init?(artworkID: String) {
         guard artworkID.hasPrefix("shape-") else { return nil }
@@ -111,7 +115,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
 
     var isCircle: Bool {
         switch self {
-        case .transparent: true
+        case .transparent, .liquidGlass: true
         default: false
         }
     }
@@ -176,7 +180,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
         case .triangle: CGPoint(x: 39, y: 39)
         case .soft: CGPoint(x: 30, y: 30)
         case .hand: CGPoint(x: 78, y: 30)
-        case .transparent: CGPoint(x: Self.canvas / 2, y: Self.canvas / 2)
+        case .transparent, .liquidGlass: CGPoint(x: Self.canvas / 2, y: Self.canvas / 2)
         }
     }
 
@@ -214,7 +218,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
                 Outline(fills: false, lineWidth: 16, isRound: true, path: "M149.1 189.979L147.781 145.142"),
                 Outline(fills: false, lineWidth: 16, isRound: true, path: "M122.72 145.142V189.979")
             ]
-        case .transparent:
+        case .transparent, .liquidGlass:
             []
         }
     }
@@ -239,7 +243,15 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
         let scale = CGFloat(pixelSize) / Self.canvas
         context.translateBy(x: 0, y: CGFloat(pixelSize))
         context.scaleBy(x: scale, y: -scale)
-        if isCircle {
+        if self == .liquidGlass {
+            // Only the style picker uses this swatch. During playback and
+            // export the lens takes its color from the underlying frame.
+            let diameter = CGFloat(pixelSize) * Self.circleRadiusRatio * 2
+            let disc = CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter)
+            context.translateBy(x: Self.canvas / 2, y: Self.canvas / 2)
+            context.scaleBy(x: 1 / scale, y: -1 / scale)
+            LiquidGlassCursor.drawSwatch(in: context, disc: disc)
+        } else if isCircle {
             drawCircle(in: context, scale: scale)
         } else {
             context.concatenate(uprightTransform)
