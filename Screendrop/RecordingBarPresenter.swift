@@ -48,6 +48,9 @@ final class RecordingBarPresenter {
     }
 
     @ObservationIgnored private var panel: NSPanel?
+    /// Set while the bar moves itself, so only a drag by the user is
+    /// remembered as the picker's place.
+    @ObservationIgnored private var isPositioning = false
 
     private init() {}
 
@@ -82,7 +85,7 @@ final class RecordingBarPresenter {
             await RecordingSourceCatalog.shared.refresh()
         }
         mode = .picker
-        position(panel, displayID: ActiveDisplayResolver.activeDisplayID(preferPointer: false))
+        positionPicker(panel)
         panel.orderFrontRegardless()
         // Key without activating (the panel is nonactivating): pointer styles
         // and Esc both resolve against the key window. Key-ness is dormant
@@ -173,6 +176,40 @@ final class RecordingBarPresenter {
         return target.frame.intersects(panel.frame)
     }
 
+    /// Reopens the picker where the user last left it, as long as the bar
+    /// would still land on a connected screen; otherwise it starts
+    /// centered on the active display.
+    private func positionPicker(_ panel: NSPanel) {
+        if let origin = ScreendropPreferences.recordingBarOrigin {
+            let frame = CGRect(origin: origin, size: CGSize(width: BarMetrics.panelWidth, height: BarMetrics.panelHeight))
+            // The panel is padded well past the bar, so test the bar's
+            // centre, not the panel, against the screens.
+            let center = barCenter(in: frame)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.contains(center) }) {
+                isPositioning = true
+                panel.setFrame(frame, display: true)
+                isPositioning = false
+                return
+            }
+        }
+        position(panel, displayID: ActiveDisplayResolver.activeDisplayID(preferPointer: false))
+    }
+
+    private func barCenter(in panelFrame: CGRect) -> CGPoint {
+        guard barFrameInPanel != .zero else { return CGPoint(x: panelFrame.midX, y: panelFrame.midY) }
+        return CGPoint(
+            x: panelFrame.minX + barFrameInPanel.midX,
+            y: panelFrame.maxY - barFrameInPanel.midY
+        )
+    }
+
+    /// The user dragged the bar. Only the picker's place is remembered: the
+    /// recording bar opens on the display being recorded.
+    private func panelDidMove(_ panel: NSWindow) {
+        guard !isPositioning, mode == .picker, panel.isVisible else { return }
+        ScreendropPreferences.recordingBarOrigin = panel.frame.origin
+    }
+
     private func position(_ panel: NSPanel, displayID: CGDirectDisplayID?) {
         let screen = ActiveDisplayResolver.screen(for: displayID) ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 800, height: 600)
@@ -183,7 +220,9 @@ final class RecordingBarPresenter {
             // 48pt above the visible frame.
             y: visibleFrame.minY + 48 - BarMetrics.bottomSlack
         )
+        isPositioning = true
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
+        isPositioning = false
     }
 
     /// The bar's hosting view is created once and just reordered in/out on
@@ -247,6 +286,15 @@ final class RecordingBarPresenter {
         panel.contentView?.superview?.wantsLayer = true
         panel.contentView?.superview?.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView?.superview?.layer?.isOpaque = false
+
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] notification in
+            guard let window = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated { self?.panelDidMove(window) }
+        }
 
         self.panel = panel
         return panel

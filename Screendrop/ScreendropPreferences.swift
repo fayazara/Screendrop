@@ -52,6 +52,7 @@ enum ScreendropPreferences {
     /// global Quartz points (top-left origin), for Capture Previous Area.
     static let screenshotLastAreaKey = "screenshotLastArea"
     static let recordingCameraDeviceIDKey = "recordingCameraDeviceID"
+    static let recordingBarOriginKey = "recordingBarOrigin"
     static let recordingMicrophoneDeviceIDKey = "recordingMicrophoneDeviceID"
     static let recordingSystemAudioKey = "recordingSystemAudio"
     static let recordingStartDelaySecondsKey = "recordingStartDelaySeconds"
@@ -116,6 +117,24 @@ enum ScreendropPreferences {
         let picturesDirectory = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
         return (picturesDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures"))
             .appendingPathComponent("Screendrop", isDirectory: true)
+    }
+
+    /// Where the user last dragged the pre-record bar's panel, in screen
+    /// coordinates. Nil until they move it; the bar then opens centered.
+    static var recordingBarOrigin: CGPoint? {
+        get {
+            guard let string = UserDefaults.standard.string(forKey: recordingBarOriginKey) else { return nil }
+            let point = NSPointFromString(string)
+            guard point.x.isFinite, point.y.isFinite else { return nil }
+            return point
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(NSStringFromPoint(newValue), forKey: recordingBarOriginKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: recordingBarOriginKey)
+            }
+        }
     }
 
     /// Unique ID of the camera recorded alongside the screen. Empty = camera off.
