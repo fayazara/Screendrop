@@ -27,6 +27,30 @@
     -->
 
     <item>
+      <title>Version 0.46.0</title>
+      <sparkle:version>55</sparkle:version>
+      <sparkle:shortVersionString>0.46.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Sun, 20 Dec 2026 20:22:40 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.46.0</h2>
+        <ul>
+          <li>New Glass border for screenshots: a frosted frame that picks up the colors of your background, with a dark inner bezel and a fine edge highlight. Choose Dark, Light or a custom tint and set the blur, thickness and opacity in Border → Glass</li>
+          <li>Studio: Apply to All Zooms in the zoom block menu copies one zoom's level, focus, framing and easing to every other zoom in a single step</li>
+          <li>Studio: recorded cursors look cleaner. Hovering over text or a resize handle no longer swaps the pointer for an I-beam or resize cursor. Those cursors now appear only when you actually click or drag with them</li>
+          <li>Recording: Screendrop asks before restarting or discarding a recording, so a stray click can't throw away a take</li>
+          <li>Recording: the recording bar reopens where you last dragged it</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.46.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="npAckFv8EaKL+dUaYeg3nSPFVdjIIUvZ64pwWut+sQxmAYyK0meAaXPHCZD1RGl3Ts0OcSX/MgRIyEoVjmTFDg=="
+        length="12270659"
+      />
+    </item>
+
+    <item>
       <title>Version 0.45.0</title>
       <sparkle:version>54</sparkle:version>
       <sparkle:shortVersionString>0.45.0</sparkle:shortVersionString>
