@@ -2089,6 +2089,28 @@ final class RecordingStudioModel {
         }
     }
 
+    /// The zooms a person placed, leaving out the ones Studio adds on its own.
+    var placedZoomCueCount: Int {
+        zoomCues.lazy.filter { !$0.isImplicit }.count
+    }
+
+    /// Gives every other placed zoom this one's look - level, focus, fixed
+    /// point, framing bias and easing - in one undo step. Timing and
+    /// on/off stay each zoom's own.
+    func applyZoomSettingsToAll(from source: ZoomCue) {
+        let cues = zoomCues.map { cue -> ZoomCue in
+            guard cue.id != source.id, !cue.isImplicit else { return cue }
+            var updated = cue
+            updated.zoom = source.zoom
+            updated.anchorMode = source.anchorMode
+            updated.pinnedPoint = source.pinnedPoint
+            updated.boundsBias = source.boundsBias
+            updated.skipsEasing = source.skipsEasing
+            return sanitized(updated)
+        }
+        applyZoomCues(cues, actionName: "Apply to All Zooms")
+    }
+
     /// Applies an edited cue, stopping either edge at the neighboring cues so
     /// blocks can be resized right up to each other but never through.
     func updateZoomCue(_ cue: ZoomCue) {

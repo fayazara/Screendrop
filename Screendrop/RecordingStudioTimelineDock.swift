@@ -2240,6 +2240,13 @@ private struct StudioZoomLane: View {
             }
         }
 
+        if model.placedZoomCueCount > 1 {
+            Button("Apply to All Zooms", systemImage: "square.on.square") {
+                model.applyZoomSettingsToAll(from: cue)
+            }
+            .help("Give every other zoom this zoom's level and camera focus")
+        }
+
         Divider()
 
         Button(cue.isEnabled ? "Turn Off This Zoom" : "Turn On This Zoom",
