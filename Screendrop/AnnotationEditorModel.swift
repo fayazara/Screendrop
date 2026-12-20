@@ -100,6 +100,9 @@ final class AnnotationEditorModel {
     private var smartRedactionGeneration = UUID()
 
     init() {
+        // The macOS arrow is AppKit's, read on the main actor; fetched now so
+        // a background export of a shown pointer can draw it.
+        AnnoPointerArtwork.prepare()
         engine.onChange = { [weak self] in
             self?.revision &+= 1
         }
@@ -442,7 +445,7 @@ final class AnnotationEditorModel {
             case var .arrow(p): p.swatch = swatch; shape.kind = .arrow(p)
             case var .text(p): p.swatch = swatch; shape.kind = .text(p)
             case var .numbered(p): p.swatch = swatch; shape.kind = .numbered(p)
-            case .redaction, .highlight: break
+            case .redaction, .highlight, .pointer: break
             }
         }
     }
@@ -782,6 +785,9 @@ extension AnnotationEditorModel {
         case var .numbered(p):
             p.diameter *= uniform
             shape.kind = .numbered(p)
+        case var .pointer(p):
+            p.scale *= uniform
+            shape.kind = .pointer(p)
         case var .draw(p):
             p.points = p.points.map { Vec($0.x * sx, $0.y * sy, $0.z) }
             p.strokeWidth *= uniform

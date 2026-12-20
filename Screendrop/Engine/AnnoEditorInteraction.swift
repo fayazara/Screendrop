@@ -561,6 +561,11 @@ extension AnnoEditor {
                 // A callout stays a circle, so it takes the average of the two scales.
                 props.diameter = Swift.max(8, abs(props.diameter * (abs(sx) + abs(sy)) / 2))
                 shape.kind = .numbered(props)
+            case var .pointer(props):
+                // The artwork keeps its proportions, like a callout.
+                let range = PointerProps.scaleRange
+                props.scale = Swift.min(range.upperBound, Swift.max(range.lowerBound, abs(props.scale * (abs(sx) + abs(sy)) / 2)))
+                shape.kind = .pointer(props)
             case var .draw(props):
                 props.points = props.points.map { Vec($0.x * sx, $0.y * sy, $0.z) }
                 shape.kind = .draw(props)

@@ -29,7 +29,7 @@ final class CaptureCoordinator {
     /// Set by the App to open the preview window. Returns the URL the
     /// capture was imported to in history, so awaitable capture callers
     /// (App Intents) can hand the finished file to their result.
-    var onShowPreview: ((URL, CGDirectDisplayID?, CaptureSource?) -> URL)?
+    var onShowPreview: ((URL, CGDirectDisplayID?, CaptureSource?, CapturedPointer?) -> URL)?
     
     private init() {}
     
@@ -106,7 +106,12 @@ final class CaptureCoordinator {
         let probe = CaptureSourceProbe(tracksPointer: false)
         let source = probe.finish(.display(displayID))
         guard let url = await ScreenshotManager.shared.captureFullscreen(displayID: displayID) else { return nil }
-        return finishCapture(url: url, displayID: displayID, source: source)
+        let pointer = await CapturedPointerLocator.locate(
+            PointerSnapshot.current(),
+            capturedRect: CGDisplayBounds(displayID ?? CGMainDisplayID()),
+            imageURL: url
+        )
+        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     @discardableResult
@@ -118,10 +123,15 @@ final class CaptureCoordinator {
             includeShadow: ScreendropPreferences.captureWindowShadow,
             delaySeconds: ScreendropPreferences.captureDelaySeconds
         )
+        let snapshot = PointerSnapshot.current()
         let source = probe.finish(.window)
         guard let url = captured else { return nil }
+        var pointer: CapturedPointer?
+        if let window = probe.pickedWindowBounds() {
+            pointer = await CapturedPointerLocator.locate(snapshot, capturedRect: window, imageURL: url)
+        }
         let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
-        return finishCapture(url: url, displayID: displayID, source: source)
+        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     @discardableResult
@@ -135,17 +145,23 @@ final class CaptureCoordinator {
             includeShadow: ScreendropPreferences.captureWindowShadow,
             delaySeconds: ScreendropPreferences.captureDelaySeconds
         )
+        let snapshot = PointerSnapshot.current()
         let source = probe.finish(.area)
         guard let url = captured else { return nil }
-        if let pixelSize = ScreenshotImageLoader.imageSize(at: url),
-           let area = probe.drawnArea(imagePixelSize: pixelSize) {
+        let drawnArea = ScreenshotImageLoader.imageSize(at: url).flatMap { probe.drawnArea(imagePixelSize: $0) }
+        if let area = drawnArea {
             ScreendropPreferences.screenshotLastArea = area
             Self.logger.debug("Saved previous area \(area.debugDescription, privacy: .public)")
         } else {
             Self.logger.notice("Couldn't work out the drawn area; Capture Previous Area keeps the last one")
         }
+        // No drawn area means Space switched the pick to a window.
+        var pointer: CapturedPointer?
+        if let rect = drawnArea ?? probe.pickedWindowBounds() {
+            pointer = await CapturedPointerLocator.locate(snapshot, capturedRect: rect, imageURL: url)
+        }
         let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
-        return finishCapture(url: url, displayID: displayID, source: source)
+        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     /// Captures the area last drawn with Capture Area again, with no
@@ -171,7 +187,12 @@ final class CaptureCoordinator {
         let probe = CaptureSourceProbe(tracksPointer: false)
         let source = probe.finish(.region(area))
         guard let url = await ScreenshotManager.shared.captureRect(area) else { return nil }
-        return finishCapture(url: url, displayID: displayID, source: source)
+        let pointer = await CapturedPointerLocator.locate(
+            PointerSnapshot.current(),
+            capturedRect: area.integral,
+            imageURL: url
+        )
+        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     /// The display under the middle of a global Quartz rect, if any.
@@ -261,17 +282,27 @@ final class CaptureCoordinator {
 
     @discardableResult
     @MainActor
-    private func finishCapture(url: URL, displayID: CGDirectDisplayID?, source: CaptureSource?) -> URL {
+    private func finishCapture(
+        url: URL,
+        displayID: CGDirectDisplayID?,
+        source: CaptureSource?,
+        pointer: CapturedPointer?
+    ) -> URL {
         if ScreendropPreferences.playSounds {
             CaptureFeedbackSound.play()
         }
-        return showPreview(url: url, displayID: displayID, source: source)
+        return showPreview(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     @discardableResult
-    private func showPreview(url: URL, displayID: CGDirectDisplayID?, source: CaptureSource?) -> URL {
+    private func showPreview(
+        url: URL,
+        displayID: CGDirectDisplayID?,
+        source: CaptureSource?,
+        pointer: CapturedPointer?
+    ) -> URL {
         guard let onShowPreview else {
-            let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source)
+            let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source, pointer: pointer)
             CaptureShelf.shared.add(url: historyURL)
             if AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot) {
                 CaptureShelfPresenter.shared.show(displayID: displayID)
@@ -279,7 +310,7 @@ final class CaptureCoordinator {
             return historyURL
         }
 
-        return onShowPreview(url, displayID, source)
+        return onShowPreview(url, displayID, source, pointer)
     }
 }
 

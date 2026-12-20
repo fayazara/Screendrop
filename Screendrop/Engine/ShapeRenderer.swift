@@ -21,6 +21,8 @@ struct RenderElement {
         case spotlight(CGSize)
         /// A numbered callout: filled disc, outline, and centred digits.
         case numbered(NumberedProps)
+        /// The mouse pointer's artwork, filling the shape's box.
+        case pointer(PointerProps)
         /// Glyph outlines, already positioned in the shape's local space.
         case glyphs(CGPath)
     }
@@ -62,6 +64,8 @@ enum AnnoShapeRenderer {
             [RenderElement(content: .spotlight(CGSize(width: props.w, height: props.h)))]
         case let .numbered(props):
             [RenderElement(content: .numbered(props))]
+        case let .pointer(props):
+            [RenderElement(content: .pointer(props))]
         }
     }
 

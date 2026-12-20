@@ -98,14 +98,14 @@ struct ScreendropApp: App {
         // through this opener.
         RecordingProjectOpener.shared.openHandler = openVideoEditor
 
-        CaptureCoordinator.shared.onShowPreview = { [openWindow] url, displayID, source in
+        CaptureCoordinator.shared.onShowPreview = { [openWindow] url, displayID, source, pointer in
             // Set the editor openers first so auto-annotate can fire during add.
             CaptureShelfPresenter.shared.onAnnotate = { url in
                 openWindow(id: "ANNOTATION_EDITOR", value: url)
             }
             CaptureShelfPresenter.shared.onEditVideo = openVideoEditor
 
-            let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source)
+            let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source, pointer: pointer)
             CaptureShelf.shared.add(url: historyURL)
 
             if AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot) {

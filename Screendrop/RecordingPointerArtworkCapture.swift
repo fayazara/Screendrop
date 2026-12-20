@@ -74,6 +74,14 @@ extension PointerArtwork {
     }
 }
 
+extension PointerArtwork {
+    /// Whether this is the macOS pointing hand, or a browser's own link hand.
+    @MainActor
+    var isPointingHand: Bool {
+        imageData == SystemPointer.pointingHand || SystemPointer.isBrowserHand(self)
+    }
+}
+
 @MainActor
 private enum SystemPointer {
     static let arrow = PointerArtworkCapture.capture(NSCursor.arrow, id: "")?.imageData

@@ -154,6 +154,76 @@ struct NumberedProps: Codable, Equatable {
     var swatch: AnnotationSwatch = .red
 }
 
+/// The look of a screenshot's mouse pointer. The macOS arrow is the system's own; the rest are
+/// Studio's vector pointers, so they stay sharp however large the pointer is drawn.
+enum AnnoPointerStyle: String, CaseIterable, Codable {
+    case macOS
+    case pointer
+    case rounded
+    case sharp
+    case triangle
+    case soft
+    case hand
+    case circle
+
+    /// Styles a later build drops open on the macOS arrow instead of failing the whole document.
+    init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        self = AnnoPointerStyle(rawValue: rawValue) ?? .macOS
+    }
+
+    var title: String {
+        switch self {
+        case .macOS: "macOS"
+        case .pointer: "Pointer"
+        case .rounded: "Rounded"
+        case .sharp: "Sharp"
+        case .triangle: "Triangle"
+        case .soft: "Soft"
+        case .hand: "Hand"
+        case .circle: "Circle"
+        }
+    }
+
+    /// The vector artwork, or nil for the macOS arrow.
+    nonisolated var vectorShape: PointerShape? {
+        switch self {
+        case .macOS: nil
+        case .pointer: .pointer
+        case .rounded: .rounded
+        case .sharp: .sharp
+        case .triangle: .triangle
+        case .soft: .soft
+        case .hand: .hand
+        case .circle: .transparent
+        }
+    }
+}
+
+/// The mouse pointer drawn into a screenshot. The shape's box is the artwork's, so the shape's
+/// origin is the artwork's top-left corner and the tip sits at `AnnoPointerArtwork.hotSpot`.
+struct PointerProps: Codable, Equatable {
+    var style: AnnoPointerStyle = .macOS
+    /// Page pixels per cursor point. The display's own backing scale draws the pointer at the
+    /// size it was on screen; resizing scales this.
+    var scale: Double = 2
+
+    /// The artwork's box, in page units.
+    var size: CGSize {
+        let art = AnnoPointerArtwork.art(for: style)
+        return CGSize(width: art.size.width * scale, height: art.size.height * scale)
+    }
+
+    /// The tip, in the shape's local space.
+    var hotSpot: Vec {
+        let art = AnnoPointerArtwork.art(for: style)
+        return Vec(art.hotSpot.x * scale, art.hotSpot.y * scale)
+    }
+
+    /// Smallest and largest sizes, as multiples of the pointer's points.
+    static let scaleRange: ClosedRange<Double> = 0.5...40
+}
+
 // MARK: - Shape
 
 enum AnnoShapeKind: Codable, Equatable {
@@ -164,6 +234,7 @@ enum AnnoShapeKind: Codable, Equatable {
     case redaction(RedactionProps)
     case highlight(HighlightProps)
     case numbered(NumberedProps)
+    case pointer(PointerProps)
 }
 
 struct AnnoShape: Codable, Equatable, Identifiable {
@@ -201,7 +272,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .geo(p): p.strokeWidth
         case let .draw(p): p.strokeWidth
         case let .arrow(p): p.strokeWidth
-        case .text, .redaction, .highlight, .numbered: 0
+        case .text, .redaction, .highlight, .numbered, .pointer: 0
         }
     }
 
@@ -221,6 +292,8 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .redaction(p): p.kind == .blur ? .blur : .pixelate
         case .highlight: .highlight
         case .numbered: .numberedCircle
+        // The pointer isn't drawn with a tool; its controls live in the Pointer section.
+        case .pointer: .select
         }
     }
 
@@ -231,7 +304,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .arrow(p): p.swatch
         case let .text(p): p.swatch
         case let .numbered(p): p.swatch
-        case .redaction, .highlight: nil
+        case .redaction, .highlight, .pointer: nil
         }
     }
 
@@ -242,7 +315,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .draw(p): p.isClosed
         case .arrow: false
         // Text, redactions, the highlight and numbered callouts are solid objects.
-        case .text, .redaction, .highlight, .numbered: true
+        case .text, .redaction, .highlight, .numbered, .pointer: true
         }
     }
 
@@ -264,6 +337,16 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     var isHighlight: Bool {
         if case .highlight = kind { return true }
         return false
+    }
+
+    var isPointer: Bool {
+        if case .pointer = kind { return true }
+        return false
+    }
+
+    var pointerProps: PointerProps? {
+        if case let .pointer(p) = kind { return p }
+        return nil
     }
 
     var drawProps: DrawProps? {

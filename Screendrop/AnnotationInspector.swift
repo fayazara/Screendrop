@@ -51,6 +51,8 @@ struct AnnotationEditorInspector: View {
             VStack(alignment: .leading, spacing: usesCards ? InspectorCardMetrics.spacing : 0) {
                 canvasSection
 
+                pointerSection
+
                 InspectorSection(
                     "Frame",
                     accessory: {
@@ -339,6 +341,55 @@ struct AnnotationEditorInspector: View {
             withAnimation(.canvasMoveIfAllowed) { reset() }
         }
         .transition(.blurPop)
+    }
+
+    // MARK: Pointer
+
+    /// The mouse pointer, hidden until switched on. It then sits where the
+    /// capture recorded it, as a shape that drags and resizes on the canvas.
+    private var pointerSection: some View {
+        InspectorSection(
+            "Pointer",
+            summary: model.isPointerShown ? model.pointerStyle.title : nil,
+            isOn: Binding(
+                get: { model.isPointerShown },
+                set: { shown in
+                    onEditorAction()
+                    model.setPointerShown(shown)
+                }
+            ),
+            toggleTitle: "Show pointer"
+        ) {
+            VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                PointerStylePicker(
+                    options: AnnoPointerStyle.allCases,
+                    selection: Binding(
+                        get: { model.pointerStyle },
+                        set: { style in
+                            onEditorAction()
+                            model.setPointerStyle(style)
+                        }
+                    ),
+                    title: \.title,
+                    artwork: { style in
+                        style.vectorShape?.artwork ?? PointerArtworkCapture.defaultArtwork()
+                    }
+                )
+
+                InspectorSlider(
+                    "Size",
+                    value: Binding(
+                        get: { CGFloat(model.pointerMagnification) },
+                        set: {
+                            onEditorAction()
+                            model.setPointerMagnification(Double($0))
+                        }
+                    ),
+                    range: 0.5...8,
+                    format: .magnification(fractionDigits: 1)
+                )
+            }
+        }
     }
 
     // MARK: Tools & style

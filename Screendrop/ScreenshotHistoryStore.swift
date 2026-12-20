@@ -29,6 +29,9 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
     var displayName: String?
     /// The app the screenshot was taken from, when it could be told.
     var source: CaptureSource?
+    /// Where the mouse pointer was in the screenshot, for the editor's
+    /// Pointer to start from. Nil for videos, imports and older captures.
+    var pointer: CapturedPointer?
 
     var recordingSession: RecordingSession? {
         guard let recordingSessionPath else { return nil }
@@ -66,6 +69,7 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
         recordingSessionPath = try container.decodeIfPresent(String.self, forKey: .recordingSessionPath)
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
         source = try container.decodeIfPresent(CaptureSource.self, forKey: .source)
+        pointer = try? container.decodeIfPresent(CapturedPointer.self, forKey: .pointer)
     }
 
     init(
@@ -81,7 +85,8 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
         hasEdits: Bool = false,
         recordingSessionPath: String? = nil,
         displayName: String? = nil,
-        source: CaptureSource? = nil
+        source: CaptureSource? = nil,
+        pointer: CapturedPointer? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -96,6 +101,7 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
         self.recordingSessionPath = recordingSessionPath
         self.displayName = displayName
         self.source = source
+        self.pointer = pointer
     }
 }
 
@@ -165,7 +171,7 @@ final class ScreenshotHistoryStore {
     }
 
     @discardableResult
-    func importScreenshot(from sourceURL: URL, source: CaptureSource? = nil) -> URL {
+    func importScreenshot(from sourceURL: URL, source: CaptureSource? = nil, pointer: CapturedPointer? = nil) -> URL {
         do {
             try FileManager.default.createDirectory(at: Self.historyDirectory, withIntermediateDirectories: true)
             let destinationURL = uniqueHistoryURL(for: sourceURL, source: source)
@@ -185,7 +191,8 @@ final class ScreenshotHistoryStore {
                 fileName: destinationURL.lastPathComponent,
                 pixelWidth: Int(imageSize.width),
                 pixelHeight: Int(imageSize.height),
-                source: source
+                source: source,
+                pointer: pointer
             )
             items.insert(item, at: 0)
             saveMetadata()
@@ -372,6 +379,12 @@ final class ScreenshotHistoryStore {
 
         delete(item)
         return true
+    }
+
+    /// Where the pointer was when the screenshot at `url` was taken.
+    func capturedPointer(for url: URL) -> CapturedPointer? {
+        let standardized = url.standardizedFileURL
+        return items.first(where: { $0.url.standardizedFileURL == standardized })?.pointer
     }
 
     func setCloudURL(for fileURL: URL, cloudURL: String) {

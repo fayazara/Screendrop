@@ -222,6 +222,9 @@ enum AnnoShapeGeometry {
             return Rectangle2d(width: props.w, height: props.h, isFilled: true)
         case let .numbered(props):
             return Ellipse2d(width: props.diameter, height: props.diameter, isFilled: true)
+        case let .pointer(props):
+            let size = props.size
+            return Rectangle2d(width: Double(size.width), height: Double(size.height), isFilled: true)
         }
     }
 
