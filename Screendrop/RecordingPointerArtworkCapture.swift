@@ -16,6 +16,13 @@ enum PointerArtworkCapture {
         capture(NSCursor.arrow, id: "pointer-default")
     }
 
+    /// The cursors that show whenever macOS shows them: the arrow and the
+    /// pointing hand. Every other shape is held back until it's used (see
+    /// `PointerTimeline.build`).
+    static var steadyCursorImages: Set<Data> {
+        Set([SystemPointer.arrow, SystemPointer.pointingHand].compactMap { $0 })
+    }
+
     static func capture(_ cursor: NSCursor, id: String) -> PointerArtwork? {
         let image = cursor.image
         guard let tiffData = image.tiffRepresentation,
@@ -67,7 +74,7 @@ extension PointerArtwork {
             arrow.leans = true
             return arrow
         }
-        if imageData == SystemPointer.pointingHand || SystemPointer.isBrowserHand(self) {
+        if imageData == SystemPointer.pointingHand || isBrowserHand {
             return PointerShape.hand.artwork(inverted: inverts) ?? self
         }
         return self
@@ -78,7 +85,7 @@ extension PointerArtwork {
     /// Whether this is the macOS pointing hand, or a browser's own link hand.
     @MainActor
     var isPointingHand: Bool {
-        imageData == SystemPointer.pointingHand || SystemPointer.isBrowserHand(self)
+        imageData == SystemPointer.pointingHand || isBrowserHand
     }
 }
 
@@ -86,12 +93,14 @@ extension PointerArtwork {
 private enum SystemPointer {
     static let arrow = PointerArtworkCapture.capture(NSCursor.arrow, id: "")?.imageData
     static let pointingHand = PointerArtworkCapture.capture(NSCursor.pointingHand, id: "")?.imageData
+}
 
+extension PointerArtwork {
     /// Browsers draw their own link hand, a pixel to the right of the macOS
     /// one. Its 32-point square and fingertip hot spot are distinct from
     /// every other system cursor (the open hand grabs at its center).
-    static func isBrowserHand(_ artwork: PointerArtwork) -> Bool {
-        artwork.referenceSize == PointerArtwork.Size(width: 32, height: 32)
-            && artwork.anchorPoint == PointerArtwork.Point(x: 13, y: 8)
+    nonisolated var isBrowserHand: Bool {
+        referenceSize == PointerArtwork.Size(width: 32, height: 32)
+            && anchorPoint == PointerArtwork.Point(x: 13, y: 8)
     }
 }

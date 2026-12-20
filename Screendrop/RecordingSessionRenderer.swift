@@ -134,6 +134,7 @@ enum RecordingSessionRenderer {
                 duration: duration,
                 recordingSizeInPoints: recordingPointSize,
                 fallbackArtwork: PointerArtworkCapture.defaultArtwork(),
+                steadyCursorImages: PointerArtworkCapture.steadyCursorImages,
                 hideAfterInactivity: style.idleCursorHideDelay,
                 hidesWhileTyping: style.hidesCursorWhileTyping,
                 tilt: style.cursorTilt,

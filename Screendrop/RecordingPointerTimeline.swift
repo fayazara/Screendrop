@@ -37,6 +37,10 @@ nonisolated struct PointerTimeline: Sendable {
     private static let anticipationWindow: TimeInterval = 0.5
     private static let interceptWindow: TimeInterval = 0.175
     private static let pressAnticipation: TimeInterval = 0.13
+    /// A cursor that only says what's under the pointer (I-beam, resize)
+    /// takes over this long before the click that uses it, as the pointer
+    /// heads in.
+    private static let intentLead: TimeInterval = anticipationWindow
     private static let orphanPressHold: TimeInterval = 0.15
     private static let pulseDuration = PointerPressEffectStyle.duration
     private static let tiltSampleWindow: TimeInterval = 0.4
@@ -126,6 +130,7 @@ nonisolated struct PointerTimeline: Sendable {
         duration: TimeInterval,
         recordingSizeInPoints: CGSize = CGSize(width: 1_000, height: 1_000),
         fallbackArtwork: PointerArtwork? = nil,
+        steadyCursorImages: Set<Data> = [],
         hideAfterInactivity: TimeInterval? = nil,
         hidesWhileTyping: Bool = false,
         tilt: RecordingCursorTilt = .lean,
@@ -171,6 +176,22 @@ nonisolated struct PointerTimeline: Sendable {
         for artwork in stream.artwork where artworkByID[artwork.artworkID] == nil {
             artworkByID[artwork.artworkID] = artwork
         }
+
+        // Hovering text or a resize handle changes the macOS cursor, but on
+        // video that reads as noise. Only the steady cursors (arrow, hand)
+        // show on hover; any other shape shows from just before the press
+        // that uses it, through the drag, until macOS changes it again.
+        // An empty `steadyCursorImages` keeps the cursor as recorded.
+        let shapesIntent = !steadyCursorImages.isEmpty
+        let steadyArtworkIDs = Set(artworkByID.values.filter {
+            steadyCursorImages.contains($0.imageData) || $0.isBrowserHand
+        }.map(\.artworkID))
+        func isIntentCursor(_ id: String?) -> Bool {
+            guard shapesIntent, let id, artworkByID[id] != nil else { return false }
+            return !steadyArtworkIDs.contains(id)
+        }
+        var restingArtworkID = samples.first { !isIntentCursor($0.artworkID) }?.artworkID
+        var heldIntentID: String?
 
         let frameCount = max(2, Int((timelineDuration * stepRate).rounded(.up)) + 1)
         let dt = 1 / stepRate
@@ -227,6 +248,33 @@ nonisolated struct PointerTimeline: Sendable {
 
             let isPressed = pressIntervalIndex < intervals.count
                 && intervals[pressIntervalIndex].contains(time)
+
+            var shownArtworkID = currentArtworkID
+            if shapesIntent {
+                var leadIntentID: String?
+                if upcomingPressIndex < pressSamples.count {
+                    let press = pressSamples[upcomingPressIndex]
+                    let remaining = press.time - time
+                    if remaining >= 0, remaining <= intentLead, isIntentCursor(press.artworkID) {
+                        leadIntentID = press.artworkID
+                    }
+                }
+                if isIntentCursor(currentArtworkID) {
+                    if isPressed {
+                        heldIntentID = currentArtworkID
+                    } else if heldIntentID != currentArtworkID {
+                        heldIntentID = nil
+                    }
+                } else {
+                    restingArtworkID = currentArtworkID
+                    if !isPressed { heldIntentID = nil }
+                }
+                if let leadIntentID {
+                    shownArtworkID = leadIntentID
+                } else if isIntentCursor(currentArtworkID), heldIntentID != currentArtworkID {
+                    shownArtworkID = restingArtworkID
+                }
+            }
             // A drag sample is authoritative even if a press sample was lost
             // to permissions or an interrupted capture. Release immediately
             // becomes the latest sample and returns to the ordinary spring.
@@ -293,7 +341,7 @@ nonisolated struct PointerTimeline: Sendable {
 
             frames.append(PointerFrame(
                 location: CGPoint(x: xSpring.position, y: ySpring.position),
-                artworkID: currentArtworkID,
+                artworkID: shownArtworkID,
                 magnification: magnificationSpring.position,
                 tiltDegrees: 0,
                 opacity: min(max(opacitySpring.position, 0), 1),

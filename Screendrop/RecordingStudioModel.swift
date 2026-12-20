@@ -3296,6 +3296,7 @@ final class RecordingStudioModel {
             duration: sourceDuration,
             recordingSizeInPoints: recordingPointSize,
             fallbackArtwork: PointerArtworkCapture.defaultArtwork(),
+            steadyCursorImages: PointerArtworkCapture.steadyCursorImages,
             hideAfterInactivity: style.idleCursorHideDelay,
             hidesWhileTyping: style.hidesCursorWhileTyping,
             tilt: style.cursorTilt,
