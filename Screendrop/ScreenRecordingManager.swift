@@ -372,6 +372,57 @@ final class ScreenRecordingManager {
         stopCaptureAndFinish()
     }
 
+    /// Start over from the bar: asks first, since it throws away everything
+    /// recorded so far.
+    func confirmRestartRecording() {
+        confirmDestructive(
+            message: "Start the recording over?",
+            detail: "Everything recorded so far will be discarded.",
+            button: "Start Over",
+            action: restartRecording
+        )
+    }
+
+    /// Discard from the bar: asks first, since the footage is deleted.
+    func confirmDeleteRecording() {
+        guard state == .recording || state == .paused else {
+            deleteRecording()
+            return
+        }
+        confirmDestructive(
+            message: "Discard this recording?",
+            detail: "The recording will be deleted without saving.",
+            button: "Discard",
+            action: deleteRecording
+        )
+    }
+
+    /// Pauses while the question is up, so the dialog and the time spent
+    /// answering it stay out of the video. Cancelling resumes.
+    private func confirmDestructive(message: String, detail: String, button: String, action: () -> Void) {
+        guard state == .recording || state == .paused else { return }
+        let wasRecording = state == .recording
+        if wasRecording { pauseRecording() }
+
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.addButton(withTitle: button).hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        PreviewWindowCaptureExclusion.shared.register(window: alert.window)
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+
+        // The recording may have ended on its own while the alert was up.
+        guard state == .recording || state == .paused else { return }
+        if confirmed {
+            action()
+        } else if wasRecording {
+            resumeRecording()
+        }
+    }
+
     /// Finishes the active writer before AppKit allows the process to exit.
     /// The completion receives the preserved session so the app delegate can
     /// import it into history before replying to the termination request.
