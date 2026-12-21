@@ -27,6 +27,29 @@
     -->
 
     <item>
+      <title>Version 0.47.0</title>
+      <sparkle:version>56</sparkle:version>
+      <sparkle:shortVersionString>0.47.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Mon, 21 Dec 2026 08:34:37 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.47.0</h2>
+        <ul>
+          <li>Studio: new Liquid Glass cursor style. The recorded pointer is rendered as a lens that bends and refracts the screen beneath it</li>
+          <li>Studio: border for the recorded screen. Frame your recording with a solid or Glass border and set its tint, thickness, opacity and blur. Original export keeps the source size, and agents can set it through style.border</li>
+          <li>Camera: Smooth now heals blemishes first. It finds small dark or red spots like acne and fills only those, then blurs far less and keeps fine skin texture, so your face looks cleaner without turning waxy. Eyes, brows, lips, stubble and creases stay sharp</li>
+          <li>Recording: the recording bar no longer takes the keyboard from the app you are recording. Esc still backs out one step at a time: teleprompter, area or window picker, countdown, then the bar</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.47.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="X8JuDUO5/ZjVib6ELYhuOXvin9ges6+xcn1/qG+HUv3bs/5okIkRzacOHEUSulNLijCUoeVXKPiQs0/0MiLbAA=="
+        length="12336914"
+      />
+    </item>
+
+    <item>
       <title>Version 0.46.0</title>
       <sparkle:version>55</sparkle:version>
       <sparkle:shortVersionString>0.46.0</sparkle:shortVersionString>
