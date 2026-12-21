@@ -723,7 +723,7 @@ struct StudioInspector: View {
                         range: 0...1,
                         format: .percent()
                     )
-                    .help("Evens out skin and softens blemishes, keeping eyes, brows and lips sharp")
+                    .help("Heals blemishes first, then evens out skin, keeping eyes, brows and lips sharp")
                 }
             }
         }

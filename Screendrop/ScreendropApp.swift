@@ -180,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if RecordingExportBenchmark.runIfRequested() { return }
         if RecordingInputSoundsCheck.runIfRequested() { return }
         if ViewportSteadyCheck.runIfRequested() { return }
+        if StudioCameraBeautyCheck.runIfRequested() { return }
         #endif
         HotkeyManager.shared.registerHotkeys()
         updaterManager.start()
