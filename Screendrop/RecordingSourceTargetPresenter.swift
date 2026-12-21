@@ -84,6 +84,7 @@ final class RecordingSourceTargetPresenter {
     }
 
     func cancel() {
+        if mode != nil { RecordingBarPresenter.shared.noteOverlayDismissed() }
         mode = nil
         target = nil
         windowStack = []

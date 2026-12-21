@@ -63,6 +63,7 @@ final class CaptureCountdownPresenter {
     }
 
     func cancel() {
+        if isRunning { RecordingBarPresenter.shared.noteOverlayDismissed() }
         countdownTask?.cancel()
         countdownTask = nil
         runID = nil

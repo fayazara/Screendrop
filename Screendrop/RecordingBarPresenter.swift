@@ -51,6 +51,13 @@ final class RecordingBarPresenter {
     /// Set while the bar moves itself, so only a drag by the user is
     /// remembered as the picker's place.
     @ObservationIgnored private var isPositioning = false
+    /// Esc while the picker is up. The bar never holds the keyboard (see
+    /// `allowsKey`), so Esc can't arrive through `cancelOperation`.
+    @ObservationIgnored private var escapeMonitor: Any?
+    /// When an overlay (area sheet, window picker) last put itself away, on
+    /// the event clock. They handle their own Esc; this tells the bar's
+    /// monitor that the same keypress has already been spent.
+    @ObservationIgnored private var lastOverlayDismissal: TimeInterval = 0
 
     private init() {}
 
@@ -61,6 +68,14 @@ final class RecordingBarPresenter {
         // Typing goes to the key window; the panel is nonactivating, so
         // this never activates Screendrop.
         if isTeleprompterOpen { panel?.makeKey() }
+    }
+
+    /// The bar takes the keyboard only while something in it is typed into:
+    /// the teleprompter's script or the area's size fields. Otherwise it
+    /// stays out of the way, like a palette, so the app being recorded keeps
+    /// its focus from the moment the bar opens through the whole recording.
+    var allowsKey: Bool {
+        mode == .picker && (isTeleprompterOpen || RecordingAreaSelectionPresenter.shared.isActive)
     }
 
     func closeTeleprompter() {
@@ -87,11 +102,7 @@ final class RecordingBarPresenter {
         mode = .picker
         positionPicker(panel)
         panel.orderFrontRegardless()
-        // Key without activating (the panel is nonactivating): pointer styles
-        // and Esc both resolve against the key window. Key-ness is dormant
-        // while Screendrop isn't the active app, so this never pulls
-        // keystrokes out of the app being recorded.
-        panel.makeKey()
+        installEscapeMonitor()
         warmCameraPreviewIfEnabled()
     }
 
@@ -117,8 +128,8 @@ final class RecordingBarPresenter {
             isTeleprompterOpen = false
             position(panel, displayID: displayID)
         }
+        removeEscapeMonitor()
         panel.orderFrontRegardless()
-        panel.makeKey()
     }
 
     func hide() {
@@ -128,6 +139,7 @@ final class RecordingBarPresenter {
         // `orderOut` sends no exit events, so a hover that's live when the
         // bar hides has to be ended by hand, or its puck would linger.
         BarControlHoverView.endActiveHover()
+        removeEscapeMonitor()
         panel?.orderOut(nil)
         // Next appearance should always start as the folded picker, and
         // without animating out of a mode nobody can see.
@@ -135,11 +147,63 @@ final class RecordingBarPresenter {
         isTeleprompterOpen = false
     }
 
-    /// Takes the keyboard back from a sheet that's going away, so the next
-    /// Esc reaches the bar and closes it.
-    func reclaimKey() {
-        guard let panel, panel.isVisible else { return }
-        panel.makeKey()
+    // MARK: Escape
+
+    /// Esc backs out one step at a time: the teleprompter folds, then the
+    /// area or window picker goes away, then the bar closes. It never
+    /// abandons a recording that's already running.
+    func handleEscape() {
+        guard mode == .picker else { return }
+        if isTeleprompterOpen {
+            closeTeleprompter()
+            return
+        }
+        if RecordingAreaSelectionPresenter.shared.isActive {
+            RecordingAreaSelectionPresenter.shared.cancel()
+            return
+        }
+        if RecordingSourceTargetPresenter.shared.isActive {
+            RecordingSourceTargetPresenter.shared.cancel()
+            return
+        }
+        if CaptureCountdownPresenter.shared.isRunning {
+            CaptureCountdownPresenter.shared.cancel()
+            return
+        }
+        hide()
+        Task { await CameraRecordingManager.shared.stopPreview() }
+    }
+
+    /// Called by the area sheet and the window picker when they put
+    /// themselves away, so an Esc they consumed doesn't also close the bar.
+    func noteOverlayDismissed() {
+        lastOverlayDismissal = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// A global monitor: Esc pressed while another app has the keyboard,
+    /// which is the usual case now. Like the sheets' own monitors it needs
+    /// Accessibility access and is a no-op without it. When the bar does
+    /// hold the keyboard (teleprompter, size fields), `cancelOperation`
+    /// handles Esc instead.
+    private func installEscapeMonitor() {
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return }
+            let pressedAt = event.timestamp
+            // Deferred so the sheets' and the countdown's own monitors for
+            // this same keypress run first.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.lastOverlayDismissal < pressedAt else { return }
+                    self.handleEscape()
+                }
+            }
+        }
+    }
+
+    private func removeEscapeMonitor() {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
     }
 
     // MARK: Geometry
@@ -303,7 +367,7 @@ final class RecordingBarPresenter {
 
 private final class RecordingBarPanel: NSPanel {
     override var canBecomeKey: Bool {
-        true
+        RecordingBarPresenter.shared.allowsKey
     }
 
     override var canBecomeMain: Bool {
@@ -311,26 +375,7 @@ private final class RecordingBarPanel: NSPanel {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        // Escape backs out of picking a source; it must not abandon a
-        // recording that's already running.
-        guard RecordingBarPresenter.shared.mode == .picker else { return }
-        // The open teleprompter folds away first.
-        if RecordingBarPresenter.shared.isTeleprompterOpen {
-            RecordingBarPresenter.shared.closeTeleprompter()
-            return
-        }
-        // First Esc puts away the point-to-pick or area sheet; the next one
-        // closes the bar.
-        if RecordingAreaSelectionPresenter.shared.isActive {
-            RecordingAreaSelectionPresenter.shared.cancel()
-            return
-        }
-        if RecordingSourceTargetPresenter.shared.isActive {
-            RecordingSourceTargetPresenter.shared.cancel()
-            return
-        }
-        RecordingBarPresenter.shared.hide()
-        Task { await CameraRecordingManager.shared.stopPreview() }
+        RecordingBarPresenter.shared.handleEscape()
     }
 }
 

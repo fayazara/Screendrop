@@ -96,15 +96,12 @@ final class RecordingAreaSelectionPresenter {
         selection = nil
         pillFrames = [:]
         removeKeyMonitors()
-        let hadKey = panels.contains(where: \.isKeyWindow)
         for panel in panels {
             panel.orderOut(nil)
         }
         panels = []
         sheets = []
-        if hadKey {
-            RecordingBarPresenter.shared.reclaimKey()
-        }
+        RecordingBarPresenter.shared.noteOverlayDismissed()
     }
 
     /// Records the selection. The bar stays up and morphs into the session
