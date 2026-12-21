@@ -256,7 +256,7 @@ nonisolated enum AnnotationBackgroundRenderer {
             context.fillPath()
             if border.style == .glass {
                 drawGlassEdges(
-                    geometry, card: geometry.cardPath, image: geometry.imagePath,
+                    width: geometry.borderWidth, card: geometry.cardPath, image: geometry.imagePath,
                     opacity: border.opacity, top: geometry.cardRect.maxY, in: context
                 )
             }
@@ -275,7 +275,7 @@ nonisolated enum AnnotationBackgroundRenderer {
     // The inner bezel stays dark as the tint fades. Only the outer lip
     // picks up the wallpaper, with a narrow reflection along its bevel.
     static func drawGlassEdges(
-        _ geometry: AnnotationScreenshotFrameGeometry, card: CGPath, image: CGPath,
+        width: CGFloat, card: CGPath, image: CGPath,
         opacity: CGFloat, top: CGFloat, in context: CGContext
     ) {
         context.saveGState()
@@ -283,8 +283,8 @@ nonisolated enum AnnotationBackgroundRenderer {
         context.addPath(card)
         context.clip()
 
-        let width = geometry.borderWidth
-        let edge = geometry.glassHighlightWidth
+        let size = image.boundingBoxOfPath.size
+        let edge = min(width * 0.075, min(size.width, size.height) * 0.003)
         let strength = min(max(opacity, 0), 1)
         let bezel = 1 - pow(1 - strength, 7)
         func stroke(_ path: CGPath, _ lineWidth: CGFloat, _ white: CGFloat, _ alpha: CGFloat) {

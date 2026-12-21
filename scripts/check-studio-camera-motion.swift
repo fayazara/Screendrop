@@ -87,6 +87,35 @@ struct MotionChecks {
         }
     }
 
+    static func borderChecks(canvas: CGSize) {
+        let thickness: CGFloat = 0.08
+        var style = RecordingStudioStyle()
+        style.padding = 0
+        style.minimumFrameInset = thickness / (1 + 2 * thickness)
+        let original = RecordingStudioLayout.originalCanvasSize(
+            sourceSize: canvas, style: style, contentCropRect: RecordingVideoCropGeometry.unit
+        )
+        let full = RecordingStudioLayout.make(canvasSize: original, style: style, usesUniformPadding: true)
+        near(full.cardRect.width, canvas.width, "Original retains source width with a border")
+        near(full.cardRect.height, canvas.height, "Original retains source height with a border")
+
+        let base = RecordingStudioLayout.make(canvasSize: canvas, style: style)
+        let resolver = RecordingCameraLayoutResolver(base: base, style: style, showsCamera: true)
+        let split = RecordingCameraLayout(kind: .split, screenFit: .fill, spacing: 0)
+        for layout in [RecordingCameraLayout.screenOnly, split] {
+            let frame = resolver.frame(for: layout)
+            let rect = frame.screenRect
+            let width = min(rect.width, rect.height) * thickness
+            let outer = rect.insetBy(dx: -width, dy: -width)
+            check(CGRect(origin: .zero, size: canvas).insetBy(dx: -0.01, dy: -0.01).contains(outer),
+                  "Zero padding leaves room for the border")
+            if layout.kind == .split {
+                check(!outer.insetBy(dx: 0.01, dy: 0.01).intersects(frame.cameraRect),
+                      "Zero spacing keeps the border clear of the camera")
+            }
+        }
+    }
+
     static func main() {
         edgeFramingChecks()
         let unit = RecordingVideoCropGeometry.unit
@@ -102,6 +131,7 @@ struct MotionChecks {
         let zooms = [ZoomCue(start: 2, end: 5, zoom: 1.7),
                      ZoomCue(start: 6, end: 7.5, zoom: 2, anchorMode: .pinnedAnchor, pinnedPoint: CGPoint(x: 0.2, y: 0.15))]
         for canvas in canvases {
+            borderChecks(canvas: canvas)
             for crop in [unit, manualCrop] {
                 for mode in [RecordingStudioLayout.ContentMode.fill, .fit] {
                     for side in [RecordingCameraLayout.Side.leading, .trailing] {

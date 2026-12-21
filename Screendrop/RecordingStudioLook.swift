@@ -245,7 +245,7 @@ struct RecordingStudioStyleStrip: View {
     private var nameEditor: some View {
         InspectorPopover(
             title: "New Style",
-            message: "Saves the background, frame, cursor size and camera, to put on any recording in one click.",
+            message: "Saves the background, frame, border, cursor size and camera, to put on any recording in one click.",
             confirmTitle: "Save",
             isConfirmDisabled: !canSaveName,
             width: 292,
@@ -360,6 +360,12 @@ struct StudioStylePreview: View {
                 )
                 .opacity(frame.screenOpacity)
                 .offset(x: card.minX, y: card.minY)
+
+                if style.border.isVisible {
+                    // Keep thumbnails lightweight by using the swatch underneath.
+                    StudioScreenBorderView(settings: style.border, layout: base.applying(frame), background: .none)
+                        .opacity(frame.screenOpacity)
+                }
 
                 if frame.cameraOpacity > 0.001, frame.cameraCutout > 0.5 {
                     let camera = frame.cameraRect

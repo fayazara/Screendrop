@@ -50,9 +50,11 @@ enum AgentEditingGuide {
 
         sections.append("""
         ## Project fields (update_project)
-        style: background, padding, cornerRadius, shadow, cursorScale, hidesCursor, cursorStyle, \
+        style: background, padding, cornerRadius, border, shadow, cursorScale, hidesCursor, cursorStyle, \
         cursorTilt, invertsCursor, hidesIdleCursor, hidesCursorWhileTyping, cameraIsVisible, cameraRoundness, cameraLayout, cameraShrinksDuringZoom, \
         cameraZoomShrinkAmount, cameraFaceLight, cameraSkinSmoothing.
+        style.border frames the screen: isEnabled, style (solid|glass), color (swatch), tint (dark|light|custom), \
+        thickness (0.002-0.08 of the shorter screen edge), opacity and glass blur (0-1).
         Toggles: zoomEnabled, showsClickEffects, showsKeystrokes, showsSingleKeys, showsSpeedBadge, showsSubtitles, \
         subtitleWordHighlight. Subtitle look: subtitleVerticalPosition (0.1-0.95), subtitleFontScale (0.6-1.8).
         Output: exportAspect, exportAspectMode, videoCropRect (normalized crop of the recording), \

@@ -52,11 +52,6 @@ nonisolated struct AnnotationScreenshotFrameGeometry {
         )
     }
 
-    // Keep the glint hairline-thin even on a very wide frame.
-    var glassHighlightWidth: CGFloat {
-        min(borderWidth * 0.075, min(imageRect.width, imageRect.height) * 0.003)
-    }
-
     var imagePath: CGPath {
         PerCornerRadii.path(in: imageRect, radii: imageCornerRadii)
     }

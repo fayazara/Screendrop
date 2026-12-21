@@ -807,6 +807,18 @@ private struct StudioCanvasComposition: View {
                 radius: min(canvasSize.width, canvasSize.height) * 0.045 * model.style.shadow,
                 y: min(canvasSize.width, canvasSize.height) * 0.016 * model.style.shadow
             )
+            .overlay {
+                if model.style.border.isVisible {
+                    StudioScreenBorderView(
+                        settings: model.style.border, layout: layout,
+                        background: model.previewBackground ?? model.style.background
+                    )
+                    .offset(
+                        x: canvasSize.width / 2 - layout.cardRect.midX,
+                        y: canvasSize.height / 2 - layout.cardRect.midY
+                    )
+                }
+            }
             // Above the card and outside its clip and shadow, so a pointer
             // near the edge hangs over onto the background.
             .overlay {
@@ -1560,7 +1572,7 @@ private extension ViewportFrame {
 }
 
 /// Renders an AnnotationBackgroundStyle as a live SwiftUI layer.
-private struct StudioBackgroundView: View {
+struct StudioBackgroundView: View {
     let style: AnnotationBackgroundStyle
 
     var body: some View {

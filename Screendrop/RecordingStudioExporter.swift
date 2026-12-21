@@ -917,6 +917,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     private let colorSpace: CGColorSpace
     /// The background alone, for frames inside a layout morph.
     private let plainBackdrop: CGImage?
+    // The wallpaper stays fixed while a camera layout moves the screen.
+    private let frostedBackdrop: CGImage?
     private let timing: RecordingExportTiming
     private var metalFailed = false
     private(set) var metalFrameCount = 0
@@ -1000,12 +1002,18 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         self.timing = timing
         self.pointerScale = style.cursorScale
         self.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        self.plainBackdrop = Self.renderBackdrop(
-            canvasSize: canvasSize,
-            layout: nil,
-            style: style,
-            colorSpace: colorSpace
+        let background = Self.renderBackdrop(
+            canvasSize: canvasSize, layout: nil, style: style, colorSpace: colorSpace
         )
+        self.plainBackdrop = background
+        let frost = style.border.frostRadius(for: canvasSize, background: style.background)
+        if frost > 0, let background {
+            self.frostedBackdrop = AnnotationMockupEffectsRenderer.frostedBackground(
+                background, radius: frost, colorSpace: colorSpace
+            )
+        } else {
+            self.frostedBackdrop = nil
+        }
     }
 
     /// The layout state and resolved layout at an editor time. The zoom
@@ -1059,7 +1067,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 canvasSize: canvasSize,
                 layout: layout.screenOpacity > 0.001 ? layout : nil,
                 style: style,
-                colorSpace: colorSpace
+                colorSpace: colorSpace,
+                frost: frostedBackdrop
             )
         )
         layoutResources.append((key, resources))
@@ -1326,6 +1335,15 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 drawMorphingScreen(screenImage, editorTime: editorTime, opacity: screenOpacity, in: context)
             }
             renderedScreen = true
+        }
+
+        // Settled layouts bake the ring into their cached backdrop. A moving
+        // card needs the current outline after either Metal or CPU draws it.
+        if settled == nil, !reusedScreen, screenOpacity > 0.001,
+           let ring = StudioScreenBorder(
+               settings: style.border, rect: flipped(layout.cardRect), radius: layout.cardCornerRadius
+           ) {
+            ring.draw(in: context, top: ring.bounds.maxY, frost: frostedBackdrop, opacity: screenOpacity)
         }
 
         if shouldCacheScreen, !reusedScreen, renderedScreen {
@@ -2422,7 +2440,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         canvasSize: CGSize,
         layout: RecordingStudioLayout?,
         style: RecordingStudioStyle,
-        colorSpace: CGColorSpace
+        colorSpace: CGColorSpace,
+        frost: CGImage? = nil
     ) -> CGImage? {
         guard let context = CGContext(
             data: nil,
@@ -2515,6 +2534,14 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 blur: blur,
                 color: CGColor(gray: 0, alpha: 0.55 * style.shadow)
             )
+        }
+
+        if let layout {
+            var rect = layout.cardRect
+            rect.origin.y = canvasSize.height - rect.maxY
+            if let ring = StudioScreenBorder(settings: style.border, rect: rect, radius: layout.cardCornerRadius) {
+                ring.draw(in: context, top: ring.bounds.maxY, frost: frost)
+            }
         }
 
         return context.makeImage()

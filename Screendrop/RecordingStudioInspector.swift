@@ -44,7 +44,7 @@ struct StudioInspector: View {
     @State private var isAudioExportOptionsPresented = false
 
     private enum SectionID: String {
-        case frame, camera, zoom, cursor, keystrokes, captions, speedBadge, sounds, audio, clip
+        case frame, border, camera, zoom, cursor, keystrokes, captions, speedBadge, sounds, audio, clip
     }
 
     /// Open cards, kept across projects and launches. Comma-separated
@@ -161,6 +161,7 @@ struct StudioInspector: View {
         VStack(alignment: .leading, spacing: usesCards ? InspectorCardMetrics.spacing : 0) {
             canvasSection
             frameSection
+            borderSection
             if model.hasCameraVideo {
                 cameraSection
             }
@@ -249,6 +250,28 @@ struct StudioInspector: View {
                 )
                 frameControls
             }
+        }
+    }
+
+    private var borderSection: some View {
+        let border = model.style.border
+        let name = border.style == .glass ? "Glass" : border.color.title
+        let thickness = InspectorValueFormat.percent(fractionDigits: 1).displayString(for: border.thickness)
+        return InspectorSection(
+            "Border",
+            summary: border.isEnabled ? "\(name) · \(thickness)" : nil,
+            isOn: $model.style.border.isEnabled,
+            toggleTitle: "Enable border",
+            isExpanded: expansion(.border),
+            accessory: {
+                if border.isEnabled, border != AnnotationScreenshotBorderSettings(style: .glass, isEnabled: true) {
+                    InspectorResetButton(help: "Reset border") {
+                        model.style.border = .init(style: .glass, isEnabled: true)
+                    }
+                }
+            }
+        ) {
+            AnnotationScreenshotBorderInspector(settings: $model.style.border, onEditorAction: {})
         }
     }
 

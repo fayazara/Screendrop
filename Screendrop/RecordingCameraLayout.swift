@@ -388,6 +388,7 @@ nonisolated struct RecordingCameraLayoutResolver: Sendable {
     private let contentArea: CGRect
     private let minDimension: CGFloat
     private let roundness: CGFloat
+    private let minimumScreenGap: CGFloat
     private let margin: CGFloat
     /// The corner camera's scale once a zoom lands; 1 when it doesn't shrink.
     let zoomedCameraScale: CGFloat
@@ -408,6 +409,7 @@ nonisolated struct RecordingCameraLayoutResolver: Sendable {
         let inset = min(max(style.padding, 0), 0.475) * minDimension
         contentArea = CGRect(origin: .zero, size: canvas).insetBy(dx: inset, dy: inset)
         roundness = min(max(style.camera.roundness, 0), 0.5)
+        minimumScreenGap = style.minimumFrameInset * minDimension
         margin = RecordingStudioLayout.bubbleMargin(forMinDimension: minDimension)
         zoomedCameraScale = style.camera.shrinksDuringZoom ? 1 - style.camera.zoomShrinkAmount : 1
     }
@@ -574,7 +576,7 @@ nonisolated struct RecordingCameraLayoutResolver: Sendable {
     /// the whole recording and matches the camera's height to it.
     private func splitRects(for layout: RecordingCameraLayout) -> (screen: CGRect, camera: CGRect) {
         let canvas = CGRect(origin: .zero, size: base.canvasSize)
-        let gap = CGFloat(layout.spacing) * minDimension
+        let gap = max(minimumScreenGap, CGFloat(layout.spacing) * minDimension)
         let area = canvas.insetBy(dx: min(gap, canvas.width / 4), dy: min(gap, canvas.height / 4))
         // Fit is measured against the selected source, even when the output
         // aspect has already cropped the resting screen card.

@@ -683,7 +683,7 @@ struct AnnotationCanvas: View {
                         let inset = geometry.borderWidth
                         graphics.withCGContext { context in
                             AnnotationBackgroundRenderer.drawGlassEdges(
-                                geometry, card: card.path(in: bounds).cgPath,
+                                width: geometry.borderWidth, card: card.path(in: bounds).cgPath,
                                 image: inner.path(in: bounds.insetBy(dx: inset, dy: inset)).cgPath,
                                 opacity: border.opacity, top: 0, in: context
                             )

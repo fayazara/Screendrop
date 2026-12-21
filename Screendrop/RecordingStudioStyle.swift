@@ -375,6 +375,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     var background: StoredBackgroundStyle
     var padding: Double
     var cornerRadius: Double
+    var border: StoredScreenshotBorder?
     var shadow: Double
     /// Optional so project files saved before cursor scaling decode to the
     /// current default.
@@ -421,6 +422,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
         }
         padding = Double(style.padding)
         cornerRadius = Double(style.cornerRadius)
+        border = StoredScreenshotBorder(style.border)
         shadow = Double(style.shadow)
         cursorScale = Double(style.cursorScale)
         hidesCursor = style.hidesCursor ? true : nil
@@ -461,6 +463,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
             background: backgroundValue,
             padding: CGFloat(padding),
             cornerRadius: CGFloat(cornerRadius),
+            border: border?.settings ?? .init(style: .glass),
             shadow: CGFloat(shadow),
             cursorScale: CGFloat(cursorScale ?? RecordingStudioStyle.defaultCursorScale),
             hidesCursor: hidesCursor ?? false,
@@ -506,6 +509,15 @@ struct RecordingStudioStyle: Equatable {
     var padding: CGFloat = 0.06
     /// Card corner radius as a fraction of the canvas's smaller dimension.
     var cornerRadius: CGFloat = 0.02
+    var border = AnnotationScreenshotBorderSettings(style: .glass)
+
+    // A border sits in the existing padding. Reserve just enough space
+    // for the ring at zero padding, including on Original's growing canvas.
+    nonisolated var minimumFrameInset: CGFloat {
+        guard border.isVisible else { return 0 }
+        let thickness = min(border.thickness, 0.08)
+        return thickness / (1 + 2 * thickness)
+    }
     /// Shadow strength 0...1.
     var shadow: CGFloat = 0.45
     /// Synthetic cursor magnification (1 = natural size, up to 4).
@@ -613,7 +625,7 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
             width: sourceSize.width * crop.width,
             height: sourceSize.height * crop.height
         )
-        let padding = min(max(style.padding, 0), 0.475)
+        let padding = min(max(style.padding, style.minimumFrameInset), 0.475)
         let inset = min(visibleSize.width, visibleSize.height) * padding / (1 - 2 * padding)
         return CGSize(width: visibleSize.width + 2 * inset, height: visibleSize.height + 2 * inset)
     }
@@ -688,9 +700,10 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
         contentCropRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     ) -> RecordingStudioLayout {
         let minDimension = min(canvasSize.width, canvasSize.height)
+        let minimumInset = style.minimumFrameInset * minDimension
         let inset = usesUniformPadding
-            ? min(max(style.padding, 0), 0.475) * minDimension
-            : (style.padding * minDimension).rounded()
+            ? max(minimumInset, min(max(style.padding, 0), 0.475) * minDimension)
+            : max(ceil(minimumInset), (style.padding * minDimension).rounded())
         // Fixed presets retain their existing scale-based layout. Original's
         // canvas already includes the border, so inset each edge equally.
         let cardScale = max(0.05, 1 - 2 * inset / minDimension)
