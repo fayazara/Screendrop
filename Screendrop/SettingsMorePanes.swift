@@ -94,6 +94,7 @@ struct LibrarySettingsPane: View {
 struct ExperimentalSettingsPane: View {
     @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var studioCardInspector = false
     @AppStorage(ScreendropPreferences.usesNewStudioKey) private var usesNewStudio = false
+    @AppStorage(ScreendropPreferences.usesNewScreenshotEditorKey) private var usesNewScreenshotEditor = false
 
     var body: some View {
         SettingsPage {
@@ -102,6 +103,13 @@ struct ExperimentalSettingsPane: View {
                     SettingsControlLabel(
                         "New Studio",
                         detail: "A new layout for editing recordings: no sidebar, one row of tools under the video, and zooms drawn as a line along the timeline. Applies to recordings you open from now on."
+                    )
+                }
+
+                Toggle(isOn: $usesNewScreenshotEditor) {
+                    SettingsControlLabel(
+                        "New screenshot editor",
+                        detail: "The same layout for screenshots: no sidebar, with the tools and their controls under the picture. Applies to screenshots you open from now on."
                     )
                 }
 

@@ -25,6 +25,8 @@ private enum AnnotationBackgroundFillLibrary: CaseIterable, Hashable {
 struct AnnotationFrameInspector: View {
     @Binding var settings: AnnotationBackgroundSettings
     @Bindable var wallpaperStore: AnnotationWallpaperStore
+    /// Off where the background has a place of its own.
+    var showsBackground = true
     let onEditorAction: () -> Void
     let onPickWallpaper: () -> Void
     let onPreview: (AnnotationBackgroundStyle, Bool) -> Void
@@ -32,20 +34,22 @@ struct AnnotationFrameInspector: View {
 
     /// Padding and corners from before the background was set to None, put
     /// back when a fill is picked again.
-    @State private var frameBeforeNone: (padding: CGFloat, cornerRadius: CGFloat)?
+    @State private var frameBeforeNone: AnnotationBackgroundSettings.FrameMemory?
 
     var body: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-            InspectorBackgroundRow(
-                style: style,
-                rememberedWallpaper: settings.customWallpaper,
-                wallpaperStore: wallpaperStore,
-                onEditorAction: onEditorAction,
-                onPickWallpaper: onPickWallpaper,
-                onSelectWallpaper: { settings.customWallpaper = $0 },
-                onPreview: onPreview,
-                onEndPreview: onEndPreview
-            )
+            if showsBackground {
+                InspectorBackgroundRow(
+                    style: style,
+                    rememberedWallpaper: settings.customWallpaper,
+                    wallpaperStore: wallpaperStore,
+                    onEditorAction: onEditorAction,
+                    onPickWallpaper: onPickWallpaper,
+                    onSelectWallpaper: { settings.customWallpaper = $0 },
+                    onPreview: onPreview,
+                    onEndPreview: onEndPreview
+                )
+            }
 
             if !settings.requiresCanvasLayout {
                 InspectorHint("Pick a background to frame the screenshot.")
@@ -60,28 +64,11 @@ struct AnnotationFrameInspector: View {
         }
     }
 
-    /// None leaves the screenshot bare, so padding and corners go to zero
-    /// with it; picking a fill again brings back what they were.
     private var style: Binding<AnnotationBackgroundStyle> {
-        Binding {
-            settings.style
-        } set: { newStyle in
-            var updated = settings
-            let wasNone = updated.style == .none
-            updated.style = newStyle
-            if newStyle == .none, !wasNone {
-                frameBeforeNone = (updated.padding, updated.cornerRadius)
-                updated.padding = 0
-                updated.cornerRadius = 0
-            } else if newStyle != .none, wasNone, updated.padding == 0, updated.cornerRadius == 0 {
-                let defaults = AnnotationBackgroundSettings()
-                updated.padding = frameBeforeNone?.padding ?? defaults.padding
-                updated.cornerRadius = frameBeforeNone?.cornerRadius ?? defaults.cornerRadius
-                frameBeforeNone = nil
-            }
-            // One assignment, so the change is a single undo step.
-            settings = updated
-        }
+        Binding(
+            get: { settings.style },
+            set: { settings.setStyle($0, remembering: &frameBeforeNone) }
+        )
     }
 
     private var frameControls: some View {
@@ -134,6 +121,30 @@ struct AnnotationFrameInspector: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+    }
+}
+
+extension AnnotationBackgroundSettings {
+    typealias FrameMemory = (padding: CGFloat, cornerRadius: CGFloat)
+
+    /// None leaves the screenshot bare, so padding and corners go to zero
+    /// with it; picking a fill again brings back what they were.
+    mutating func setStyle(_ newStyle: AnnotationBackgroundStyle, remembering memory: inout FrameMemory?) {
+        // One assignment, so the change is seen once.
+        var updated = self
+        let wasNone = updated.style == .none
+        updated.style = newStyle
+        if newStyle == .none, !wasNone {
+            memory = (updated.padding, updated.cornerRadius)
+            updated.padding = 0
+            updated.cornerRadius = 0
+        } else if newStyle != .none, wasNone, updated.padding == 0, updated.cornerRadius == 0 {
+            let defaults = AnnotationBackgroundSettings()
+            updated.padding = memory?.padding ?? defaults.padding
+            updated.cornerRadius = memory?.cornerRadius ?? defaults.cornerRadius
+            memory = nil
+        }
+        self = updated
     }
 }
 

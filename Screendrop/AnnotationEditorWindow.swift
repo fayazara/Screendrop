@@ -16,6 +16,9 @@ struct AnnotationEditorWindow: View {
     @State private var wallpaperStore = AnnotationWallpaperStore.shared
     @State private var backgroundPresetStore = AnnotationBackgroundPresetStore.shared
     @State private var isInspectorPresented = true
+    /// Settled as the window opens. Settings → Experimental.
+    @State private var usesNewLayout = ScreendropPreferences.usesNewScreenshotEditor
+    @State private var workspace = AnnotationWorkspace()
     /// The inspector's card look, so the footer sits on the same ground.
     @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCardInspector = false
     /// The tool dock and the crop bar share glass, so one morphs into the
@@ -34,17 +37,10 @@ struct AnnotationEditorWindow: View {
     private var isBusy: Bool { isSaving || isFinishing || isUploading || model.isCommitting }
 
     var body: some View {
-        mainContent
+        layout
             .disabled(model.isCommitting)
             .allowsHitTesting(!model.isCommitting)
             .modifier(CaptureLibraryEditorRegistration(url: url))
-            .navigationTitle("Screendrop Annotate")
-            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    toolbarActions
-                }
-            }
             .task(id: url) {
                 clearInspectorFocus()
                 model.load(url: url, dismiss: dismissWindow)
@@ -64,6 +60,9 @@ struct AnnotationEditorWindow: View {
                     return
                 }
                 configureCloseGuard()
+                // The hidden toolbar background alone still leaves AppKit's own
+                // band across the top.
+                if usesNewLayout { window.titlebarAppearsTransparent = true }
                 closeGuard.attach(to: window)
                 closeGuard.refreshDocumentEdited()
             }
@@ -93,7 +92,7 @@ struct AnnotationEditorWindow: View {
                 onUndo: model.undo,
                 onRedo: model.redo,
                 onSelectAll: model.selectAllAnnotations,
-                onSelectTool: model.selectTool,
+                onSelectTool: { workspace.take($0, in: model) },
                 onZoomIn: model.zoomIn,
                 onZoomOut: model.zoomOut,
                 onFitCanvas: model.fitCanvas,
@@ -104,6 +103,26 @@ struct AnnotationEditorWindow: View {
                 onNudgeCrop: model.nudgeCrop(by:),
                 isCropping: { model.isCropping }
             ))
+    }
+
+    @ViewBuilder
+    private var layout: some View {
+        if usesNewLayout {
+            newLayout
+        } else {
+            classicLayout
+        }
+    }
+
+    private var classicLayout: some View {
+        mainContent
+            .navigationTitle("Screendrop Annotate")
+            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    toolbarActions
+                }
+            }
             .inspector(isPresented: $isInspectorPresented) {
                 AnnotationEditorInspector(
                     model: model,
@@ -115,10 +134,64 @@ struct AnnotationEditorWindow: View {
                 )
                 .disabled(model.isCropping || model.isCommitting)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    actionFooter
+                    actionFooter()
                         .background(usesCardInspector ? InspectorControlPalette.groupedBackground : Palette.panel)
                 }
             }
+    }
+
+    // MARK: New layout
+
+    private var newLayout: some View {
+        AnnotationStage(
+            model: model,
+            workspace: workspace,
+            wallpaperStore: wallpaperStore,
+            presetStore: backgroundPresetStore,
+            focusedField: $focusedField,
+            toast: toastMessage,
+            onEditorAction: clearInspectorFocus,
+            onPickWallpaper: pickCustomWallpaper,
+            onClearToast: clearToast,
+            onApplyCrop: applyCropAction,
+            onCancelCrop: exitCrop
+        ) { message in
+            AnnotationLoadFailureView(message: message, onClose: closeAfterLoadFailure)
+        }
+        .task(id: toastMessage?.text) { await clearToastWhenRead() }
+        .navigationTitle(model.sourceURL?.deletingPathExtension().lastPathComponent ?? "Screenshot")
+        .navigationSubtitle(hasImage ? "\(Int(model.imageSize.width)) × \(Int(model.imageSize.height))" : "")
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbar {
+            // ⌘Z and ⇧⌘Z are answered by the key handler.
+            ToolbarItemGroup(placement: .navigation) {
+                Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
+                    .disabled(!model.canUndo)
+                    .help("Undo (⌘Z)")
+                Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo)
+                    .disabled(!model.canRedo)
+                    .help("Redo (⇧⌘Z)")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: enterCrop) {
+                    Label("Crop", systemImage: "crop")
+                        .labelStyle(.titleAndIcon)
+                }
+                .disabled(!hasImage || isBusy || model.isCropping)
+                .help("Crop the screenshot (C)")
+                saveButton
+            }
+
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+
+            // Share, Save As and Done carry their own glass.
+            ToolbarItem(placement: .primaryAction) {
+                actionFooter(isInToolbar: true)
+                    .padding(.trailing, 8)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
     }
 
     // MARK: Toolbar actions
@@ -133,6 +206,18 @@ struct AnnotationEditorWindow: View {
             finishingToolbarActions
         }
 
+        saveButton
+
+        Button {
+            clearInspectorFocus()
+            withAnimation(.panelIfAllowed) { isInspectorPresented.toggle() }
+        } label: {
+            Image(systemName: "sidebar.right")
+        }
+        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+    }
+
+    private var saveButton: some View {
         Button(action: saveEdits) {
             Label(saveFlash ? "Saved" : "Save", systemImage: saveFlash ? "checkmark" : "square.and.arrow.down")
                 .labelStyle(.iconOnly)
@@ -142,14 +227,6 @@ struct AnnotationEditorWindow: View {
         .disabled((!model.hasUnsavedChanges && !saveFlash) || isBusy || model.isCropping)
         .help(model.hasUnsavedChanges ? "Save annotations (⌘S)" : "All changes saved")
         .motion(.morphQuick, value: saveFlash)
-
-        Button {
-            clearInspectorFocus()
-            withAnimation(.panelIfAllowed) { isInspectorPresented.toggle() }
-        } label: {
-            Image(systemName: "sidebar.right")
-        }
-        .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
     }
 
     /// The footer's actions as toolbar buttons, for when the inspector and
@@ -198,7 +275,7 @@ struct AnnotationEditorWindow: View {
     }
 
     /// Share, Save As and Done, built like Studio's Share/Export footer.
-    private var actionFooter: some View {
+    private func actionFooter(isInToolbar: Bool = false) -> some View {
         AnnotationActionFooter(
             canShare: CloudUploader.shared.isConfigured,
             isUploading: isUploading,
@@ -206,6 +283,7 @@ struct AnnotationEditorWindow: View {
             isFinishing: isFinishing,
             isBusy: isBusy || model.isCropping,
             suggestedTitle: model.sourceURL?.deletingPathExtension().lastPathComponent ?? "",
+            isInToolbar: isInToolbar,
             onUpload: uploadAnnotation,
             onSaveAs: saveAs,
             onDone: finishEditing
@@ -330,13 +408,15 @@ struct AnnotationEditorWindow: View {
         }
         .padding(.bottom, AnnotationToolDock.bottomPadding)
         .motion(.morph, value: toastMessage?.text)
-        // Every message leaves on its own; errors stay long enough to read.
-        .task(id: toastMessage?.text) {
-            guard let message = toastMessage else { return }
-            try? await Task.sleep(for: .seconds(message.isError ? 5 : 2.6))
-            guard !Task.isCancelled else { return }
-            clearToast()
-        }
+        .task(id: toastMessage?.text) { await clearToastWhenRead() }
+    }
+
+    /// Every message leaves on its own; errors stay long enough to read.
+    private func clearToastWhenRead() async {
+        guard let message = toastMessage else { return }
+        try? await Task.sleep(for: .seconds(message.isError ? 5 : 2.6))
+        guard !Task.isCancelled else { return }
+        clearToast()
     }
 
     /// Clears whichever message the toast is showing.

@@ -510,6 +510,16 @@ final class AnnotationEditorModel {
         engine.deleteSelected()
     }
 
+    /// Lets go of the drawing tool and of whatever is picked, for a tool
+    /// that isn't the engine's. The remembered starting tool stays.
+    func putDownTool() {
+        engine.stopEditingText()
+        engine.tool = .select
+        engine.selectedIds = []
+        selectedTool = .select
+        revision &+= 1
+    }
+
     func selectAllAnnotations() {
         selectedTool = .select
         engine.selectAll()
@@ -521,6 +531,16 @@ final class AnnotationEditorModel {
 
     func setText(_ text: String, for id: AnnoShapeID) {
         engine.updateEditingText(id, to: text)
+    }
+
+    var canUndo: Bool {
+        _ = revision
+        return !isCropping && (engine.canUndo || !cropUndoStack.isEmpty)
+    }
+
+    var canRedo: Bool {
+        _ = revision
+        return !isCropping && (engine.canRedo || !cropRedoStack.isEmpty)
     }
 
     func undo() {

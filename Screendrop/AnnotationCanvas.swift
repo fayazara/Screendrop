@@ -50,6 +50,8 @@ extension CropHandle {
 struct AnnotationCanvas: View {
     @Bindable var model: AnnotationEditorModel
     let image: NSImage
+    /// Height kept clear for the tools under the picture.
+    var bottomReserve: CGFloat = AnnotationToolDock.canvasReserve
     let onEditorInteraction: () -> Void
 
     @Environment(\.displayScale) private var displayScale
@@ -248,7 +250,7 @@ struct AnnotationCanvas: View {
             viewportSize: size,
             displayScale: displayScale,
             fitInsets: CGSize(width: 34 + cropMargin, height: 28 + cropMargin),
-            bottomReserve: AnnotationToolDock.canvasReserve,
+            bottomReserve: bottomReserve,
             overscroll: cropMargin
         ))
         return viewport
@@ -492,7 +494,7 @@ struct AnnotationCanvas: View {
                 visibleRect: CGRect(
                     x: 0, y: 0,
                     width: viewportSize.width,
-                    height: max(0, viewportSize.height - AnnotationToolDock.canvasReserve)
+                    height: max(0, viewportSize.height - bottomReserve)
                 )
             )
             .animation(.canvasMoveIfAllowed) { $0.opacity(model.isCropping ? 1 : 0) }

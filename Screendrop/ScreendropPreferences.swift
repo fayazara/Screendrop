@@ -33,6 +33,8 @@ enum ScreendropPreferences {
     /// Studio without a sidebar: one glass row of tools under the picture.
     /// Off until it has been tried out; read as a window opens.
     static let usesNewStudioKey = "labs.newStudio"
+    /// The screenshot editor laid out the same way. Read as a window opens.
+    static let usesNewScreenshotEditorKey = "labs.newScreenshotEditor"
     static let includeAppWindowsInCapturesKey = "includeAppWindowsInCaptures"
     static let captureWindowShadowKey = "captureWindowShadow"
     static let captureDelaySecondsKey = "captureDelaySeconds"
@@ -298,6 +300,10 @@ enum ScreendropPreferences {
             return true
         }
         return UserDefaults.standard.bool(forKey: revealExportInFinderKey)
+    }
+
+    static var usesNewScreenshotEditor: Bool {
+        UserDefaults.standard.bool(forKey: usesNewScreenshotEditorKey)
     }
 
     static var usesNewStudio: Bool {

@@ -17,7 +17,10 @@ struct AnnotationStyleStrip: View {
     @Bindable var model: AnnotationEditorModel
     @Bindable var presetStore: AnnotationBackgroundPresetStore
     let onEditorAction: () -> Void
+    /// The side of the field the saved looks open on.
+    var arrowEdge: Edge = .leading
 
+    @Environment(\.inspectorUsesPills) private var usesPills
     @State private var thumbnail: CGImage?
     @State private var isNameEditorPresented = false
     @State private var draftName = ""
@@ -51,9 +54,9 @@ struct AnnotationStyleStrip: View {
                     contentAspect: contentAspect
                 )
                 .frame(width: 30, height: 20)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: usesPills ? 10 : 4, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: usesPills ? 10 : 4, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
                 }
 
@@ -65,22 +68,27 @@ struct AnnotationStyleStrip: View {
 
                 Spacer(minLength: 4)
 
-                Text("Style")
-                    .font(.inspectorLabel)
-                    .foregroundStyle(.tertiary)
+                if !usesPills {
+                    Text("Style")
+                        .font(.inspectorLabel)
+                        .foregroundStyle(.tertiary)
+                }
 
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
             .padding(.leading, 6)
-            .padding(.trailing, 10)
+            .padding(.trailing, usesPills ? 13 : 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .inspectorField()
             .overlay {
                 if isHovering || isPickerPresented {
-                    RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
-                        .fill(InspectorControlPalette.hoverFill)
+                    RoundedRectangle(
+                        cornerRadius: usesPills ? InspectorMetrics.controlHeight / 2 : InspectorMetrics.fieldRadius,
+                        style: .continuous
+                    )
+                    .fill(InspectorControlPalette.hoverFill)
                 }
             }
         }
@@ -89,8 +97,10 @@ struct AnnotationStyleStrip: View {
         .help("Saved styles")
         .accessibilityLabel("Style")
         .accessibilityValue(appliedPreset?.name ?? "Custom")
-        .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
+        .popover(isPresented: $isPickerPresented, arrowEdge: arrowEdge) {
             picker
+                // The picker is a panel of its own, with ordinary fields.
+                .environment(\.inspectorUsesPills, false)
         }
         .disabled(model.sourceURL == nil)
         .task(id: model.sourceURL) {
