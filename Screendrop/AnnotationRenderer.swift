@@ -271,11 +271,13 @@ enum AnnotationRenderer {
                 // Snapshot what has been composed so far, so a blur picks up the background behind
                 // a transparent screenshot as well as the screenshot itself.
                 guard let snapshot = context.makeImage() else { return nil }
+                // Perspective may translate the foreground bitmap to leave room for shadows.
+                let pixels = rect.applying(context.ctm)
                 let flipped = CGRect(
-                    x: rect.minX,
-                    y: CGFloat(snapshot.height) - rect.maxY,
-                    width: rect.width,
-                    height: rect.height
+                    x: pixels.minX,
+                    y: CGFloat(snapshot.height) - pixels.maxY,
+                    width: pixels.width,
+                    height: pixels.height
                 ).integral.intersection(
                     CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
                 )

@@ -11,9 +11,9 @@ import Foundation
 /// reduction of the export rather than a second implementation that happens to agree.
 ///
 /// Three passes, in this order:
-///  1. Redactions, which transform screenshot pixels and so must sit under everything.
+///  1. Redactions that affect only the screenshot.
 ///  2. The spotlight: one dimming layer over the image with a hole punched per highlight shape.
-///  3. Every other shape, in z-order.
+///  3. Other shapes in z-order, applying each remaining redaction after its last overlapping image.
 enum AnnoShapeDrawing {
     /// Everything a draw needs to know about where the page sits and what it is drawn over.
     struct Target {
@@ -34,6 +34,7 @@ enum AnnoShapeDrawing {
         /// flipped case has to invert it back.
         var isFlippedContext = false
         var redactionPreviewCache: AnnoRedactionPreviewCache? = nil
+        var previewSource: CGImage? = nil
 
         var pageRect: CGRect { CGRect(origin: .zero, size: pageSize) }
     }
@@ -50,15 +51,67 @@ enum AnnoShapeDrawing {
     ) throws {
         let shapes = document.shapes.filter { !skipped.contains($0.id) }
 
+        let layers = shapes.filter { !$0.isRedaction && !$0.isHighlight }
+        var deferred: [Int: [AnnoShape]] = [:]
         for shape in shapes where shape.isRedaction {
-            drawRedaction(shape, document: document, in: context, target: target)
+            if let bounds = document.pageBounds(shape.id),
+               let index = layers.lastIndex(where: {
+                   $0.isImage && document.pageBounds($0.id)?.cgRect.intersects(bounds.cgRect) == true
+               }) {
+                deferred[index, default: []].append(shape)
+            } else {
+                drawRedaction(shape, document: document, in: context, target: target)
+            }
         }
 
         drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
 
-        for shape in shapes where !shape.isRedaction && !shape.isHighlight {
+        for (index, shape) in layers.enumerated() {
             try drawShape(shape, document: document, in: context, target: target)
+            guard let masks = deferred[index] else { continue }
+            var composite = target
+            if target.isFlippedContext {
+                // The screenshot cache knows nothing about moved or replaced image layers.
+                composite.redactionPreviewCache = nil
+                composite.sample = { rect in
+                    previewComposite(in: rect, layers: layers[...index], document: document, target: target)
+                }
+            }
+            for mask in masks {
+                drawRedaction(mask, document: document, in: context, target: composite)
+            }
         }
+    }
+
+    /// The editor's transparent overlay can't snapshot the screenshot beneath it. Rebuild just
+    /// the requested region in a y-up bitmap; export samples the live bitmap directly.
+    private static func previewComposite(
+        in rect: CGRect, layers: ArraySlice<AnnoShape>, document: AnnoDocument, target: Target
+    ) -> CGImage? {
+        guard let source = target.previewSource else { return nil }
+        let frame = target.pageRect.applying(target.transform)
+        guard frame.width > 0 else { return nil }
+        let scale = CGFloat(source.width) / frame.width
+        let width = ceil(rect.width * scale), height = ceil(rect.height * scale)
+        guard let bitmap = CGContext(
+            data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let viewToBitmap = CGAffineTransform(scaleX: width / rect.width, y: -height / rect.height)
+            .translatedBy(x: -rect.minX, y: -rect.maxY)
+        bitmap.draw(source, in: frame.applying(viewToBitmap))
+        var local = target
+        local.transform = target.transform.concatenating(viewToBitmap)
+        local.isFlippedContext = false
+        do {
+            for layer in layers {
+                try drawShape(layer, document: document, in: bitmap, target: local)
+            }
+        } catch {
+            return nil
+        }
+        return bitmap.makeImage()
     }
 
     // MARK: - One shape
@@ -260,11 +313,16 @@ enum AnnoShapeDrawing {
         } else {
             processed = render()
         }
-        guard let processed else { return }
-
         context.saveGState()
+        defer { context.restoreGState() }
         context.concatenate(full)
         context.clip(to: localRect)
+        guard let processed else {
+            // Never leave the original pixels visible if sampling or filtering failed.
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(localRect)
+            return
+        }
         // Back to context space, where the sampled rect is axis-aligned.
         context.concatenate(full.inverted())
         context.interpolationQuality = props.kind == .pixelate ? .none : .high
@@ -273,8 +331,9 @@ enum AnnoShapeDrawing {
             context.scaleBy(x: 1, y: -1)
             context.translateBy(x: 0, y: -contextBounds.midY)
         }
+        // Replace the original pixels even when filtering a partially transparent image.
+        context.setBlendMode(.copy)
         context.draw(processed, in: contextBounds)
-        context.restoreGState()
     }
 
     private static func blurred(_ image: CGImage, density: Double) -> CGImage? {

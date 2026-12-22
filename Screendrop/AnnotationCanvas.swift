@@ -488,10 +488,7 @@ struct AnnotationCanvas: View {
                 clipCorners: clipCorners
             )
 
-            // One engine-drawn layer for every annotation: redactions under the spotlight,
-            // then the spotlight, then the vector shapes and the selection chrome. Replaces the
-            // per-item SwiftUI views, which each owned their own geometry and could not agree
-            // with the exporter.
+            // Share layer order and redaction compositing with the exporter.
             AnimatedAnnoCanvasLayer(
                 editor: model.engine,
                 sourceImage: model.previewCGImage,
