@@ -70,10 +70,7 @@ struct AnnotationCanvas: View {
         GeometryReader { proxy in
             // The layout frames the content (the screenshot plus any pasted image reaching past
             // it); the screenshot keeps its own frame inside that.
-            let backgroundLayout = AnnotationBackgroundLayout.make(
-                contentSize: model.contentExtent.size,
-                settings: model.backgroundSettings
-            )
+            let backgroundLayout = model.backgroundLayout
             let viewport = configuredViewport(in: proxy.size)
             let canvasFrame = viewport.frame
             let displayLayout = backgroundLayout.scaled(to: canvasFrame)
@@ -120,6 +117,7 @@ struct AnnotationCanvas: View {
                 : image
             let sceneSettleKey = AnnotationSceneSettleKey(
                 sourceID: ObjectIdentifier(image),
+                pageSize: model.imageSize,
                 shapes: model.shapes,
                 settings: model.backgroundSettings,
                 contentPixelWidth: previewPixelWidth,
@@ -655,6 +653,7 @@ struct AnnotationCanvas: View {
         let colorSpace = source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
         guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
             source: source,
+            pageSize: key.pageSize,
             shapes: key.shapes,
             settings: key.settings,
             contentPixelWidth: key.contentPixelWidth,

@@ -47,7 +47,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         let screenshotSize = CGSize(width: contentImage.width, height: contentImage.height)
         let extent = contentExtent ?? CGRect(origin: .zero, size: screenshotSize)
         let contentSize = extent.size
-        let layout = AnnotationBackgroundLayout.make(contentSize: contentSize, settings: settings)
+        let layout = AnnotationBackgroundLayout.make(contentSize: contentSize, screenshotSize: screenshotSize, settings: settings)
         let width = max(1, Int(ceil(layout.canvasSize.width)))
         let height = max(1, Int(ceil(layout.canvasSize.height)))
 
@@ -67,7 +67,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         context.interpolationQuality = .high
         drawBackground(settings.style, in: canvasRect, context: context)
 
-        let borderWidth = settings.border.pixelThickness(for: contentSize)
+        let borderWidth = settings.border.pixelThickness(for: screenshotSize)
         let imageRect = pixelAlignedImageRect(
             flipped(layout.imageRect, canvasHeight: CGFloat(height)),
             contentSize: contentSize,
@@ -88,11 +88,11 @@ nonisolated enum AnnotationBackgroundRenderer {
         )
         let projection = settings.camera.hasEffect ? AnnotationCameraGeometry.projection(
             sourceRect: canvasRect,
-            imageRect: flipped(imageRect, canvasHeight: canvasRect.height),
+            imageRect: flipped(screenshotRect, canvasHeight: canvasRect.height),
             canvasSize: canvasRect.size,
             settings: settings.camera
         ) : nil
-        let frost = settings.border.frostRadius(for: contentSize, background: settings.style)
+        let frost = settings.border.frostRadius(for: screenshotSize, background: settings.style)
         if frost > 0, let background = context.makeImage(),
            let blurred = AnnotationMockupEffectsRenderer.frostedBackground(
                background, radius: frost, colorSpace: colorSpace

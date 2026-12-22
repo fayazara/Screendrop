@@ -1,8 +1,14 @@
 import CoreGraphics
 
 extension AnnotationEditorModel {
+    var backgroundLayout: AnnotationBackgroundLayout {
+        AnnotationBackgroundLayout.make(
+            contentSize: contentExtent.size, screenshotSize: imageSize, settings: backgroundSettings
+        )
+    }
+
     var canvasPixelSize: CGSize {
-        AnnotationBackgroundLayout.make(contentSize: contentExtent.size, settings: backgroundSettings).canvasSize
+        backgroundLayout.canvasSize
     }
 
     var zoomPercent: Int { canvasViewport.zoomPercent }
@@ -14,7 +20,7 @@ extension AnnotationEditorModel {
     /// Where the image sits in the viewport right now, in viewport points.
     var displayedImageFrame: CGRect? {
         guard canvasViewport.layout != nil else { return nil }
-        let contentFrame = AnnotationBackgroundLayout.make(contentSize: contentExtent.size, settings: backgroundSettings)
+        let contentFrame = backgroundLayout
             .scaled(to: canvasViewport.frame)
             .imageFrame
         return screenshotFrame(inContentFrame: contentFrame)
@@ -24,7 +30,7 @@ extension AnnotationEditorModel {
     /// layout without the crop handle margin, then asks the canvas to animate
     /// to the fit. A crop thereby grows out of the box it was cut from.
     func revealCanvasLeavingCrop(imageAt imageRect: CGRect?) {
-        let background = AnnotationBackgroundLayout.make(contentSize: contentExtent.size, settings: backgroundSettings)
+        let background = backgroundLayout
         guard let imageRect, var layout = canvasViewport.layout,
               background.imageRect.width > 0, imageSize.width > 0 else {
             resetZoom()
