@@ -6,3 +6,6 @@ Screendrop/Secrets.plist
 
 raycast/node_modules/
 raycast/dist/
+
+# Trailer project, kept local
+/trailer/
