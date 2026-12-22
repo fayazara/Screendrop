@@ -152,6 +152,9 @@ final class RecordingStudioModel {
     private(set) var loadError: String?
 
     let screenPlayer = AVPlayer()
+    /// What shows `screenPlayer`, told before its item is swapped so the
+    /// picture can be held through the swap.
+    @ObservationIgnored weak var screenPlayerView: StudioPlayerContainerView?
     let cameraPlayer = AVPlayer()
 
     var style = RecordingStudioDefaults.style {
@@ -1270,10 +1273,17 @@ final class RecordingStudioModel {
     /// Time the preview canvas should render right now.
     var displayTime: TimeInterval {
         if isPlaying {
+            guard playerClockIsLive else { return currentTime }
             let time = screenPlayer.currentTime().seconds
             return time.isFinite ? time : currentTime
         }
         return hoverPreviewTime ?? currentTime
+    }
+
+    /// A player item swapped in during playback says it is at zero until it
+    /// has loaded, which would draw the video's opening for a moment.
+    private var playerClockIsLive: Bool {
+        screenPlayer.currentItem?.status == .readyToPlay
     }
 
     private func installObservers() {
@@ -1283,7 +1293,7 @@ final class RecordingStudioModel {
         ) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.isPlaying {
+                if self.isPlaying, self.playerClockIsLive {
                     let seconds = time.seconds
                     if self.shuttleRate < 0, seconds <= 0.001 {
                         self.pause()
@@ -1863,6 +1873,15 @@ final class RecordingStudioModel {
         if !redactions.isEmpty {
             item.videoComposition = redactionPreview.makeVideoComposition(for: composedAsset)
         }
+        screenPlayerView?.holdPicture()
+        // Sent to its place before it is shown, so its first frame is the
+        // one under the playhead and not the video's opening.
+        item.seek(
+            to: CMTime(seconds: min(max(editorTime, 0), duration), preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero,
+            completionHandler: nil
+        )
         screenPlayer.replaceCurrentItem(with: item)
         updatePlaybackVolume()
         screenPlayer.actionAtItemEnd = .pause

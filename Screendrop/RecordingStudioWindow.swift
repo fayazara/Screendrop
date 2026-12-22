@@ -15,6 +15,7 @@ import AppKit
 import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
+import VideoToolbox
 
 struct RecordingStudioWindow: View {
     @Binding var url: URL?
@@ -788,7 +789,7 @@ private struct StudioCanvasComposition: View {
         // while it re-lays out. A scale animates with everything else.
         let playerSize = Self.playerLayerSize(for: model.videoSize)
         let fill = layout.contentFillSize
-        return StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize)
+        return StudioPlayerLayerView(player: model.screenPlayer, gravity: .resize) { model.screenPlayerView = $0 }
             .frame(width: playerSize.width, height: playerSize.height)
             .scaleEffect(
                 x: fill.width / playerSize.width,
@@ -1626,9 +1627,12 @@ private struct StudioScriptPaneReveal<Pane: View>: View, Animatable {
 private struct StudioPlayerLayerView: NSViewRepresentable {
     let player: AVPlayer
     let gravity: AVLayerVideoGravity
+    /// Hands over the view, for an owner that swaps the player's item.
+    var onMake: ((StudioPlayerContainerView) -> Void)?
 
     func makeNSView(context: Context) -> StudioPlayerContainerView {
         let view = StudioPlayerContainerView()
+        onMake?(view)
         view.playerLayer.player = player
         view.playerLayer.videoGravity = gravity
         return view
@@ -1644,6 +1648,9 @@ private struct StudioPlayerLayerView: NSViewRepresentable {
 
 final class StudioPlayerContainerView: NSView {
     let playerLayer = AVPlayerLayer()
+    /// The last picture, over the player while it loads its next item.
+    private let heldLayer = CALayer()
+    private var holdTask: Task<Void, Never>?
 
     init() {
         super.init(frame: .zero)
@@ -1655,6 +1662,45 @@ final class StudioPlayerContainerView: NSView {
         playerLayer.backgroundColor = nil
         playerLayer.frame = bounds
         layer?.addSublayer(playerLayer)
+        heldLayer.isHidden = true
+        layer?.addSublayer(heldLayer)
+    }
+
+    /// Keeps the picture up through a change of player item. Every edit to
+    /// the cut or its sound is a new item, and a player layer shows nothing
+    /// from the moment it gets one until that item's first frame is ready:
+    /// without this, turning on a sound blinks the video.
+    func holdPicture() {
+        // None while a hold is already up for an item that never got to
+        // show: the picture held then is still the right one.
+        if let buffer = playerLayer.displayedPixelBuffer() {
+            var picture: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &picture)
+            if let picture { setHeldPicture(picture) }
+        }
+        guard heldLayer.contents != nil else { return }
+        holdTask?.cancel()
+        holdTask = Task { [weak self] in
+            // Never longer than a second, should the item fail to load.
+            for _ in 0..<120 {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard let self, !Task.isCancelled else { return }
+                if self.isShowingPlayerItem { break }
+            }
+            self?.setHeldPicture(nil)
+        }
+    }
+
+    private var isShowingPlayerItem: Bool {
+        playerLayer.player?.currentItem?.status == .readyToPlay && playerLayer.isReadyForDisplay
+    }
+
+    private func setHeldPicture(_ picture: CGImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        heldLayer.contents = picture
+        heldLayer.isHidden = picture == nil
+        CATransaction.commit()
     }
 
     required init?(coder: NSCoder) {
@@ -1666,6 +1712,7 @@ final class StudioPlayerContainerView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
+        heldLayer.frame = bounds
         CATransaction.commit()
     }
 }
