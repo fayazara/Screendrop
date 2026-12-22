@@ -27,6 +27,30 @@
     -->
 
     <item>
+      <title>Version 0.48.0</title>
+      <sparkle:version>57</sparkle:version>
+      <sparkle:shortVersionString>0.48.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Tue, 22 Dec 2026 11:28:56 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.48.0</h2>
+        <ul>
+          <li>New Studio layout to try: turn on Settings → Experimental → New Studio. The sidebar is gone. One row of Liquid Glass tools sits under the video, zooms are drawn as hills on a line along the timeline, and you drag the frame's margin, corners and zooms on the picture itself. Drag across the film or the script to mark a stretch and cut it, and bring back any cut from the seam it left</li>
+          <li>New screenshot editor layout to try: turn on Settings → Experimental → New screenshot editor. The drawing tools float under the picture, one click each, and the backdrop, frame and shadow settings are in a glass card you can put away. Drag the screenshot's edge to change its padding and the dot in its corner to round it</li>
+          <li>Both new layouts are off by default and work on the same files, so you can switch back at any time. The change applies to windows you open next</li>
+          <li>Studio: the video no longer blinks when you change a cut or turn a sound on or off</li>
+          <li>Studio: deleting a range marked with I and O now removes its words from the captions too</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.48.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="u0wKy2s97B4paZtTohewTQA2aNgVOQ9waKaAsbzqLJwG725vyJK0XorQ0sBLNxD1fx+w5Fn+fDyEKFDsDPXfDA=="
+        length="13346124"
+      />
+    </item>
+
+    <item>
       <title>Version 0.47.0</title>
       <sparkle:version>56</sparkle:version>
       <sparkle:shortVersionString>0.47.0</sparkle:shortVersionString>
