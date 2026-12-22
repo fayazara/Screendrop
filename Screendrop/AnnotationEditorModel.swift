@@ -185,7 +185,20 @@ final class AnnotationEditorModel {
         resetZoom()
         sourceURL = url
 
-        let document = ScreenshotHistoryStore.shared.loadEditDocument(for: url)
+        let document: AnnotationDocument?
+        do {
+            document = try ScreenshotHistoryStore.shared.loadEditDocument(for: url)
+            for shape in document?.shapes ?? [] {
+                if case let .image(props) = shape.kind, AnnoImageCache.image(for: props) == nil {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        } catch {
+            // Never let Done or Upload interpret an unreadable project as an intentional clear.
+            releaseEditorResources()
+            errorMessage = "Unable to open the saved edit. \(error.localizedDescription)"
+            return
+        }
         let candidateBaseURL = ScreenshotHistoryStore.baseImageURL(for: url)
         let renderSourceURL: URL
         // Background-only and crop-only edits still have a preserved base.
