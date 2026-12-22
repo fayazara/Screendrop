@@ -18,7 +18,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         _ layout: AnnotationBackgroundLayout,
         _ imageRect: CGRect,
         _ imageClipPath: CGPath
-    ) -> Void
+    ) throws -> Void
     typealias CanvasOverlay = (_ context: CGContext, _ layout: AnnotationBackgroundLayout, _ imageRect: CGRect) -> Void
 
     static func compose(
@@ -158,7 +158,7 @@ nonisolated enum AnnotationBackgroundRenderer {
                 context: foregroundContext
             )
             drawImage(displayedImage, in: screenshotRect, clippedTo: clipPath, context: foregroundContext)
-            foregroundOverlay?(foregroundContext, layout, screenshotRect, clipPath)
+            try foregroundOverlay?(foregroundContext, layout, screenshotRect, clipPath)
 
             guard let foregroundImage = foregroundContext.makeImage() else {
                 throw CocoaError(.fileWriteUnknown)
@@ -180,7 +180,7 @@ nonisolated enum AnnotationBackgroundRenderer {
                 context: context
             )
             drawImage(displayedImage, in: screenshotRect, clippedTo: clipPath, context: context)
-            foregroundOverlay?(context, layout, screenshotRect, clipPath)
+            try foregroundOverlay?(context, layout, screenshotRect, clipPath)
         }
 
         if usesSceneBlur {

@@ -47,7 +47,7 @@ enum AnnoShapeDrawing {
         in context: CGContext,
         target: Target,
         skipping skipped: Set<AnnoShapeID> = []
-    ) {
+    ) throws {
         let shapes = document.shapes.filter { !skipped.contains($0.id) }
 
         for shape in shapes where shape.isRedaction {
@@ -57,7 +57,7 @@ enum AnnoShapeDrawing {
         drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
 
         for shape in shapes where !shape.isRedaction && !shape.isHighlight {
-            drawShape(shape, document: document, in: context, target: target)
+            try drawShape(shape, document: document, in: context, target: target)
         }
     }
 
@@ -68,11 +68,12 @@ enum AnnoShapeDrawing {
         document: AnnoDocument,
         in context: CGContext,
         target: Target
-    ) {
+    ) throws {
         let elements = document.renderElements(shape.id)
         guard !elements.isEmpty else { return }
 
         context.saveGState()
+        defer { context.restoreGState() }
         context.concatenate(shape.pageTransform.cgAffineTransform.concatenating(target.transform))
         if shape.opacity < 1 { context.setAlpha(shape.opacity) }
 
@@ -103,19 +104,22 @@ enum AnnoShapeDrawing {
             case let .pointer(props):
                 drawPointer(props, in: context)
             case let .image(props):
-                drawImage(props, in: context)
+                try drawImage(props, in: context)
             case .redaction, .spotlight:
                 // Handled by their own passes, which need the screenshot underneath.
                 break
             }
         }
-        context.restoreGState()
     }
 
     // MARK: - Pasted image
 
-    private static func drawImage(_ props: ImageProps, in context: CGContext) {
-        guard let image = AnnoImageCache.image(for: props) else { return }
+    private static func drawImage(_ props: ImageProps, in context: CGContext) throws {
+        guard let image = AnnoImageCache.image(for: props) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [
+                NSLocalizedDescriptionKey: "A pasted image could not be decoded. Paste it again before exporting."
+            ])
+        }
         // Local space is y-down for the canvas and the export alike, while Core Graphics lays an
         // image out y-up, so flip it within its own rect.
         context.saveGState()

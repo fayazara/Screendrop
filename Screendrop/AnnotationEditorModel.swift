@@ -575,6 +575,11 @@ final class AnnotationEditorModel {
             w: Double(payload.pixelSize.width * fit),
             h: Double(payload.pixelSize.height * fit)
         )
+        // Metadata alone can be readable even when the pixel stream is truncated.
+        guard AnnoImageCache.image(for: props) != nil else {
+            errorMessage = "The pasted image could not be decoded."
+            return true
+        }
         selectedTool = .select
         engine.insertImage(props, centeredAt: Vec(Double(imageSize.width) / 2, Double(imageSize.height) / 2))
         return true

@@ -97,7 +97,7 @@ enum AnnotationRenderer {
                     colorSpace: colorSpace,
                     contentExtent: extent,
                     foregroundOverlay: { context, layout, imageRect, imageClipPath in
-                        drawAnnotations(
+                        try drawAnnotations(
                             shapes,
                             in: imageRect,
                             pageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
@@ -215,7 +215,7 @@ enum AnnotationRenderer {
             height: CGFloat(cgImage.height)
         )
         context.draw(cgImage, in: screenshotRect)
-        drawAnnotations(
+        try drawAnnotations(
             shapes,
             in: screenshotRect,
             pageSize: screenshotRect.size,
@@ -244,7 +244,7 @@ enum AnnotationRenderer {
         context: CGContext,
         colorSpace: CGColorSpace,
         highlightClipPath: CGPath?
-    ) {
+    ) throws {
         guard !shapes.isEmpty else { return }
 
         let document = AnnoDocument()
@@ -287,6 +287,6 @@ enum AnnotationRenderer {
         )
 
         _ = canvasSize
-        AnnoShapeDrawing.draw(document, in: context, target: target)
+        try AnnoShapeDrawing.draw(document, in: context, target: target)
     }
 }

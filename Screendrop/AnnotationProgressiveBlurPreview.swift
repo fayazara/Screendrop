@@ -267,7 +267,7 @@ nonisolated enum AnnotationScenePreviewRenderer {
                 height: (extent.height * extentScale).rounded()
             ),
             foregroundOverlay: { context, layout, imageRect, imageClipPath in
-                AnnotationRenderer.drawAnnotations(
+                try AnnotationRenderer.drawAnnotations(
                     shapes,
                     in: imageRect,
                     pageSize: pageSize,

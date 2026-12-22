@@ -20,7 +20,7 @@ nonisolated enum AnnoImageCache {
         guard let source = CGImageSourceCreateWithData(props.data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(
                   source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-              ) else { return nil }
+              ), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
         cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
         return image
     }
