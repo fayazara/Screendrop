@@ -66,7 +66,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .library: ["analyze", "ocr", "search", "text", "categories", "sort", "apple intelligence", "similar"]
         case .cloud: ["upload", "worker", "token", "cloudflare", "r2", "share", "link"]
         case .mcp: ["ai agents", "claude", "codex", "agent", "server", "model context protocol", "ai"]
-        case .experimental: ["labs", "beta", "preview", "inspector", "cards", "studio", "screenshot", "editor", "layout"]
+        case .experimental: ["labs", "beta", "new", "redesign", "preview", "inspector", "cards", "studio", "screenshot", "editor", "layout"]
         case .about: ["version", "updates", "github", "license"]
         }
     }

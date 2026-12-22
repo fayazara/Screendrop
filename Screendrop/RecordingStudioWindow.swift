@@ -2,13 +2,15 @@
 //  RecordingStudioWindow.swift
 //  Screendrop
 //
-//  The recording studio: a Screen Studio-style editor for screen recordings.
-//  The stage shows the composited live preview (background, padded rounded
-//  card, zoom-follow-pointer, draggable camera bubble) on the editor
-//  workspace; the timeline dock sits under it, and the tabbed inspector runs
-//  the full height beside both. Chrome is Liquid Glass throughout and moves
-//  with the shared spring in Motion.swift: modes such as crop arrive as
-//  floating glass bars rather than swapping the toolbar out.
+//  The recording studio: the picture, one row of glass tools, and the
+//  timeline, on a flat ground tinted from the video's own background. There
+//  is no sidebar. What you want to change you click: the background, the
+//  window's edge, a zoom's frame are all worked on the picture itself, and
+//  the row under it holds the controls of whatever is in hand.
+//
+//  Liquid Glass is the layer of controls and nothing else: the toolbar, the
+//  tool row, the settings panel and the crop bar float; the picture and the
+//  timeline are content and stay plain. No surface has a gradient.
 //
 
 import AppKit
@@ -21,11 +23,18 @@ struct RecordingStudioWindow: View {
     @Binding var url: URL?
 
     @State private var model: RecordingStudioModel?
+    /// Settled as the window opens: its toolbar and title bar are set up
+    /// for one layout or the other.
+    @State private var usesNewLayout = ScreendropPreferences.usesNewStudio
 
     var body: some View {
         Group {
             if let model {
-                RecordingStudioContent(model: model)
+                if usesNewLayout {
+                    RecordingStudioContent(model: model)
+                } else {
+                    ClassicRecordingStudioContent(model: model)
+                }
             } else {
                 ProgressView()
                     .frame(minWidth: 900, minHeight: 600)
@@ -59,7 +68,9 @@ struct RecordingStudioWindow: View {
 
 private struct RecordingStudioContent: View {
     @Bindable var model: RecordingStudioModel
-    @State private var isInspectorPresented = true
+    @State var workspace = StudioWorkspace()
+    /// The average colour of the video's background.
+    @State private var tint: NSColor?
     @State private var closeGuard = EditorCloseGuard()
     @AppStorage(StudioScriptPaneMetrics.openKey) private var isScriptOpen = false
     /// The remembered open state only brings the pane back for a recording
@@ -78,32 +89,50 @@ private struct RecordingStudioContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HStack(spacing: 0) {
-                    StudioScriptPaneReveal(progress: showsScript ? 1 : 0) {
+                    StudioScriptPaneReveal(progress: showsScript ? 1 : 0, margin: StudioScriptPaneMetrics.margin) {
                         StudioScriptPane(model: model) {
                             withAnimation(.panelIfAllowed) { isScriptOpen = false }
                         }
                         .frame(width: StudioScriptPaneMetrics.width)
-                        .overlay(alignment: .trailing) {
-                            Rectangle()
-                                .fill(Palette.hairline)
-                                .frame(width: 1)
-                        }
+                        // A plain sheet like the timeline's tracks: it is
+                        // content, and the window's tint shows through it.
+                        .background(Color.primary.opacity(0.035))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.leading, StudioScriptPaneMetrics.margin)
+                        .padding(.bottom, StudioScriptPaneMetrics.margin)
                     }
                     stage
                 }
                 .motion(.panel, value: showsScript)
+                .onChange(of: model.focusedItem) { _, item in workspace.itemChanged(to: item) }
                 .onChange(of: showsScript) { _, shown in
                     if shown { keepsScriptOpen = true }
                 }
-                StudioTimelineDock(model: model)
+                StudioTimelineDock(model: model, workspace: workspace)
             }
         }
-        .frame(minWidth: 980, minHeight: 720)
-        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
-        .inspector(isPresented: $isInspectorPresented) {
-            StudioInspector(model: model)
+        .frame(minWidth: 980, minHeight: 680)
+        // The ground runs under the toolbar, so its buttons float on the
+        // same surface as the row and there is no bar across the top.
+        .background { ground.ignoresSafeArea() }
+        .containerBackground(ground, for: .window)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .task(id: model.style.background) {
+            let next = await StudioGround.tint(of: model.style.background)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.35)) { tint = next }
         }
         .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!model.canUndo)
+                    .help("Undo (⌘Z)")
+                Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!model.canRedo)
+                    .help("Redo (⇧⌘Z)")
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if hasScript {
                     Button {
@@ -137,16 +166,18 @@ private struct RecordingStudioContent: View {
                 if model.isProject {
                     saveButton
                 }
-
-                Button {
-                    withAnimation(.panelIfAllowed) {
-                        isInspectorPresented.toggle()
-                    }
-                } label: {
-                    Image(systemName: "sidebar.right")
-                }
-                .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
             }
+
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+
+            // The two ways out carry their own glass, which fills as a job
+            // runs, so the toolbar's is left off.
+            ToolbarItem(placement: .primaryAction) {
+                StudioActionFooter(model: model, isInToolbar: true)
+                    // In line with the row under the picture.
+                    .padding(.trailing, 8)
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
         .navigationTitle(windowTitle)
         .navigationSubtitle(windowSubtitle)
@@ -155,6 +186,9 @@ private struct RecordingStudioContent: View {
                 closeGuard.detach()
                 return
             }
+            // The hidden toolbar background alone still lets AppKit lay its
+            // own grey band across the top while nothing under it scrolls.
+            window.titlebarAppearsTransparent = true
             configureCloseGuard()
             closeGuard.attach(to: window)
             closeGuard.refreshDocumentEdited()
@@ -164,7 +198,9 @@ private struct RecordingStudioContent: View {
         }
         .onDeleteCommand {
             withAnimation(.morphIfAllowed) {
-                if let textID = model.selectedTextID {
+                if model.rangeSelection != nil {
+                    model.deleteRange()
+                } else if let textID = model.selectedTextID {
                     model.removeText(id: textID)
                 } else if let imageID = model.selectedImageID {
                     model.removeImage(id: imageID)
@@ -190,46 +226,64 @@ private struct RecordingStudioContent: View {
         }
     }
 
-    /// The workspace with the canvas, plus the floating glass that belongs
-    /// to it: the crop bar while cropping, and the Share/Export actions while
-    /// the inspector that normally holds them is hidden. Either one reserves
-    /// a strip under the canvas so it never covers the picture.
+    private var ground: Color { StudioGround.color(for: tint) }
+
+    /// The picture, with the glass that belongs to it: the settings panel,
+    /// and the crop bar while cropping. The picture moves aside for the
+    /// panel only as far as it has to.
     private var stage: some View {
-        StudioCanvas(model: model, bottomReserve: floatsChrome ? 72 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(AnnotationEditorWorkspaceBackground(fill: InspectorControlPalette.groupedBackground))
-            .overlay(alignment: .bottom) {
-                if model.isCroppingVideo {
-                    GlassCropBar(
-                        aspect: model.videoCropAspect,
-                        onAspectChange: { aspect in
-                            withAnimation(.canvasMoveIfAllowed) { model.setVideoCropAspect(aspect) }
-                        },
-                        onReset: {
-                            withAnimation(.canvasMoveIfAllowed) { model.resetVideoCrop() }
-                        },
-                        onCancel: {
-                            withAnimation(.canvasMoveIfAllowed) { model.cancelVideoCrop() }
-                        },
-                        onApply: {
-                            withAnimation(.canvasMoveIfAllowed) { model.applyVideoCrop() }
-                        },
-                        resetHelp: "Reset the selection to the whole video"
-                    )
-                    .padding(.bottom, 18)
-                    .transition(.rise)
+        GeometryReader { proxy in
+            StudioStageReserve(reserve: showsPanel ? StudioInspectorMetrics.width + StudioInspectorMetrics.margin : 0) { reserve in
+                StudioCanvas(
+                    model: model,
+                    workspace: workspace,
+                    trailingReserve: reserve,
+                    bottomReserve: model.isCroppingVideo ? 60 : 0
+                )
+            }
+            .overlay(alignment: .topTrailing) {
+                if showsPanel {
+                    StudioInspector(
+                        model: model,
+                        focus: workspace.focus(for: model),
+                        maxHeight: proxy.size.height - StudioInspectorMetrics.margin
+                    ) {
+                        workspace.closePanel(in: model)
+                    }
+                    .padding(.trailing, StudioInspectorMetrics.margin)
+                    .transition(.blurPop)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                if !isInspectorPresented, !model.isCroppingVideo {
-                    StudioActionFooter(model: model, showsStatus: false)
-                        .frame(width: 300)
-                        .padding(.trailing, 6)
-                        .transition(.rise)
-                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if model.isCroppingVideo {
+                GlassCropBar(
+                    aspect: model.videoCropAspect,
+                    onAspectChange: { aspect in
+                        withAnimation(.canvasMoveIfAllowed) { model.setVideoCropAspect(aspect) }
+                    },
+                    onReset: {
+                        withAnimation(.canvasMoveIfAllowed) { model.resetVideoCrop() }
+                    },
+                    onCancel: {
+                        withAnimation(.canvasMoveIfAllowed) { model.cancelVideoCrop() }
+                    },
+                    onApply: {
+                        withAnimation(.canvasMoveIfAllowed) { model.applyVideoCrop() }
+                    },
+                    resetHelp: "Reset the selection to the whole video"
+                )
+                .padding(.bottom, 14)
+                .transition(.rise)
             }
-            .motion(.canvasMove, value: model.isCroppingVideo)
-            .motion(.panel, value: isInspectorPresented)
+        }
+        .motion(.canvasMove, value: model.isCroppingVideo)
+        .motion(.panel, value: showsPanel)
+    }
+
+    private var showsPanel: Bool {
+        model.isLoaded && workspace.showsPanel && !model.isCroppingVideo
     }
 
     /// A recording with narration to transcribe, or a transcript already.
@@ -239,10 +293,6 @@ private struct RecordingStudioContent: View {
 
     private var showsScript: Bool {
         isScriptOpen && hasScript && (model.hasSubtitles || keepsScriptOpen)
-    }
-
-    private var floatsChrome: Bool {
-        model.isCroppingVideo || !isInspectorPresented
     }
 
     /// Save stays a toolbar button rather than a menu command: Studio is
@@ -322,8 +372,26 @@ private struct RecordingStudioContent: View {
 
 // MARK: - Canvas
 
+/// Lays the stage out afresh on every frame as the panel's room opens. The
+/// picture's player is an AppKit layer, which would otherwise jump to its
+/// final place while the canvas around it is still on its way.
+private struct StudioStageReserve<Content: View>: View, Animatable {
+    var reserve: CGFloat
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var animatableData: CGFloat {
+        get { reserve }
+        set { reserve = newValue }
+    }
+
+    var body: some View { content(reserve) }
+}
+
 private struct StudioCanvas: View {
     @Bindable var model: RecordingStudioModel
+    let workspace: StudioWorkspace
+    /// Width taken by the panel at the trailing edge.
+    var trailingReserve: CGFloat = 0
     /// Height kept clear under the canvas for floating stage chrome.
     var bottomReserve: CGFloat = 0
 
@@ -340,8 +408,8 @@ private struct StudioCanvas: View {
     var body: some View {
         GeometryReader { proxy in
             let available = CGSize(
-                width: max(proxy.size.width - 68, 100),
-                height: max(proxy.size.height - 56 - bottomReserve, 100)
+                width: max(proxy.size.width - 48 - trailingReserve, 100),
+                height: max(proxy.size.height - 30 - bottomReserve, 100)
             )
             let canvasSize = Self.aspectFit(model.previewCanvasSize, into: available)
             let cropEditingLayout = RecordingStudioLayout.make(
@@ -358,13 +426,21 @@ private struct StudioCanvas: View {
                     canvasSize: canvasSize,
                     isEditingVideoCrop: model.isCroppingVideo
                 )
-                // Clicking the picture plays or pauses, like a player.
-                // The camera bubble and zoom target keep their own drags.
+                // A click takes up what it lands on: the window, or the
+                // backdrop behind it. While playing it pauses, and a
+                // double click plays. The camera bubble and the zoom frame
+                // keep their own drags.
                 .contentShape(Rectangle())
                 .gesture(
-                    TapGesture().onEnded(togglePlayback),
+                    SpatialTapGesture().onEnded { tap in
+                        clicked(at: tap.location, canvasSize: canvasSize)
+                    },
                     including: model.isCroppingVideo ? .subviews : .all
                 )
+
+                if showsFrameHandles {
+                    StudioFrameHandles(model: model, canvasSize: canvasSize)
+                }
 
                 if model.isCroppingVideo {
                     VideoCropOverlay(
@@ -420,8 +496,34 @@ private struct StudioCanvas: View {
                     .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.06), radius: 3, y: 1)
             }
             .motion(.morphQuick, value: skimTime == nil)
-            .position(x: proxy.size.width / 2, y: (proxy.size.height - bottomReserve) / 2)
+            .position(
+                // Centred until the panel needs the room.
+                x: min(proxy.size.width / 2, proxy.size.width - trailingReserve - 24 - canvasSize.width / 2),
+                y: (proxy.size.height - bottomReserve) / 2
+            )
         }
+    }
+
+    /// The window can be reshaped on the picture while the Frame tool is in
+    /// hand and it's standing still in the frame.
+    private var showsFrameHandles: Bool {
+        guard model.isLoaded, !model.isPlaying, !model.isCroppingVideo, skimTime == nil,
+              workspace.focus(for: model) == .tool(.frame) else { return false }
+        let kind = model.cameraLayoutTimeline.state(at: model.currentTime).settledLayout?.kind
+        return !model.showsCameraLayer || kind == .screen || kind == .pictureInPicture || kind == .cutout
+    }
+
+    private func clicked(at point: CGPoint, canvasSize: CGSize) {
+        guard model.isLoaded else { return }
+        // Read off the click itself: a second gesture for double clicks
+        // would race this one over whether the video is playing.
+        if model.isPlaying || (NSApp.currentEvent?.clickCount ?? 1) == 2 {
+            togglePlayback()
+            return
+        }
+        let card = RecordingStudioLayout.studioCanvas(for: model, size: canvasSize).cardRect
+        let tool: StudioTool = card.contains(point) ? .frame : .backdrop
+        workspace.pick(tool, in: model)
     }
 
     /// The hovered timeline moment while the preview skims away from the
@@ -461,7 +563,7 @@ private struct StudioCanvas: View {
 }
 
 /// Small dark capsule for transient canvas status.
-private struct StudioCanvasBadge: View {
+struct StudioCanvasBadge: View {
     let text: String
 
     var body: some View {
@@ -476,7 +578,7 @@ private struct StudioCanvasBadge: View {
 
 /// The paused-preview time while skimming the timeline, on clear glass so
 /// the frame underneath stays readable.
-private struct StudioSkimBadge: View {
+struct StudioSkimBadge: View {
     let time: TimeInterval
 
     var body: some View {
@@ -493,7 +595,7 @@ private struct StudioSkimBadge: View {
     }
 }
 
-private struct StudioPlaybackFlashView: View {
+struct StudioPlaybackFlashView: View {
     let systemImage: String
 
     var body: some View {
@@ -513,10 +615,13 @@ private struct StudioPlaybackFlashView: View {
 /// same way the exporter resolves them. An edit made while paused (picking a
 /// layout, adding a cue) morphs from what was on screen into the new frame
 /// instead of jumping.
-private struct StudioCanvasComposition: View {
+struct StudioCanvasComposition: View {
     @Bindable var model: RecordingStudioModel
     let canvasSize: CGSize
     let isEditingVideoCrop: Bool
+    /// The classic layout only aims a zoom on the picture; its size is set
+    /// in the sidebar.
+    var usesClassicZoomTarget = false
 
     private struct LayoutMorph: Equatable {
         let id = UUID()
@@ -548,13 +653,14 @@ private struct StudioCanvasComposition: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var baseLayout: RecordingStudioLayout {
-        RecordingStudioLayout.make(
+        guard isEditingVideoCrop else { return .studioCanvas(for: model, size: canvasSize) }
+        return RecordingStudioLayout.make(
             canvasSize: canvasSize,
             style: model.style,
             usesUniformPadding: model.exportAspect == .original,
-            contentAspect: isEditingVideoCrop ? model.sourceVideoAspect : model.previewContentAspect,
-            contentMode: isEditingVideoCrop ? .fit : model.previewContentMode,
-            contentCropRect: isEditingVideoCrop ? CropGeometry.unit : model.videoCropRect
+            contentAspect: model.sourceVideoAspect,
+            contentMode: .fit,
+            contentCropRect: CropGeometry.unit
         )
     }
 
@@ -678,12 +784,15 @@ private struct StudioCanvasComposition: View {
                 }
 
                 if let zoomTarget, layout.screenOpacity > 0.5 {
-                    StudioZoomTargetOverlay(
-                        model: model,
-                        cue: zoomTarget,
-                        layout: layout,
-                        canvasSize: canvasSize
-                    )
+                    if usesClassicZoomTarget {
+                        ClassicStudioZoomTargetOverlay(
+                            model: model, cue: zoomTarget, layout: layout, canvasSize: canvasSize
+                        )
+                    } else {
+                        StudioZoomTargetOverlay(
+                            model: model, cue: zoomTarget, layout: layout, canvasSize: canvasSize
+                        )
+                    }
                 }
 
                 // Regions and texts can be picked and arranged while paused;
@@ -883,116 +992,11 @@ private struct StudioCanvasComposition: View {
     }
 }
 
-/// Where the selected zoom will look, drawn over the unzoomed frame with
-/// everything outside it dimmed. Fixed zooms can be dragged to re-aim them;
-/// pointer and smart zooms follow the pointer, so their target is shown at
-/// the pointer's position under the playhead and can't be moved.
-private struct StudioZoomTargetOverlay: View {
-    @Bindable var model: RecordingStudioModel
-    let cue: ZoomCue
-    let layout: RecordingStudioLayout
-    let canvasSize: CGSize
-
-    @State private var dragStartPoint: CGPoint?
-    @State private var isHovering = false
-
-    private var isMovable: Bool {
-        cue.anchorMode == .pinnedAnchor
-    }
-
-    private var target: CGPoint {
-        if isMovable { return cue.pinnedPoint }
-        return model.pointerLocation(at: model.displayTime) ?? CGPoint(x: 0.5, y: 0.5)
-    }
-
-    var body: some View {
-        let card = layout.cardRect
-        let content = layout.contentFillSize
-        let magnification = max(CGFloat(cue.zoom), 1)
-        let size = CGSize(width: card.width / magnification, height: card.height / magnification)
-        let center = CGPoint(
-            x: card.midX + content.width * (target.x - 0.5),
-            y: card.midY + content.height * (target.y - 0.5)
-        )
-        let rect = CGRect(
-            x: min(max(center.x - size.width / 2, card.minX), card.maxX - size.width),
-            y: min(max(center.y - size.height / 2, card.minY), card.maxY - size.height),
-            width: size.width,
-            height: size.height
-        )
-        let isActive = isHovering || dragStartPoint != nil
-
-        ZStack(alignment: .topLeading) {
-            Path { path in
-                path.addRoundedRect(
-                    in: card,
-                    cornerSize: CGSize(width: layout.cardCornerRadius, height: layout.cardCornerRadius),
-                    style: .continuous
-                )
-                path.addRect(rect)
-            }
-            .fill(Color.black.opacity(0.38), style: FillStyle(eoFill: true))
-            .allowsHitTesting(false)
-
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(
-                    Color.white.opacity(isActive ? 1 : 0.9),
-                    style: StrokeStyle(lineWidth: isActive ? 2.5 : 2, dash: isMovable ? [] : [6, 4])
-                )
-                .background(Color.white.opacity(0.001))
-                .shadow(color: .black.opacity(0.35), radius: 2)
-                .overlay(alignment: .topLeading) {
-                    StudioCanvasBadge(
-                        text: isMovable
-                            ? InspectorValueFormat.magnification(fractionDigits: 1).displayString(for: magnification)
-                            : "Follows pointer"
-                    )
-                    .padding(6)
-                    .allowsHitTesting(false)
-                }
-                .frame(width: rect.width, height: rect.height)
-                .contentShape(Rectangle())
-                .onHover { isHovering = $0 && isMovable }
-                .pointerStyle(isMovable ? (dragStartPoint == nil ? PointerStyle.grabIdle : .grabActive) : nil)
-                .onTapGesture {}
-                .gesture(moveGesture(contentSize: content), including: isMovable ? .all : .none)
-                .help(isMovable ? "Drag to aim this zoom" : "Switch Camera Focus to Fixed to aim this zoom by hand")
-                .offset(x: rect.minX, y: rect.minY)
-        }
-        .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
-    }
-
-    private func moveGesture(contentSize: CGSize) -> some Gesture {
-        // Global coordinates: the target moves under the pointer, so local
-        // translations would chase their own updates.
-        DragGesture(coordinateSpace: .global)
-            .onChanged { value in
-                if dragStartPoint == nil {
-                    dragStartPoint = cue.pinnedPoint
-                    model.beginZoomCueEdit()
-                }
-                guard let start = dragStartPoint,
-                      contentSize.width > 0,
-                      contentSize.height > 0 else { return }
-                var updated = cue
-                updated.pinnedPoint = CGPoint(
-                    x: min(max(start.x + value.translation.width / contentSize.width, 0), 1),
-                    y: min(max(start.y + value.translation.height / contentSize.height, 0), 1)
-                )
-                model.updateZoomCue(updated)
-            }
-            .onEnded { _ in
-                dragStartPoint = nil
-                model.endZoomCueEdit(actionName: "Aim Zoom")
-            }
-    }
-}
-
 /// Studio's crop: the screenshot editor's box and interaction over the
 /// uncropped video. One drag covers the canvas and the model hit-tests the
 /// press, so a corner, an edge, the inside and the outside each do what they
 /// do in the editor.
-private struct VideoCropOverlay: View {
+struct VideoCropOverlay: View {
     static let coordinateSpaceName = "VideoCropSpace"
 
     @Bindable var model: RecordingStudioModel
@@ -1605,8 +1609,10 @@ struct StudioBackgroundView: View {
 /// render time: the preview's player is an AppKit layer, which SwiftUI would
 /// otherwise move straight to its final frame while the canvas around it is
 /// still on its way, leaving a dark band beside the video for a moment.
-private struct StudioScriptPaneReveal<Pane: View>: View, Animatable {
+struct StudioScriptPaneReveal<Pane: View>: View, Animatable {
     var progress: CGFloat
+    /// Room between the window's edge and the pane.
+    var margin: CGFloat = 0
     @ViewBuilder let pane: () -> Pane
 
     var animatableData: CGFloat {
@@ -1617,7 +1623,7 @@ private struct StudioScriptPaneReveal<Pane: View>: View, Animatable {
     var body: some View {
         if progress > 0.001 {
             pane()
-                .frame(width: StudioScriptPaneMetrics.width * progress, alignment: .trailing)
+                .frame(width: (StudioScriptPaneMetrics.width + margin) * progress, alignment: .trailing)
                 .clipped()
         }
     }

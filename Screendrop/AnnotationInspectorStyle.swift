@@ -135,11 +135,13 @@ extension Font {
 /// menus, steppers and pickers share one silhouette.
 private struct InspectorFieldChrome: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inspectorUsesPills) private var usesPills
     var height: CGFloat?
     var cornerRadius: CGFloat
 
     func body(content: Content) -> some View {
-        content
+        let cornerRadius = usesPills ? InspectorMetrics.controlHeight / 2 : cornerRadius
+        return content
             .frame(height: height)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -168,6 +170,9 @@ extension EnvironmentValues {
     @Entry var inspectorUsesListHeaders = false
     /// Sections draw as cards, and rows as full-width fields.
     @Entry var inspectorUsesCards = false
+    /// Fields and segments draw as pills. For Studio's glass tool row, where
+    /// they sit among round buttons inside a capsule.
+    @Entry var inspectorUsesPills = false
 }
 
 private struct InspectorCardSurface: ViewModifier {
@@ -855,17 +860,22 @@ struct InspectorSegmented<Option: Hashable, Label: View>: View {
 
     @State private var hoveredOption: Option?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inspectorUsesPills) private var usesPills
+
+    private var radius: CGFloat {
+        usesPills ? height / 2 : min(InspectorMetrics.fieldRadius, height / 2)
+    }
 
     private static var inset: CGFloat { 3 }
 
     private var trackShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: min(InspectorMetrics.fieldRadius, height / 2), style: .continuous)
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
     /// Nested inside the track: its radius less the inset, never equal.
     private var segmentShape: RoundedRectangle {
         RoundedRectangle(
-            cornerRadius: max(0, min(InspectorMetrics.fieldRadius, height / 2) - Self.inset),
+            cornerRadius: max(0, radius - Self.inset),
             style: .continuous
         )
     }

@@ -21,6 +21,8 @@ import SwiftUI
 enum StudioScriptPaneMetrics {
     static let openKey = "StudioScriptPaneOpen"
     static let width: CGFloat = 340
+    /// Around the pane, where it stands off the window's edge and the row.
+    static let margin: CGFloat = 12
 }
 
 struct StudioScriptPane: View {
@@ -55,7 +57,6 @@ struct StudioScriptPane: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(InspectorControlPalette.groupedBackground)
         .background {
             // ⌘F lands in the search field while the pane is open.
             Button("Find") { focus = .search }

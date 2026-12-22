@@ -101,6 +101,9 @@ struct StudioBlockEdit<Item: Identifiable> where Item.ID == UUID {
     /// Points the pointer has travelled up (negative) or down since the
     /// press, for tracks whose blocks can change row.
     var verticalTranslation: CGFloat = 0
+    /// Points the pointer has travelled sideways, before the neighbours
+    /// stopped the block.
+    var horizontalTranslation: CGFloat = 0
 }
 
 /// What a drag across empty track does.
@@ -485,6 +488,12 @@ where Item.ID == UUID {
     let overlap: StudioLaneOverlap
     let empty: StudioLaneEmptyBehavior
     var onScrubbing: ((Bool) -> Void)?
+    /// The selection's yellow frame, and the grip on a hovered end. Off for
+    /// a track whose blocks aren't boxes and mark their own selection.
+    var drawsFrame = true
+    /// A click on empty track, at the time it landed. Not called when the
+    /// click let go of something that was selected.
+    var onEmptyClick: ((TimeInterval) -> Void)?
     let actions: StudioBlockLaneActions<Item>
     @ViewBuilder let decoration: () -> Decoration
     @ViewBuilder let content: (StudioLaneBlock<Item>, StudioBlockState) -> Content
@@ -512,6 +521,8 @@ where Item.ID == UUID {
     @State private var hover: StudioBlockTarget = .empty
     /// The pressed block's folded handles, held until the release.
     @State private var pressTuck: (id: UUID, tuck: StudioHandleTuck)?
+    /// The press on empty track found something selected and let go of it.
+    @State private var pressDeselected = false
     /// True while the pointer is down on the track. Unlike `press`, it lets
     /// go by itself when the system cancels the drag (a context menu
     /// opening, say) and the drag never ends.
@@ -550,7 +561,7 @@ where Item.ID == UUID {
                 }
             }
 
-            if let selected, let frame = frames[selected.id] {
+            if drawsFrame, let selected, let frame = frames[selected.id] {
                 let tuck = tuck(for: selected.id, frames: frames)
                 StudioSelectionFrame(blockWidth: frame.width, blockHeight: blockHeight, tuck: tuck)
                     .offset(
@@ -598,7 +609,7 @@ where Item.ID == UUID {
             .frame(width: frame.width, height: blockHeight, alignment: .leading)
             .overlay {
                 // An unselected block shows which end the pointer would trim.
-                if !isSelected, case .edge(block.id, let edge) = activeTarget {
+                if drawsFrame, !isSelected, case .edge(block.id, let edge) = activeTarget {
                     StudioBlockGrip()
                         .frame(maxWidth: .infinity, alignment: edge == .leading ? .leading : .trailing)
                         .padding(.horizontal, 3)
@@ -689,6 +700,7 @@ where Item.ID == UUID {
 
         // Empty track lets go of the selection, like clicking empty canvas,
         // and scrubs.
+        pressDeselected = model.focusedItem != nil || model.rangeSelection != nil
         model.clearTimelineSelection()
         let time = scale.time(forX: x)
         model.seek(to: time)
@@ -752,7 +764,13 @@ where Item.ID == UUID {
                 delta = min(delta, room.upperBound - block.editorEnd)
             }
         }
-        actions.edit(StudioBlockEdit(base: block, kind: kind, delta: delta, verticalTranslation: vertical))
+        actions.edit(StudioBlockEdit(
+            base: block,
+            kind: kind,
+            delta: delta,
+            verticalTranslation: vertical,
+            horizontalTranslation: translation
+        ))
     }
 
     /// The gap a block sits in: from the end of the block before it to the
@@ -775,7 +793,10 @@ where Item.ID == UUID {
             if commitsDraft, let draft, case .create(_, _, let commit) = empty {
                 commit(draft)
             }
-        case .empty, .scrubbing:
+        case .empty(let startTime):
+            onScrubbing?(false)
+            if commitsDraft, !pressDeselected { onEmptyClick?(startTime) }
+        case .scrubbing:
             onScrubbing?(false)
         case .block, nil:
             break
@@ -879,8 +900,8 @@ struct StudioBlockStyle {
     }
 }
 
-/// A block's body: its fill, a faint light along the top and a hairline
-/// rim, so neighbouring blocks and the track behind them stay apart.
+/// A block's body: one flat fill and a hairline rim, so neighbouring blocks
+/// and the track behind them stay apart.
 struct StudioBlockSurface<Fill: ShapeStyle>: View {
     let fill: Fill
     @Environment(\.studioBlockCornerRadius) private var cornerRadius
@@ -888,13 +909,6 @@ struct StudioBlockSurface<Fill: ShapeStyle>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape.fill(fill)
-            .overlay {
-                shape.fill(LinearGradient(
-                    colors: [.white.opacity(0.14), .white.opacity(0)],
-                    startPoint: .top,
-                    endPoint: .center
-                ))
-            }
             .overlay {
                 shape.strokeBorder(Color.black.opacity(0.16), lineWidth: 0.5)
             }

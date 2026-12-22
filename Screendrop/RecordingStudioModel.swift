@@ -139,6 +139,8 @@ final class RecordingStudioModel {
             memo.removableFillerWordCount = nil
             memo.trimmableSilenceCount = nil
             memo.transcriptSuggestions = nil
+            memo.transcriptPauseSpans = nil
+            memo.cutSeams = nil
         }
     }
     private(set) var duration: TimeInterval = 0
@@ -331,13 +333,17 @@ final class RecordingStudioModel {
             memo.removableFillerWordCount = nil
             memo.trimmableSilenceCount = nil
             memo.transcriptSuggestions = nil
+            memo.transcriptPauseSpans = nil
             memo.transcriptWordSpans = nil
         }
     }
     /// Suggestions skipped in the Script pane, by id. Kept for the session:
     /// a fresh transcription starts the review over.
     private(set) var dismissedSuggestionIDs: Set<String> = [] {
-        didSet { memo.transcriptSuggestions = nil }
+        didSet {
+            memo.transcriptSuggestions = nil
+            memo.transcriptPauseSpans = nil
+        }
     }
     /// Word-timing lookup for karaoke captions; rebuilt with the cues.
     private(set) var karaokeTimeline = KaraokeTimeline.empty
@@ -397,6 +403,9 @@ final class RecordingStudioModel {
     /// A stretch of the edited video marked with I and O, for deleting
     /// the stretch in one go.
     var rangeSelection: ClosedRange<TimeInterval>?
+    /// The classic layout keeps marks set with I and O until they are
+    /// cleared; the new one treats a range as a selection like any other.
+    @ObservationIgnored var keepsRangeThroughSelection = false
     /// Moments flagged with M, on the source clock so they follow the
     /// footage through cuts.
     private(set) var markers: [RecordingMarker] = [] {
@@ -463,9 +472,9 @@ final class RecordingStudioModel {
         }
     }
     /// The clip and the subtitle under the playhead. Stored, and assigned
-    /// only when the playhead crosses into another one, so the inspector
-    /// and the tool row that show them are not redrawn on every 20 ms
-    /// playback tick the way a read of `currentTime` would redraw them.
+    /// only when the playhead crosses into another one, so the views that
+    /// show them are not redrawn on every 20 ms playback tick the way a read
+    /// of `currentTime` would redraw them.
     private(set) var playheadClipID: UUID?
     private(set) var activeSubtitleCueID: UUID?
     /// Live scrub-preview time while the pointer hovers the trim strip
@@ -675,6 +684,8 @@ final class RecordingStudioModel {
         var trimmableSilenceCount: Int?
         var transcriptSuggestions: [TranscriptSuggestion]?
         var transcriptWordSpans: [TranscriptWordSpan]?
+        var transcriptPauseSpans: [ClosedRange<TimeInterval>]?
+        var cutSeams: [RecordingCutSeam]?
         var zoomTimelineBlocks: [RecordingZoomTimelineBlock]?
         var cameraLayoutTimelineBlocks: [RecordingCameraLayoutTimelineBlock]?
     }
@@ -1182,12 +1193,68 @@ final class RecordingStudioModel {
             return
         }
         rangeSelection = nil
+        // Captions lose the words that go with the picture, in the same
+        // undo step, as they do when a cut is made in the Script.
+        let updatedCues = Self.rebuildingCueTexts(
+            subtitleCues,
+            words: transcriptWords,
+            cutRanges: RecordingClipTimeline.mergedRanges(clipTimeline.sourceRanges(inEditorRange: range)),
+            surviving: next
+        )
+        if updatedCues != subtitleCues {
+            applySubtitleCues(updatedCues, actionName: "Cut")
+        }
         applyClipTimeline(
             next,
             selectedID: nil,
             selectsClip: false,
             playheadTime: range.lowerBound,
-            actionName: "Delete Range"
+            actionName: "Cut"
+        )
+    }
+
+    /// Picks a stretch of the edited video as the one thing selected, for
+    /// the timeline's Cut button.
+    func selectRange(_ range: ClosedRange<TimeInterval>) {
+        clearTimelineSelection()
+        let lower = min(max(range.lowerBound, 0), duration)
+        let upper = min(max(range.upperBound, lower), duration)
+        guard upper - lower >= RecordingClipSegment.minimumDuration else { return }
+        rangeSelection = lower...upper
+    }
+
+    // MARK: Seams
+
+    /// Where footage has been cut out, so each cut can be undone on its own.
+    var cutSeams: [RecordingCutSeam] {
+        let timeline = clipTimeline
+        let duration = sourceDuration
+        if let cached = memo.cutSeams { return cached }
+        let seams = timeline.cutSeams(sourceDuration: duration)
+        memo.cutSeams = seams
+        return seams
+    }
+
+    /// Puts the footage a seam stands for back where it was cut from.
+    func restoreSeam(_ seam: RecordingCutSeam) {
+        let next = clipTimeline.restoringSourceRange(seam.source).normalized(to: sourceDuration)
+        guard next != clipTimeline else { return }
+        rangeSelection = nil
+        let updatedCues = Self.rebuildingCueTexts(
+            subtitleCues,
+            words: transcriptWords,
+            cutRanges: [seam.source],
+            surviving: next
+        )
+        if updatedCues != subtitleCues {
+            applySubtitleCues(updatedCues, actionName: "Bring Back Cut")
+        }
+        applyClipTimeline(
+            next,
+            selectedID: nil,
+            selectsClip: false,
+            playheadTime: seam.editorTime,
+            actionName: "Bring Back Cut"
         )
     }
 
@@ -1385,6 +1452,7 @@ final class RecordingStudioModel {
     /// Lets go of whatever is selected on the timeline, like clicking
     /// empty canvas.
     func clearTimelineSelection() {
+        if !keepsRangeThroughSelection { rangeSelection = nil }
         selectedAudioClipIDs = []
         selectedCueID = nil
         selectedClipID = nil
@@ -4118,6 +4186,30 @@ final class RecordingStudioModel {
         }
         memo.transcriptWordSpans = spans
         return spans
+    }
+
+    /// Long pauses still in the edit, where they play: what a click on the
+    /// timeline's pause marks selects.
+    var transcriptPauseSpans: [ClosedRange<TimeInterval>] {
+        let suggestions = transcriptSuggestions
+        let timeline = clipTimeline
+        if let cached = memo.transcriptPauseSpans { return cached }
+        let spans = suggestions.filter { $0.kind == .pause }.compactMap { pause -> ClosedRange<TimeInterval>? in
+            guard let span = timeline.editorSpan(overlapping: pause.cut.lowerBound, sourceEnd: pause.cut.upperBound),
+                  span.upperBound - span.lowerBound > 0.2 else { return nil }
+            return span.lowerBound...span.upperBound
+        }
+        memo.transcriptPauseSpans = spans
+        return spans
+    }
+
+    /// The edited stretch that takes these words out cleanly, biting into
+    /// the silence around them rather than the words beside them.
+    func editorRange(forWordsAt words: ClosedRange<Int>) -> ClosedRange<TimeInterval>? {
+        guard let cut = TranscriptEditPlanner.cutRange(
+            forWordsAt: words, in: transcriptWords, sourceDuration: sourceDuration
+        ), let span = clipTimeline.editorSpan(overlapping: cut.lowerBound, sourceEnd: cut.upperBound) else { return nil }
+        return span.lowerBound...span.upperBound
     }
 
     /// The shared transcript-cut path: removes source ranges from the clip

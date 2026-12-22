@@ -30,6 +30,9 @@ enum ScreendropPreferences {
     /// as cards instead of the plain list. The key keeps its first name so
     /// the choice already made carries over.
     static let studioCardInspectorKey = "studioCardInspector"
+    /// Studio without a sidebar: one glass row of tools under the picture.
+    /// Off until it has been tried out; read as a window opens.
+    static let usesNewStudioKey = "labs.newStudio"
     static let includeAppWindowsInCapturesKey = "includeAppWindowsInCaptures"
     static let captureWindowShadowKey = "captureWindowShadow"
     static let captureDelaySecondsKey = "captureDelaySeconds"
@@ -295,6 +298,10 @@ enum ScreendropPreferences {
             return true
         }
         return UserDefaults.standard.bool(forKey: revealExportInFinderKey)
+    }
+
+    static var usesNewStudio: Bool {
+        UserDefaults.standard.bool(forKey: usesNewStudioKey)
     }
 
     static var agentServerEnabled: Bool {

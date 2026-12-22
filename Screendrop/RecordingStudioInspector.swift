@@ -2,12 +2,11 @@
 //  RecordingStudioInspector.swift
 //  Screendrop
 //
-//  The Studio inspector is one short list: saved styles, the canvas shape,
-//  the frame around the video, each feature as a section whose switch
-//  folds its few controls away, and the sound. Something selected on the
-//  timeline gets a page of its own, with a back link to the list; the
-//  transcript has the Script pane beside the preview. Pages swap in place
-//  with no transition. Export and Share stay pinned below.
+//  Every setting of one tool, or of the one thing picked on the timeline or
+//  the picture, in a glass panel floating over the stage. The tool row holds
+//  the controls used most; this opens from it for the rest, and by itself
+//  for things whose settings don't fit a row, such as text. It is only as
+//  tall as what it holds.
 //
 
 import AppKit
@@ -15,254 +14,168 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-private extension ZoomAnchorMode {
-    var inspectorTitle: String {
-        switch self {
-        case .pointerAnchor: "Pointer"
-        case .smartAnchor: "Smart"
-        case .pinnedAnchor: "Fixed"
-        }
-    }
-}
-
-/// What the inspector is showing, so the scroll position starts over when
-/// it changes.
-private enum StudioInspectorContent: Hashable {
-    case look
-    case zoom(UUID)
-    case layout(UUID)
-    case text(UUID)
-    case redaction(UUID)
-    case image(UUID)
-    case audio(UUID)
+enum StudioInspectorMetrics {
+    static let width: CGFloat = 300
+    /// From the panel to the stage's edges.
+    static let margin: CGFloat = 12
+    static let radius: CGFloat = 20
 }
 
 struct StudioInspector: View {
     @Bindable var model: RecordingStudioModel
+    let focus: StudioFocus
+    /// The room the stage has for it; past this it scrolls.
+    let maxHeight: CGFloat
+    let onClose: () -> Void
+
     @State private var wallpaperStore = AnnotationWallpaperStore.shared
     @State private var stylePresetStore = RecordingStudioStylePresetStore.shared
     @State private var isAudioExportOptionsPresented = false
+    @State private var contentHeight: CGFloat = 0
 
-    private enum SectionID: String {
-        case frame, border, camera, zoom, cursor, keystrokes, captions, speedBadge, sounds, audio, clip
-    }
-
-    /// Open cards, kept across projects and launches. Comma-separated
-    /// section names; a first run opens only Frame, so the list starts as
-    /// one set of controls and a column of summaries.
-    @AppStorage("StudioInspectorOpenCards") private var openSectionNames = SectionID.frame.rawValue
     @AppStorage(StudioScriptPaneMetrics.openKey) private var isScriptPaneOpen = false
-    @Environment(\.colorScheme) private var colorScheme
 
-    /// Cards (rounded groups on a recessed panel, one full-width row per
-    /// control) or the plain list: bare section headers on the panel, with
-    /// related fields paired two to a row. Settings → Experimental.
+    /// Cards inside the glass, or plain sections. Settings → Experimental.
     @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCards = false
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                switch content {
-                case .look:
-                    lookPage
+                switch focus {
+                case .clip:
+                    clipPage
+                case .tool(let tool):
+                    toolPage(tool)
                 case .zoom:
-                    if let cue = model.selectedCue {
-                        selectedZoomPage(for: cue)
-                    }
+                    if let cue = model.selectedCue { selectedZoomPage(for: cue) }
                 case .layout:
-                    if let cue = model.selectedLayoutCue {
-                        selectedLayoutPage(for: cue)
-                    }
+                    if let cue = model.selectedLayoutCue { selectedLayoutPage(for: cue) }
                 case .text:
-                    if let text = model.selectedText {
-                        selectedTextPage(for: text)
-                    }
+                    if let text = model.selectedText { selectedTextPage(for: text) }
                 case .redaction:
-                    if let redaction = model.selectedRedaction {
-                        selectedRedactionPage(for: redaction)
-                    }
+                    if let redaction = model.selectedRedaction { selectedRedactionPage(for: redaction) }
                 case .image:
-                    if let image = model.selectedImage {
-                        selectedImagePage(for: image)
-                    }
+                    if let image = model.selectedImage { selectedImagePage(for: image) }
                 case .audio:
-                    if let clip = model.selectedAudioClip {
-                        selectedAudioPage(for: clip)
-                    }
+                    if let clip = model.selectedAudioClip { selectedAudioPage(for: clip) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.top, usesCards ? InspectorCardMetrics.margin : 0)
-            .padding(.bottom, 12)
+            .padding(.bottom, 14)
             .environment(\.inspectorUsesCards, usesCards)
             .environment(\.inspectorUsesListHeaders, !usesCards)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         // Each page opens at its top.
-        .id(content)
+        .id(focus)
+        .scrollBounceBehavior(.basedOnSize)
         .scrollContentBackground(.hidden)
-        // A hard edge under the toolbar: with a soft one, a section scrolled
-        // up under the Crop and Save buttons looked like it sat beneath them.
-        .scrollEdgeEffectStyle(.hard, for: .top)
-        // And a hard edge above the footer, closed with a hairline: a
-        // control faded out halfway looked cut off rather than scrolled.
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Backed like the panel, so the list never shows through the
-            // buttons as it scrolls.
-            StudioActionFooter(model: model)
-                .background(sidebarBackground)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Palette.hairline)
-                        .frame(height: 1)
-                        .allowsHitTesting(false)
-                }
-        }
-        .background(sidebarBackground)
-        .inspectorColumnWidth(
-            min: InspectorMetrics.columnMinWidth,
-            ideal: InspectorMetrics.columnIdealWidth,
-            max: InspectorMetrics.columnMaxWidth
-        )
-        .frame(
-            minWidth: InspectorMetrics.columnMinWidth,
-            maxWidth: .infinity,
-            maxHeight: .infinity,
-            alignment: .topLeading
-        )
-        .task {
-            await wallpaperStore.reload()
-        }
+        .frame(width: StudioInspectorMetrics.width, height: min(max(contentHeight, 60), max(maxHeight, 120)))
+        .clipShape(.rect(cornerRadius: StudioInspectorMetrics.radius))
+        .glassEffect(.regular, in: .rect(cornerRadius: StudioInspectorMetrics.radius))
+        .task { await wallpaperStore.reload() }
     }
 
-    /// A selected zoom wins: clicking one is always a request to edit it.
-    private var content: StudioInspectorContent {
-        if let cue = model.selectedCue { return .zoom(cue.id) }
-        if let cue = model.selectedLayoutCue { return .layout(cue.id) }
-        if let text = model.selectedText { return .text(text.id) }
-        if let redaction = model.selectedRedaction { return .redaction(redaction.id) }
-        if let image = model.selectedImage { return .image(image.id) }
-        if let clip = model.selectedAudioClip { return .audio(clip.id) }
-        return .look
-    }
+    // MARK: Tools
 
-    private var hasCaptions: Bool {
-        model.canTranscribe || model.hasSubtitles
-    }
-
-    // MARK: Look
-
-    /// One list of cards, ordered by what they touch: the canvas and frame,
-    /// how the camera moves, the pointer, text over the video, sound, and
-    /// the clip under the playhead. A folded card is one line with a
-    /// summary; a feature that is off is one line with its switch.
+    /// A tool's own settings first, then what goes with it.
     @ViewBuilder
-    private var lookPage: some View {
-        VStack(alignment: .leading, spacing: usesCards ? InspectorCardMetrics.spacing : 0) {
-            canvasSection
-            frameSection
-            borderSection
-            if model.hasCameraVideo {
-                cameraSection
-            }
-
-            zoomSection
-
-            if model.pointerIsSynthesized {
-                cursorSection
-            }
-
-            if model.hasKeystrokes { keystrokesSection }
-            if hasCaptions { captionsSection }
-            audioSection
-            if model.hasTypingForSounds || model.hasClicksForSounds {
-                inputSoundsSection
-            }
-
-            // Always the selected clip, or the one under the playhead, so the
-            // card never comes and goes - the clip lane selects on every
-            // scrub, and a card appearing would shove the list about.
-            if let clip = shownClip {
-                clipSection(for: clip)
-            }
-
-            // Only offered once some clip actually plays faster than
-            // recorded, and below the Clip card: it comes and goes as a
-            // speed is picked there, and must not shove that card about.
-            if model.hasSpedUpClips { speedBadgeSection }
-        }
-        // The canvas glides to a new shape, but the panel answers at once:
-        // the Fit/Fill row is simply there, and nothing below it drifts for
-        // the length of the canvas move.
-        .transaction { transaction in
-            if transaction.animation == .canvasMove { transaction.animation = nil }
-        }
-    }
-
-    /// The saved look and the canvas shape. Always open: it is two rows.
-    @ViewBuilder
-    private var canvasSection: some View {
-        if usesCards {
-            InspectorSection("Canvas") {
+    private func toolPage(_ tool: StudioTool) -> some View {
+        switch tool {
+        case .backdrop:
+            toolHeader(tool)
+            pageBody {
                 VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
                     RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
+                    InspectorBackgroundRow(
+                        style: $model.style.background,
+                        wallpaperStore: wallpaperStore,
+                        onPickWallpaper: { model.pickBackgroundWallpaper(into: wallpaperStore) },
+                        onPreview: { model.previewBackground($0, isHovering: $1) },
+                        onEndPreview: { model.previewBackground = nil }
+                    )
                     canvasControls
                 }
             }
-        } else {
-            // Heads the list without a title, as the look it sets is the
-            // first thing the panel is about.
-            VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                RecordingStudioStyleStrip(model: model, presetStore: stylePresetStore)
-                canvasControls
-            }
-            .padding(.horizontal, InspectorMetrics.horizontalPadding)
-            .padding(.top, 12)
-            .padding(.bottom, 2)
-        }
-    }
-
-    private var frameSection: some View {
-        InspectorSection(
-            "Frame",
-            summary: frameSummary,
-            isExpanded: expansion(.frame),
-            accessory: {
+        case .frame:
+            toolHeader(tool) {
                 if !usesDefaultLayout {
-                    InspectorResetButton(help: "Reset padding, corners and shadow") {
+                    InspectorResetButton(help: "Reset margin, corners and shadow") {
                         withAnimation(.morphIfAllowed) {
                             model.style.padding = 0.06
                             model.style.cornerRadius = 0.02
                             model.style.shadow = 0.45
                         }
                     }
-                    .transition(.blurPop)
                 }
             }
-        ) {
-            VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                InspectorBackgroundRow(
-                    style: $model.style.background,
-                    wallpaperStore: wallpaperStore,
-                    onPickWallpaper: pickWallpaper,
-                    onPreview: { model.previewBackground($0, isHovering: $1) },
-                    onEndPreview: { model.previewBackground = nil }
-                )
-                frameControls
+            pageBody { frameControls }
+            borderSection
+        case .camera:
+            toolHeader(tool, isOn: $model.style.camera.isVisible)
+            pageBody(isActive: model.style.camera.isVisible) { cameraControls }
+        case .zoom:
+            toolHeader(tool, isOn: $model.zoomEnabled)
+            pageBody(isActive: model.zoomEnabled) { zoomControls }
+        case .cursor:
+            if model.pointerIsSynthesized {
+                toolHeader(tool, isOn: Binding(
+                    get: { !model.style.hidesCursor },
+                    set: { model.style.hidesCursor = !$0 }
+                )) {
+                    if model.style.cursorScale != RecordingStudioStyle.defaultCursorScale, !model.style.hidesCursor {
+                        InspectorResetButton(help: "Reset cursor size") {
+                            withAnimation(.morphIfAllowed) {
+                                model.style.cursorScale = RecordingStudioStyle.defaultCursorScale
+                            }
+                        }
+                    }
+                }
+                pageBody(isActive: !model.style.hidesCursor) { cursorControls }
+            } else {
+                toolHeader(tool)
+            }
+            if model.hasKeystrokes { keystrokesSection }
+        case .captions:
+            toolHeader(tool, isOn: captionsToggle)
+            pageBody { captionsBody }
+        case .sound:
+            toolHeader(tool) { replacementAudioAccessory }
+            pageBody { audioControls }
+            if model.hasTypingForSounds || model.hasClicksForSounds { inputSoundsSection }
+        }
+    }
+
+    @ViewBuilder
+    private var clipPage: some View {
+        pageHeader("Clip", systemImage: "film", onBack: onClose) {
+            if model.canDeleteSelectedClip {
+                InspectorIconButton(systemName: "trash", help: "Delete Clip") {
+                    withAnimation(.morphIfAllowed) { model.deleteSelectedClip() }
+                }
             }
         }
+        if let clip = model.selectedClip {
+            pageBody { clipControls(for: clip) }
+        }
+        // Only offered once some clip plays faster than recorded.
+        if model.hasSpedUpClips { speedBadgeSection }
+    }
+
+    private func toolHeader<Accessory: View>(
+        _ tool: StudioTool,
+        isOn: Binding<Bool>? = nil,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
+    ) -> some View {
+        pageHeader(tool.title, systemImage: tool.systemImage, isOn: isOn, onBack: onClose, accessory: accessory)
     }
 
     private var borderSection: some View {
         let border = model.style.border
-        let name = border.style == .glass ? "Glass" : border.color.title
-        let thickness = InspectorValueFormat.percent(fractionDigits: 1).displayString(for: border.thickness)
         return InspectorSection(
             "Border",
-            summary: border.isEnabled ? "\(name) · \(thickness)" : nil,
             isOn: $model.style.border.isEnabled,
             toggleTitle: "Enable border",
-            isExpanded: expansion(.border),
             accessory: {
                 if border.isEnabled, border != AnnotationScreenshotBorderSettings(style: .glass, isEnabled: true) {
                     InspectorResetButton(help: "Reset border") {
@@ -275,64 +188,8 @@ struct StudioInspector: View {
         }
     }
 
-    private var cameraSection: some View {
-        InspectorSection(
-            "Camera",
-            summary: model.style.camera.isVisible ? cameraSummary : nil,
-            isOn: $model.style.camera.isVisible,
-            toggleTitle: "Show camera",
-            isExpanded: expansion(.camera)
-        ) {
-            cameraControls
-        }
-    }
-
-    private var zoomSection: some View {
-        InspectorSection(
-            "Zoom",
-            summary: model.zoomEnabled ? zoomSummary : nil,
-            isOn: $model.zoomEnabled,
-            toggleTitle: "Enable zooms",
-            isExpanded: expansion(.zoom)
-        ) {
-            zoomControls
-        }
-    }
-
-    private var cursorSection: some View {
-        InspectorSection(
-            "Cursor",
-            summary: model.style.hidesCursor ? nil : cursorSummary,
-            isOn: Binding(
-                get: { !model.style.hidesCursor },
-                set: { model.style.hidesCursor = !$0 }
-            ),
-            toggleTitle: "Show mouse pointer",
-            isExpanded: expansion(.cursor),
-            accessory: {
-                if model.style.cursorScale != RecordingStudioStyle.defaultCursorScale,
-                   !model.style.hidesCursor {
-                    InspectorResetButton(help: "Reset cursor size") {
-                        withAnimation(.morphIfAllowed) {
-                            model.style.cursorScale = RecordingStudioStyle.defaultCursorScale
-                        }
-                    }
-                    .transition(.blurPop)
-                }
-            }
-        ) {
-            cursorControls
-        }
-    }
-
     private var keystrokesSection: some View {
-        InspectorSection(
-            "Keystrokes",
-            summary: model.showsKeystrokes ? model.keystrokePlacement.positionTitle : nil,
-            isOn: $model.showsKeystrokes,
-            toggleTitle: "Show keystrokes",
-            isExpanded: expansion(.keystrokes)
-        ) {
+        InspectorSection("Keystrokes", isOn: $model.showsKeystrokes, toggleTitle: "Show keystrokes") {
             keystrokeControls
         }
     }
@@ -340,111 +197,53 @@ struct StudioInspector: View {
     private var inputSoundsSection: some View {
         InspectorSection(
             "Typing & Clicks",
-            summary: inputSoundsSummary,
             isOn: Binding(
                 get: { model.inputSounds.isEnabled },
-                set: { isOn in
-                    var settings = model.inputSounds
-                    settings.typing = isOn && model.hasTypingForSounds
-                    settings.clicks = isOn && model.hasClicksForSounds
-                    model.inputSounds = settings
-                }
+                set: { if $0 != model.inputSounds.isEnabled { model.toggleInputSounds() } }
             ),
-            toggleTitle: "Play typing and click sounds",
-            isExpanded: expansion(.sounds)
+            toggleTitle: "Play typing and click sounds"
         ) {
             inputSoundControls
         }
     }
 
     private var speedBadgeSection: some View {
-        InspectorSection(
-            "Speed Badge",
-            summary: model.showsSpeedBadge ? model.speedBadgePlacement.positionTitle : nil,
-            isOn: $model.showsSpeedBadge,
-            toggleTitle: "Show speed badge",
-            isExpanded: expansion(.speedBadge)
-        ) {
+        InspectorSection("Speed Badge", isOn: $model.showsSpeedBadge, toggleTitle: "Show speed badge") {
             speedBadgeControls
         }
-        .transition(AnyTransition(.blurReplace).combined(with: .opacity))
     }
 
-    private func clipSection(for clip: RecordingClipSegment) -> some View {
-        InspectorSection(
-            "Clip",
-            summary: clipSummary(for: clip),
-            isExpanded: expansion(.clip),
-            accessory: {
-                if model.canDeleteSelectedClip, model.selectedClipID == clip.id {
-                    InspectorIconButton(systemName: "trash", help: "Delete Clip") {
-                        withAnimation(.morphIfAllowed) { model.deleteSelectedClip() }
-                    }
-                    .transition(.blurPop)
-                }
-            }
-        ) {
-            clipControls(for: clip)
-        }
-    }
-
-    /// Captions in the list are a status and a way in: the editor itself
-    /// needs the whole panel.
-    private var captionsSection: some View {
-        InspectorSection(
-            "Captions",
-            summary: captionsToggle?.wrappedValue == false ? nil : captionsSummary,
-            isOn: captionsToggle,
-            toggleTitle: "Show subtitles",
-            isExpanded: expansion(.captions),
-            accessory: {
-                if model.transcriptionState.isTranscribing {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 24, height: 24)
-                        .transition(.blurPop)
-                }
-            }
-        ) {
-            switch model.transcriptionState {
-            case .transcribing:
-                InspectorHint("Transcribing narration on this Mac…")
-            case .failed(let failure):
-                VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                    StudioTranscriptionNotice(failure: failure)
-                    if failure.canRetry {
-                        InspectorActionButton("Try Again", systemImage: "arrow.clockwise") {
-                            model.transcribe()
-                        }
-                    }
-                }
-            case .idle:
-                if model.hasSubtitles {
-                    VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
-                        captionControls
-                        InspectorActionButton("Edit Script", systemImage: "text.quote") {
-                            withAnimation(.panelIfAllowed) { isScriptPaneOpen = true }
-                        }
-                        .help("Fix the words, or cut the video by its transcript, in the Script beside the preview")
-                    }
-                } else {
-                    InspectorActionButton("Transcribe Narration", systemImage: "waveform") {
-                        withAnimation(.morphIfAllowed) { model.transcribe() }
-                    }
-                    .help("Turn your microphone narration into subtitles, transcribed on this Mac")
-                }
-            }
-        }
-    }
-
-    private var captionsSummary: String? {
+    /// How the captions look, and a way into the words; before there are
+    /// any, the way to make them.
+    @ViewBuilder
+    private var captionsBody: some View {
         switch model.transcriptionState {
-        case .transcribing: return "Transcribing…"
-        case .failed(let failure): return failure.summary
+        case .transcribing:
+            InspectorHint("Transcribing narration on this Mac…")
+        case .failed(let failure):
+            VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                StudioTranscriptionNotice(failure: failure)
+                if failure.canRetry {
+                    InspectorActionButton("Try Again", systemImage: "arrow.clockwise") {
+                        model.transcribe()
+                    }
+                }
+            }
         case .idle:
-            return model.hasSubtitles
-                ? "\(model.subtitleCues.count) Line\(model.subtitleCues.count == 1 ? "" : "s")"
-                : "Transcribe"
+            if model.hasSubtitles {
+                VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                    captionControls
+                    InspectorActionButton("Edit Script", systemImage: "text.quote") {
+                        withAnimation(.panelIfAllowed) { isScriptPaneOpen = true }
+                    }
+                    .help("Fix the words, or cut the video by its transcript, in the Script beside the preview")
+                }
+            } else {
+                InspectorActionButton("Transcribe Narration", systemImage: "waveform") {
+                    withAnimation(.morphIfAllowed) { model.transcribe() }
+                }
+                .help("Turn your microphone narration into subtitles, transcribed on this Mac")
+            }
         }
     }
 
@@ -454,148 +253,55 @@ struct StudioInspector: View {
         return $model.showsSubtitles
     }
 
-    // MARK: Folding
-
-    private var openSections: Set<String> {
-        Set(openSectionNames.split(separator: ",").map(String.init))
-    }
-
-    /// Whether a card is open; each folds on its own and stays as left.
-    private func expansion(_ section: SectionID) -> Binding<Bool> {
-        Binding(
-            get: { openSections.contains(section.rawValue) },
-            set: { isOpen in
-                var open = openSections
-                if isOpen { open.insert(section.rawValue) } else { open.remove(section.rawValue) }
-                openSectionNames = open.sorted().joined(separator: ",")
+    @ViewBuilder
+    private var replacementAudioAccessory: some View {
+        if model.replacementAudio != nil {
+            if model.hasRecordedAudio {
+                InspectorResetButton(help: "Use the recorded audio again") {
+                    withAnimation(.morphIfAllowed) { model.removeReplacementAudio() }
+                }
+            } else {
+                InspectorClearButton(help: "Remove this audio") {
+                    withAnimation(.morphIfAllowed) { model.removeReplacementAudio() }
+                }
             }
-        )
-    }
-
-    private var frameSummary: String {
-        let background = (model.previewBackground ?? model.style.background).displayTitle
-        let padding = InspectorValueFormat.percent().displayString(for: model.style.padding)
-        return "\(background) · \(padding)"
-    }
-
-    /// The default layout's name and where it puts the camera.
-    private var cameraSummary: String {
-        let layout = model.style.camera.layout
-        return switch layout.kind {
-        case .pictureInPicture: "\(layout.title) · \(layout.corner.title)"
-        case .cutout: "\(layout.title) · \(layout.placement.title)"
-        case .screen, .camera, .split: layout.title
         }
-    }
-
-    private var zoomSummary: String {
-        let count = model.zoomTimelineBlocks.count
-        return count == 0 ? "None yet" : count == 1 ? "1 zoom" : "\(count) zooms"
-    }
-
-    private var cursorSummary: String {
-        let size = InspectorValueFormat.magnification(fractionDigits: 1).displayString(for: model.style.cursorScale)
-        return model.canShowPressEffects && model.showsClickEffects ? "\(size) · Clicks" : size
-    }
-
-    private var inputSoundsSummary: String? {
-        let settings = model.inputSounds
-        let parts = [
-            settings.typing ? settings.keyboard.title : nil,
-            settings.clicks ? settings.mouse.title : nil,
-        ].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private var audioSummary: String? {
-        if let replacement = model.replacementAudio { return replacement.displayName }
-        guard model.hasAudio else { return nil }
-        return InspectorValueFormat.percent().displayString(for: model.audioVolume)
-    }
-
-    /// The selected clip, or else the one under the playhead.
-    private var shownClip: RecordingClipSegment? {
-        if let selected = model.selectedClip { return selected }
-        // Not `currentTime`: reading it here would redraw the whole
-        // inspector on every playback tick.
-        guard let playheadClipID = model.playheadClipID else {
-            return model.clipTimeline.segments.first
-        }
-        return model.clipTimeline.segments.first { $0.id == playheadClipID }
-    }
-
-    private func clipSummary(for clip: RecordingClipSegment) -> String {
-        let segments = model.clipTimeline.segments
-        let speed = RecordingClipSegment.speedTitle(clip.speed)
-        let sound = clip.isMuted ? "Muted" : InspectorValueFormat.percent().displayString(for: CGFloat(clip.volume))
-        let settings = model.hasAudio ? "\(speed) · \(sound)" : speed
-        guard segments.count > 1, let index = segments.firstIndex(where: { $0.id == clip.id }) else {
-            return settings
-        }
-        let location = model.selectedClipID == nil ? "At playhead" : "\(index + 1) of \(segments.count)"
-        return "\(location) · \(settings)"
     }
 
     // MARK: Pages
 
-    /// The top of every page: a way back, the page's title, and its switch.
+    /// The top of every page: what it's about, its switch, and Close.
     private func pageHeader<Accessory: View>(
         _ title: String,
         systemImage: String,
-        backTitle: String = "Look",
         isOn: Binding<Bool>? = nil,
         toggleTitle: String = "",
         onBack: @escaping () -> Void,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Button(action: onBack) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(backTitle)
-                            .font(.inspectorValue)
-                    }
-                    .foregroundStyle(Palette.secondaryLabel)
-                    .frame(height: 24)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Back to \(backTitle)")
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.secondaryLabel)
+                .frame(width: 18)
+            Text(title)
+                .font(.dsHeadline)
+                .foregroundStyle(Palette.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            accessory()
+            if let isOn {
+                InspectorToggle(toggleTitle.isEmpty ? title : toggleTitle, isOn: isOn)
+            }
+            InspectorIconButton(systemName: "xmark", help: "Close (Esc)", action: onBack)
                 // Escape belongs to the crop bar while cropping.
                 .keyboardShortcut(model.isCroppingVideo ? nil : .cancelAction)
-
-                Spacer(minLength: 0)
-
-                accessory()
-            }
-
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.label)
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.label)
-                Spacer(minLength: 0)
-                if let isOn {
-                    InspectorToggle(
-                        toggleTitle.isEmpty ? title : toggleTitle,
-                        isOn: Binding(
-                            get: { isOn.wrappedValue },
-                            set: { value in
-                                withAnimation(.foldIfAllowed) { isOn.wrappedValue = value }
-                            }
-                        ),
-                        size: .regular
-                    )
-                }
-            }
         }
-        .padding(.horizontal, usesCards ? InspectorCardMetrics.margin + 2 : InspectorMetrics.horizontalPadding)
-        .padding(.top, usesCards ? 0 : 10)
-        .padding(.bottom, 4)
+        .padding(.leading, InspectorMetrics.horizontalPadding - 2)
+        .padding(.trailing, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
     }
 
     /// A page's controls. A feature that is switched off keeps its controls
@@ -605,48 +311,12 @@ struct StudioInspector: View {
         isActive: Bool = true,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        if usesCards {
-            content()
-                .padding(InspectorCardMetrics.inset)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .disabled(!isActive)
-                .opacity(isActive ? 1 : 0.45)
-                .inspectorCard()
-                .padding(.top, 6)
-        } else {
-            content()
-                .padding(.horizontal, InspectorMetrics.horizontalPadding)
-                .padding(.top, InspectorMetrics.headerSpacing)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .disabled(!isActive)
-                .opacity(isActive ? 1 : 0.45)
-        }
-    }
-
-    private var audioSection: some View {
-        InspectorSection(
-            "Audio",
-            summary: audioSummary,
-            isExpanded: expansion(.audio),
-            accessory: {
-                if model.replacementAudio != nil {
-                    Group {
-                        if model.hasRecordedAudio {
-                            InspectorResetButton(help: "Use the recorded audio again") {
-                                withAnimation(.morphIfAllowed) { model.removeReplacementAudio() }
-                            }
-                        } else {
-                            InspectorClearButton(help: "Remove this audio") {
-                                withAnimation(.morphIfAllowed) { model.removeReplacementAudio() }
-                            }
-                        }
-                    }
-                    .transition(.blurPop)
-                }
-            }
-        ) {
-            audioControls
-        }
+        content()
+            .padding(.horizontal, InspectorMetrics.horizontalPadding)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(!isActive)
+            .opacity(isActive ? 1 : 0.45)
     }
 
     // MARK: Style
@@ -685,25 +355,11 @@ struct StudioInspector: View {
         }
     }
 
-    private func pickWallpaper() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.title = "Choose Video Background Wallpaper"
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            wallpaperStore.addRecentWallpaper(url)
-            model.style.background = .customWallpaper(AnnotationCustomWallpaper(url: url))
-        }
-    }
-
     private var frameControls: some View {
         VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
             // A pair stacks as two rows in a card, and a half field fills it.
             InspectorFieldPair {
-                InspectorSlider("Padding", value: $model.style.padding, range: 0...0.18, format: .percent())
+                InspectorSlider("Margin", value: $model.style.padding, range: 0...0.18, format: .percent())
             } trailing: {
                 InspectorSlider("Corners", value: $model.style.cornerRadius, range: 0...0.08, format: .percent())
             }
@@ -759,10 +415,7 @@ struct StudioInspector: View {
             pageHeader(
                 "Layout",
                 systemImage: selected.layout.systemImage,
-                backTitle: "Look",
-                onBack: {
-                    model.selectedLayoutCueID = nil
-                }
+                onBack: onClose
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Layout") {
                     withAnimation(.morphIfAllowed) { model.removeLayoutCue(id: selected.id) }
@@ -796,8 +449,7 @@ struct StudioInspector: View {
             pageHeader(
                 "Text",
                 systemImage: "textformat",
-                backTitle: "Look",
-                onBack: { model.selectedTextID = nil }
+                onBack: onClose
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Text") {
                     withAnimation(.morphIfAllowed) { model.removeText(id: text.id) }
@@ -815,8 +467,7 @@ struct StudioInspector: View {
             pageHeader(
                 redaction.style.title,
                 systemImage: redaction.style.systemImage,
-                backTitle: "Look",
-                onBack: { model.selectedRedactionID = nil }
+                onBack: onClose
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove \(redaction.style.title)") {
                     withAnimation(.morphIfAllowed) { model.removeRedaction(id: redaction.id) }
@@ -834,8 +485,7 @@ struct StudioInspector: View {
             pageHeader(
                 image.isAnimated ? "GIF" : "Image",
                 systemImage: image.isAnimated ? "photo.stack" : "photo",
-                backTitle: "Look",
-                onBack: { model.selectedImageID = nil }
+                onBack: onClose
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Image") {
                     withAnimation(.morphIfAllowed) { model.removeImage(id: image.id) }
@@ -853,8 +503,7 @@ struct StudioInspector: View {
             pageHeader(
                 clip.displayName,
                 systemImage: "music.note",
-                backTitle: "Look",
-                onBack: { model.selectedAudioClipID = nil }
+                onBack: onClose
             ) {
                 InspectorIconButton(systemName: "trash", help: "Remove Audio") {
                     withAnimation(.morphIfAllowed) { model.removeAudioClip(id: clip.id) }
@@ -961,7 +610,6 @@ struct StudioInspector: View {
         pageHeader(
             "Zoom",
             systemImage: selected.anchorMode == .pinnedAnchor ? "scope" : "viewfinder",
-            backTitle: "Look",
             isOn: Binding(
                 get: { selected.isEnabled },
                 set: { isEnabled in
@@ -971,9 +619,7 @@ struct StudioInspector: View {
                 }
             ),
             toggleTitle: "Use this zoom",
-            onBack: {
-                model.selectedCueID = nil
-            }
+            onBack: onClose
         ) {
             InspectorIconButton(systemName: "trash", help: "Remove Zoom") {
                 withAnimation(.morphIfAllowed) { model.removeZoomCue(id: selected.id) }
@@ -1017,7 +663,7 @@ struct StudioInspector: View {
                         }
                         withAnimation(.morphIfAllowed) { model.updateZoomCue(updated) }
                     },
-                    label: { Text($0.inspectorTitle).font(.inspectorSegment) }
+                    label: { Text($0.focusTitle).font(.inspectorSegment) }
                 )
             }
 
@@ -1530,15 +1176,9 @@ struct StudioInspector: View {
             && abs(model.style.cornerRadius - 0.02) < 0.0001
             && abs(model.style.shadow - 0.45) < 0.0001
     }
-
-    private var sidebarBackground: Color {
-        usesCards
-            ? InspectorControlPalette.groupedBackground
-            : InspectorControlPalette.panelBackground(for: colorScheme)
-    }
 }
 
-private extension RecordingStudioExportState {
+extension RecordingStudioExportState {
     /// The state's kind without its payload, so progress ticks don't count
     /// as a change of state.
     var phase: Int {
@@ -1555,7 +1195,7 @@ private extension RecordingStudioExportState {
 // MARK: - Audio export options
 
 /// Asks for the soundtrack format at export time.
-private struct StudioAudioExportOptions: View {
+struct StudioAudioExportOptions: View {
     @Binding var format: RecordingAudioFormat
     @Binding var includesAddedAudio: Bool
     let onExport: () -> Void
@@ -1596,7 +1236,7 @@ private struct StudioAudioExportOptions: View {
 }
 
 /// Studio's pointer styles in the shared pointer picker.
-private struct StudioCursorStylePicker: View {
+struct StudioCursorStylePicker: View {
     @Binding var selection: RecordingCursorStyle
     /// Shows the vector arrows black inside a white outline.
     let inverted: Bool
@@ -1614,7 +1254,7 @@ private struct StudioCursorStylePicker: View {
     }
 }
 
-private extension RecordingKeystrokePlacement {
+extension RecordingKeystrokePlacement {
     var positionTitle: String {
         "\(isTop ? "Top" : "Bottom") \(title.lowercased())"
     }
@@ -1623,7 +1263,7 @@ private extension RecordingKeystrokePlacement {
 /// Where a caption-like badge sits: a row like every other, its value a
 /// small 3×2 grid of the spots along the video's top and bottom edges,
 /// the chosen one filled.
-private struct StudioPlacementPicker: View {
+struct StudioPlacementPicker: View {
     @Binding var selection: RecordingKeystrokePlacement
 
     @State private var hovered: RecordingKeystrokePlacement?
@@ -1705,7 +1345,7 @@ private struct StudioPlacementPicker: View {
 /// That segment shows the custom speed when there is one (an ellipsis
 /// otherwise), and clicking it turns it into a small text box in place,
 /// so the row never changes height.
-private struct StudioClipSpeedPicker: View {
+struct StudioClipSpeedPicker: View {
     let model: RecordingStudioModel
     let clip: RecordingClipSegment
 

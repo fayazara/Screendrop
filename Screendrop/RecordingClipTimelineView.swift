@@ -54,6 +54,9 @@ struct RecordingClipTimelineView: NSViewRepresentable {
     /// A press on the clips starts (true) or stops (false) moving the
     /// playhead, so the timeline can open the playhead's readout.
     var onScrubbing: ((Bool) -> Void)?
+    /// A drag across the film sweeps out a stretch to cut; a click lets go
+    /// of it (nil).
+    var onSweep: ((ClosedRange<TimeInterval>?) -> Void)?
     /// Offered from the clips' context menu while the cut has edits.
     var onResetAll: (() -> Void)?
 
@@ -92,6 +95,7 @@ struct RecordingClipTimelineView: NSViewRepresentable {
             onSetSpeed: onSetSpeed
         )
         nsView.scrubbingDidChange = onScrubbing
+        nsView.sweepDidChange = onSweep
         nsView.resetRequested = onResetAll
         nsView.muteRequested = onToggleMute
         nsView.reorderRequested = onReorder
@@ -219,6 +223,7 @@ final class RecordingClipTimelineControl: NSView {
     var stepRequested: ((TimeInterval) -> Void)?
     var speedRequested: ((UUID, Double) -> Void)?
     var scrubbingDidChange: ((Bool) -> Void)?
+    var sweepDidChange: ((ClosedRange<TimeInterval>?) -> Void)?
     var resetRequested: (() -> Void)?
     var muteRequested: ((UUID) -> Void)?
     var reorderRequested: ((UUID, Int) -> Void)?
@@ -250,6 +255,8 @@ final class RecordingClipTimelineControl: NSView {
 
     private enum DragTarget {
         case scrub
+        /// Sweeping out a stretch to cut, from where the press landed.
+        case sweep(from: TimeInterval)
         case trim(clipID: UUID, edge: Edge)
         /// ⌥-drag: the clip is being moved to another place in the list.
         case reorder(clipID: UUID)
@@ -261,6 +268,8 @@ final class RecordingClipTimelineControl: NSView {
         static let selectionPadding: CGFloat = 3
         static let splitGap: CGFloat = trackInset * 2
         static let handleHitWidth: CGFloat = 10
+        /// Travel before a press on the film becomes a sweep.
+        static let sweepThreshold: CGFloat = 4
         static let selectionHandleInset: CGFloat = 5
         static let selectionHandleGrooveWidth: CGFloat = 3
         static let selectionHandleGrooveHeight: CGFloat = 18
@@ -453,6 +462,7 @@ final class RecordingClipTimelineControl: NSView {
             reorderDestination = location.segmentIndex
         } else {
             dragTarget = .scrub
+            sweepDidChange?(nil)
             scrubbingDidChange?(true)
             playheadTime = time
             playheadDidChange?(time)
@@ -466,15 +476,45 @@ final class RecordingClipTimelineControl: NSView {
 
         switch dragTarget {
         case .scrub:
-            let time = editorTime(forX: point.x)
-            playheadTime = time
-            playheadDidChange?(time)
+            guard sweepDidChange != nil else {
+                let time = editorTime(forX: point.x)
+                playheadTime = time
+                playheadDidChange?(time)
+                break
+            }
+            // A wobble is still a click; past it, the drag marks a stretch.
+            guard let start = dragStartPoint, abs(point.x - start.x) >= Metrics.sweepThreshold else { return }
+            let from = editorTime(forX: start.x)
+            self.dragTarget = .sweep(from: from)
+            selectedClipID = nil
+            sweep(from: from, to: point.x, invertsSnapping: event.modifierFlags.contains(.command))
+        case .sweep(let from):
+            sweep(from: from, to: point.x, invertsSnapping: event.modifierFlags.contains(.command))
         case .trim(let clipID, let edge):
             updateTrim(clipID: clipID, edge: edge, point: point, invertsSnapping: event.modifierFlags.contains(.command))
         case .reorder:
             reorderDestination = insertionIndex(at: point.x)
         }
         needsDisplay = true
+    }
+
+    /// Marks from where the drag began to the pointer, which catches on the
+    /// same points a trimmed edge does. The picture follows the pointer.
+    private func sweep(from start: TimeInterval, to x: CGFloat, invertsSnapping: Bool) {
+        var time = editorTime(forX: x)
+        var guide: TimeInterval?
+        if snaps != invertsSnapping {
+            let tolerance = Double(6 / max(timelineRect.width, 1)) * timeline.duration
+            let snapped = StudioAudioConform.snapped(time, to: snapPoints + timeline.editPoints, tolerance: tolerance)
+            if snapped != time {
+                time = snapped
+                guide = snapped
+            }
+        }
+        setSnapGuide(guide)
+        playheadTime = time
+        playheadDidChange?(time)
+        sweepDidChange?(min(start, time)...max(start, time))
     }
 
     /// The list position a clip dropped at `x` takes: before the first
@@ -498,8 +538,16 @@ final class RecordingClipTimelineControl: NSView {
            replacement != original {
             trimDidCommit?(replacement)
         }
-        if case .scrub = dragTarget {
+        switch dragTarget {
+        case .scrub:
             scrubbingDidChange?(false)
+        case .sweep(let from):
+            scrubbingDidChange?(false)
+            setSnapGuide(nil)
+            // Too short to be a cut: treat it as the click it nearly was.
+            if abs(playheadTime - from) < RecordingClipSegment.minimumDuration { sweepDidChange?(nil) }
+        default:
+            break
         }
         if case .trim = dragTarget {
             setSnapGuide(nil)

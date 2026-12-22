@@ -190,22 +190,25 @@ struct InspectorBackgroundRow: View {
     let onPreview: (AnnotationBackgroundStyle, Bool) -> Void
     /// The picker closed: drop any preview.
     let onEndPreview: () -> Void
+    /// The side of the row the picker opens on.
+    var arrowEdge: Edge = .leading
 
     @State private var isPickerPresented = false
     @State private var isHovering = false
+    @Environment(\.inspectorUsesPills) private var usesPills
 
     var body: some View {
-        Button {
+        let swatch = RoundedRectangle(cornerRadius: usesPills ? 10 : 4, style: .continuous)
+        return Button {
             onEditorAction()
             isPickerPresented = true
         } label: {
             HStack(spacing: 8) {
                 BackgroundSwatch(style: style)
-                    .frame(width: 26, height: 18)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .frame(width: usesPills ? 20 : 26, height: usesPills ? 20 : 18)
+                    .clipShape(swatch)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                        swatch.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
                     }
 
                 Text(style.displayTitle)
@@ -220,14 +223,17 @@ struct InspectorBackgroundRow: View {
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.leading, 7)
-            .padding(.trailing, 10)
+            .padding(.leading, usesPills ? 6 : 7)
+            .padding(.trailing, usesPills ? 13 : 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .inspectorField()
             .overlay {
                 if isHovering || isPickerPresented {
-                    RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
-                        .fill(InspectorControlPalette.hoverFill)
+                    RoundedRectangle(
+                        cornerRadius: usesPills ? InspectorMetrics.controlHeight / 2 : InspectorMetrics.fieldRadius,
+                        style: .continuous
+                    )
+                    .fill(InspectorControlPalette.hoverFill)
                 }
             }
         }
@@ -236,7 +242,7 @@ struct InspectorBackgroundRow: View {
         .help("Choose a background")
         .accessibilityLabel("Background")
         .accessibilityValue(style.displayTitle)
-        .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
+        .popover(isPresented: $isPickerPresented, arrowEdge: arrowEdge) {
             BackgroundPickerPopover(
                 style: $style,
                 rememberedWallpaper: rememberedWallpaper,
@@ -249,6 +255,8 @@ struct InspectorBackgroundRow: View {
                 onPreview: onPreview,
                 onEndPreview: onEndPreview
             )
+            // The picker is a panel of its own, with ordinary fields.
+            .environment(\.inspectorUsesPills, false)
         }
     }
 }

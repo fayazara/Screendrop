@@ -2,8 +2,8 @@
 //  RecordingStudioActions.swift
 //  Screendrop
 //
-//  Studio's two outward actions, Share and Export, as one glass group under
-//  the inspector. Each capsule carries its own job: it fills as a progress
+//  Studio's two outward actions, Share and Export, as one glass group at the
+//  end of the window's toolbar. Each capsule carries its own job: it fills as a progress
 //  bar while running (the other action folds into a circle to give it room),
 //  flashes a green check when the job lands, and a follow-up button - Show in
 //  Finder, Copy Link - melts out beside it. A one-line status above names
@@ -15,6 +15,9 @@ import SwiftUI
 
 struct StudioActionFooter: View {
     @Bindable var model: RecordingStudioModel
+    /// In the window's toolbar there is no room for the status line, so a
+    /// failure is an alert instead.
+    var isInToolbar = false
     /// The one-line status above the actions; dropped where the footer
     /// floats over the stage.
     var showsStatus = true
@@ -28,7 +31,13 @@ struct StudioActionFooter: View {
     /// A failure the status line has shown long enough; it falls back to
     /// the format summary rather than staying until the next job.
     @State private var expiredFailure: String?
+    @State private var alertMessage: Failure?
     @Namespace private var glass
+
+    private struct Failure {
+        let title: String
+        let message: String
+    }
 
     private enum Job {
         case export
@@ -37,7 +46,7 @@ struct StudioActionFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if showsStatus {
+            if showsStatus, !isInToolbar {
                 status
                     .id(statusKey)
                     .transition(AnyTransition(.blurReplace))
@@ -76,9 +85,19 @@ struct StudioActionFooter: View {
                 }
             }
         }
-        .padding(.horizontal, InspectorMetrics.horizontalPadding)
-        .padding(.top, 10)
-        .padding(.bottom, 16)
+        .frame(width: isInToolbar ? (model.canShareToCloud ? 236 : 128) : nil)
+        .padding(.horizontal, isInToolbar ? 0 : InspectorMetrics.horizontalPadding)
+        .padding(.top, isInToolbar ? 0 : 10)
+        .padding(.bottom, isInToolbar ? 0 : 16)
+        .alert(
+            alertMessage?.title ?? "",
+            isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } }),
+            presenting: alertMessage
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
+        }
         .motion(.morph, value: layoutKey)
         .motion(.morphQuick, value: statusKey)
         .task(id: statusKey) {
@@ -91,11 +110,17 @@ struct StudioActionFooter: View {
             lastJob = .export
             expiredFailure = nil
             if case .finished = state { flashExport("Exported") }
+            if isInToolbar, case .failed(let message) = state {
+                alertMessage = Failure(title: "Couldn't Export the Video", message: message)
+            }
         }
         .onChange(of: model.shareState) { _, state in
             lastJob = .share
             expiredFailure = nil
-            if case .finished = state { flashShare("Link Copied") }
+            if case .finished = state { flashShare(isInToolbar ? "Copied" : "Link Copied") }
+            if isInToolbar, case .failed(let message) = state {
+                alertMessage = Failure(title: "Couldn't Share the Video", message: message)
+            }
         }
     }
 
@@ -119,7 +144,7 @@ struct StudioActionFooter: View {
         .disabled(!model.isLoaded || isShareRunning)
         .keyboardShortcut("e", modifiers: .command)
         .glassEffectID("export", in: glass)
-        .popover(isPresented: $isExportOptionsPresented, arrowEdge: .top) {
+        .popover(isPresented: $isExportOptionsPresented, arrowEdge: isInToolbar ? .bottom : .top) {
             RecordingExportOptionsPopover(
                 initialSettings: RecordingExportPreferences.settingsForNextExport(
                     projectSettings: model.exportSettings
@@ -146,7 +171,7 @@ struct StudioActionFooter: View {
         }
         .disabled(!model.isLoaded || isExportRunning)
         .glassEffectID("share", in: glass)
-        .popover(isPresented: $isShareOptionsPresented, arrowEdge: .top) {
+        .popover(isPresented: $isShareOptionsPresented, arrowEdge: isInToolbar ? .bottom : .top) {
             CloudUploadOptionsPopover(
                 suggestedTitle: model.projectDisplayName,
                 onConfirm: model.shareToCloud

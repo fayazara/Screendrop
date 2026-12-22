@@ -155,9 +155,13 @@ struct InspectorSlider: View {
     private static let zeroDetentDistance: CGFloat = 4
     private static let valueWidth: CGFloat = 46
 
+    /// Round ends need more room beside the text; the value gives it up.
+    private var sidePadding: CGFloat { usesPills ? 12 : 8 }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.inspectorUsesCards) private var usesCards
+    @Environment(\.inspectorUsesPills) private var usesPills
     @FocusState private var focusedPart: FocusedPart?
     @State private var draftText = ""
     @State private var editingBaselineText = ""
@@ -183,7 +187,10 @@ struct InspectorSlider: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: InspectorMetrics.fieldRadius, style: .continuous)
+        let shape = RoundedRectangle(
+            cornerRadius: usesPills ? InspectorMetrics.controlHeight / 2 : InspectorMetrics.fieldRadius,
+            style: .continuous
+        )
 
         HStack(spacing: 4) {
             scrubHandle
@@ -225,7 +232,7 @@ struct InspectorSlider: View {
             .foregroundStyle(isActive ? Color.primary.opacity(0.85) : Color.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.leading, 8)
+            .padding(.leading, sidePadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(
@@ -281,8 +288,8 @@ struct InspectorSlider: View {
             .font(.inspectorNumeric)
             .foregroundStyle(.primary.opacity(0.85))
             .multilineTextAlignment(.trailing)
-            .frame(width: Self.valueWidth)
-            .padding(.trailing, 8)
+            .frame(width: usesPills ? 38 : Self.valueWidth)
+            .padding(.trailing, sidePadding)
             .frame(maxHeight: .infinity)
             .focused($focusedPart, equals: .value)
             .onSubmit {
