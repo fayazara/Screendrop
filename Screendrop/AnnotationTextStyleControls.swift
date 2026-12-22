@@ -10,57 +10,13 @@ struct AnnotationTextStyleControls: View {
     @Bindable var model: AnnotationEditorModel
     @State private var fontSizeText = ""
     @FocusState private var isFontSizeFieldFocused: Bool
+    /// In a glass row the controls sit side by side.
+    @Environment(\.inspectorUsesPills) private var usesPills
 
     var body: some View {
-        VStack(spacing: InspectorMetrics.rowSpacing) {
-            fontFamilyMenu
-                .frame(minWidth: 0, maxWidth: .infinity)
-
-            AnnotationSwatchStrip(selectedSwatch: model.selectedSwatch) { swatch in
-                model.setSwatch(swatch)
-            }
-
-            HStack(spacing: 6) {
-                fontSizeStepper
-
-                Spacer()
-
-                InspectorSegmented(
-                    options: TextStyleSegment.allCases,
-                    isSelected: { segment in
-                        switch segment {
-                        case .bold: model.selectedTextIsBold
-                        case .italic: model.selectedTextIsItalic
-                        case .underline: model.selectedTextIsUnderline
-                        }
-                    },
-                    onTap: { segment in
-                        switch segment {
-                        case .bold: model.selectedTextIsBold.toggle()
-                        case .italic: model.selectedTextIsItalic.toggle()
-                        case .underline: model.selectedTextIsUnderline.toggle()
-                        }
-                    },
-                    label: { segment in
-                        Text(segment.title)
-                            .font(segment.font)
-                            .underline(segment == .underline)
-                    }
-                )
-                .frame(width: 90)
-            }
-
-            InspectorSegmented(
-                options: TextAlignmentSegment.allCases,
-                isSelected: { $0 == TextAlignmentSegment(model.selectedTextAlignment) },
-                onTap: { model.selectedTextAlignment = $0.nsTextAlignment },
-                label: { segment in
-                    Image(systemName: segment.systemImage)
-                        .font(.system(size: 11, weight: .semibold))
-                }
-            )
+        Group {
+            if usesPills { row } else { column }
         }
-        .frame(maxWidth: .infinity)
         .onAppear(perform: syncFontSizeText)
         .onDisappear(perform: commitFontSizeText)
         .onChange(of: model.selectedTextFontSize) { _, _ in
@@ -78,6 +34,83 @@ struct AnnotationTextStyleControls: View {
                 commitFontSizeText()
             }
         }
+    }
+
+    private var column: some View {
+        VStack(spacing: InspectorMetrics.rowSpacing) {
+            fontFamilyMenu
+                .frame(minWidth: 0, maxWidth: .infinity)
+
+            swatches
+
+            HStack(spacing: 6) {
+                fontSizeStepper
+
+                Spacer()
+
+                stylePicker
+            }
+
+            alignmentPicker
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            fontFamilyMenu
+                .frame(width: 112)
+            swatches
+                .frame(width: 276)
+            fontSizeStepper
+            stylePicker
+            alignmentPicker
+                .frame(width: 112)
+        }
+    }
+
+    private var swatches: some View {
+        AnnotationSwatchStrip(selectedSwatch: model.selectedSwatch) { swatch in
+            model.setSwatch(swatch)
+        }
+    }
+
+    private var stylePicker: some View {
+        InspectorSegmented(
+            options: TextStyleSegment.allCases,
+            isSelected: { segment in
+                switch segment {
+                case .bold: model.selectedTextIsBold
+                case .italic: model.selectedTextIsItalic
+                case .underline: model.selectedTextIsUnderline
+                }
+            },
+            onTap: { segment in
+                switch segment {
+                case .bold: model.selectedTextIsBold.toggle()
+                case .italic: model.selectedTextIsItalic.toggle()
+                case .underline: model.selectedTextIsUnderline.toggle()
+                }
+            },
+            label: { segment in
+                Text(segment.title)
+                    .font(segment.font)
+                    .underline(segment == .underline)
+            }
+        )
+        .frame(width: 90)
+    }
+
+    private var alignmentPicker: some View {
+        InspectorSegmented(
+            options: TextAlignmentSegment.allCases,
+            isSelected: { $0 == TextAlignmentSegment(model.selectedTextAlignment) },
+            onTap: { model.selectedTextAlignment = $0.nsTextAlignment },
+            label: { segment in
+                Image(systemName: segment.systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+        )
     }
 
     private var fontFamilyMenu: some View {
@@ -106,7 +139,7 @@ struct AnnotationTextStyleControls: View {
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, usesPills ? 12 : 8)
             .inspectorField()
         }
         .menuStyle(.button)

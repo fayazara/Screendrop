@@ -19,7 +19,8 @@
 //    M            add or remove a marker
 //    N            snapping on / off
 //    ⇧S           skimming on / off
-//    ⌫            delete the selection, or the marked range
+//    ⌫            delete the marked range, or the selection
+//    ⌘= ⌘- ⌘0     zoom the timeline in / out / to fit
 //
 //  Keys with ⌘ or ⌥ (⌘B, ⇧⌘B, ⌥⌘B, ⌥[, ⌥], ⌥X, ⌘D) are menu items in
 //  `StudioCommands`, so they show in the menu bar and fire once.
@@ -34,6 +35,9 @@ struct StudioKeyCommands: NSViewRepresentable {
         case toggleSnapping
         case toggleSkimming
         case delete
+        case zoomIn
+        case zoomOut
+        case fit
     }
 
     let model: RecordingStudioModel
@@ -126,6 +130,17 @@ struct StudioKeyCommands: NSViewRepresentable {
                 return true
             default:
                 break
+            }
+
+            // The timeline's scale. These have no menu item of their own that
+            // is always in the window, so they're answered here.
+            if modifiers.subtracting(.shift) == .command {
+                switch key {
+                case "=", "+": perform?(.zoomIn); return true
+                case "-": perform?(.zoomOut); return true
+                case "0": perform?(.fit); return true
+                default: break
+                }
             }
 
             if modifiers == .shift, key == "s" {

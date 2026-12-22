@@ -528,11 +528,11 @@ private enum CardSpring {
     private static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Picking a button up.
-    static var lift: Animation? { reducesMotion ? nil : .spring(duration: 0.3, bounce: 0.35) }
+    static var lift: Animation? { reducesMotion ? nil : .boundedSpring(duration: 0.3, bounce: 0.35) }
     /// Everything making room or changing shape while a button moves.
-    static var reflow: Animation? { reducesMotion ? nil : .spring(duration: 0.4, bounce: 0.3) }
+    static var reflow: Animation? { reducesMotion ? nil : .boundedSpring(duration: 0.4, bounce: 0.3) }
     /// The button dropping into its spot.
-    static var settle: Animation? { reducesMotion ? nil : .spring(duration: 0.38, bounce: 0.32) }
+    static var settle: Animation? { reducesMotion ? nil : .boundedSpring(duration: 0.38, bounce: 0.32) }
     /// The lifted button turning between a circle and a pill: a strong
     /// ease-in-out with no overshoot, retargeting cleanly if the pointer
     /// crosses back mid-change.

@@ -25,6 +25,10 @@ def main():
 import CoreGraphics
 nonisolated struct RecordingStudioStyle {
     var padding: CGFloat = 0.04
+    var minimumFrameInset: CGFloat = 0
+    var shadow: CGFloat = 0.45
+    var background: Background = .none
+    enum Background { case none }
     var cornerRadius: CGFloat = 0.03
     var camera = Camera()
     struct Camera: Sendable {

@@ -913,11 +913,12 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     private let mediaDirectory: URL?
     private let overlayImages = RecordingOverlayImageStore()
     private var artworkImageCache: [String: CGImage] = [:]
-    private lazy var pointerMaterialRenderer = PointerMaterialRenderer()
     private let pointerScale: CGFloat
     private let colorSpace: CGColorSpace
     /// The background alone, for frames inside a layout morph.
     private let plainBackdrop: CGImage?
+    // The wallpaper stays fixed while a camera layout moves the screen.
+    private let frostedBackdrop: CGImage?
     private let timing: RecordingExportTiming
     private var metalFailed = false
     private(set) var metalFrameCount = 0
@@ -1001,12 +1002,18 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         self.timing = timing
         self.pointerScale = style.cursorScale
         self.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        self.plainBackdrop = Self.renderBackdrop(
-            canvasSize: canvasSize,
-            layout: nil,
-            style: style,
-            colorSpace: colorSpace
+        let background = Self.renderBackdrop(
+            canvasSize: canvasSize, layout: nil, style: style, colorSpace: colorSpace
         )
+        self.plainBackdrop = background
+        let frost = style.border.frostRadius(for: canvasSize, background: style.background)
+        if frost > 0, let background {
+            self.frostedBackdrop = AnnotationMockupEffectsRenderer.frostedBackground(
+                background, radius: frost, colorSpace: colorSpace
+            )
+        } else {
+            self.frostedBackdrop = nil
+        }
     }
 
     /// The layout state and resolved layout at an editor time. The zoom
@@ -1060,7 +1067,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 canvasSize: canvasSize,
                 layout: layout.screenOpacity > 0.001 ? layout : nil,
                 style: style,
-                colorSpace: colorSpace
+                colorSpace: colorSpace,
+                frost: frostedBackdrop
             )
         )
         layoutResources.append((key, resources))
@@ -1327,6 +1335,15 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 drawMorphingScreen(screenImage, editorTime: editorTime, opacity: screenOpacity, in: context)
             }
             renderedScreen = true
+        }
+
+        // Settled layouts bake the ring into their cached backdrop. A moving
+        // card needs the current outline after either Metal or CPU draws it.
+        if settled == nil, !reusedScreen, screenOpacity > 0.001,
+           let ring = StudioScreenBorder(
+               settings: style.border, rect: flipped(layout.cardRect), radius: layout.cardCornerRadius
+           ) {
+            ring.draw(in: context, top: ring.bounds.maxY, frost: frostedBackdrop, opacity: screenOpacity)
         }
 
         if shouldCacheScreen, !reusedScreen, renderedScreen {
@@ -1979,7 +1996,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             )
         }
         var artworkPlacement: (image: CGImage, rect: CGRect, transform: CGAffineTransform)?
-        var material: (material: PointerMaterial, radius: CGFloat)?
         if let resolved = artwork(for: pointer, in: pointerTimeline) {
             let height = layout.contentFillSize.height
                 * PointerArtworkMetrics.heightRatio
@@ -1987,9 +2003,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 * resolved.intrinsicScale
             let size = CGSize(width: height * resolved.aspectRatio, height: height)
             let interactionScale = CGFloat(max(pointer.magnification, 0.1))
-            if let pointerMaterial = resolved.material {
-                material = (pointerMaterial, size.width * PointerShape.circleRadiusRatio * interactionScale)
-            }
             let transform = CGAffineTransform(translationX: tip.x, y: tip.y)
                 .rotated(by: resolved.leans ? -CGFloat(pointer.tiltDegrees * .pi / 180) : 0)
                 .scaledBy(x: interactionScale, y: interactionScale)
@@ -2072,11 +2085,13 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
 
         if let artworkPlacement {
             context.setAlpha(CGFloat(min(max(pointer.opacity, 0), 1)) * overlayOpacity)
-            if let material {
-                pointerMaterialRenderer.draw(material.material, center: tip, radius: material.radius, in: context)
+            let rect = artworkPlacement.rect.applying(artworkPlacement.transform)
+            if style.cursorStyle != .liquidGlass || !LiquidGlassCursor.draw(
+                in: context, center: tip, radius: rect.height * PointerShape.circleRadiusRatio
+            ) {
+                context.concatenate(artworkPlacement.transform)
+                context.draw(artworkPlacement.image, in: artworkPlacement.rect)
             }
-            context.concatenate(artworkPlacement.transform)
-            context.draw(artworkPlacement.image, in: artworkPlacement.rect)
         }
         context.restoreGState()
     }
@@ -2359,7 +2374,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         anchor: CGPoint,
         aspectRatio: CGFloat,
         intrinsicScale: CGFloat,
-        material: PointerMaterial?,
         leans: Bool
     )? {
         if let resolved = timeline.artwork(id: pointer.artworkID),
@@ -2369,7 +2383,6 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 resolved.normalizedAnchor,
                 resolved.aspectRatio,
                 resolved.intrinsicScale,
-                PointerShape(artworkID: resolved.artworkID)?.material,
                 resolved.leans
             )
         }
@@ -2427,7 +2440,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         canvasSize: CGSize,
         layout: RecordingStudioLayout?,
         style: RecordingStudioStyle,
-        colorSpace: CGColorSpace
+        colorSpace: CGColorSpace,
+        frost: CGImage? = nil
     ) -> CGImage? {
         guard let context = CGContext(
             data: nil,
@@ -2520,6 +2534,14 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                 blur: blur,
                 color: CGColor(gray: 0, alpha: 0.55 * style.shadow)
             )
+        }
+
+        if let layout {
+            var rect = layout.cardRect
+            rect.origin.y = canvasSize.height - rect.maxY
+            if let ring = StudioScreenBorder(settings: style.border, rect: rect, radius: layout.cardCornerRadius) {
+                ring.draw(in: context, top: ring.bounds.maxY, frost: frost)
+            }
         }
 
         return context.makeImage()

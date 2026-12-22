@@ -155,7 +155,7 @@ private struct AnnotationDockButton: View {
     }
 }
 
-private extension AnnotationTool {
+extension AnnotationTool {
     /// The single-key shortcut AnnotationKeyboard maps to this tool.
     var shortcutKey: String? {
         switch self {

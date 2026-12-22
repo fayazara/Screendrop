@@ -7,7 +7,7 @@ import Foundation
 import Observation
 
 /// A named, reusable snapshot of the Studio's background, layout (padding,
-/// corner radius, shadow), cursor size, and camera bubble settings.
+/// corner radius, border, shadow), cursor size, and camera bubble settings.
 struct RecordingStudioStylePreset: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
@@ -30,7 +30,9 @@ struct RecordingStudioStylePreset: Identifiable, Codable, Equatable {
     }
 
     func matches(_ candidate: RecordingStudioStyle) -> Bool {
-        style == StoredRecordingStudioStyle(candidate)
+        var stored = StoredRecordingStudioStyle(candidate)
+        if style.border == nil, candidate.border == .init(style: .glass) { stored.border = nil }
+        return style == stored
     }
 
     var hasMissingWallpaper: Bool {

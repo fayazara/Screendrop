@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum CaptureLibraryAction: String {
     /// Double-click or Space: Edit for a video, Quick Look for anything else.
@@ -7,6 +8,7 @@ enum CaptureLibraryAction: String {
     case preview = "Quick Look"
     case edit = "Edit"
     case rename = "Rename…"
+    case duplicate = "Duplicate"
     case copy = "Copy"
     case export = "Export…"
     case reveal = "Reveal in Finder"
@@ -44,6 +46,10 @@ struct CaptureLibraryCollection: NSViewRepresentable {
             guard let coordinator, !coordinator.parent.isBusy else { return }
             coordinator.parent.onAction(action)
         }
+        // Files leave as copies; nothing is moved out of the Library or
+        // reordered inside it.
+        collection.setDraggingSourceOperationMask(.copy, forLocal: false)
+        collection.setDraggingSourceOperationMask([], forLocal: true)
         collection.contextMenuProvider = { [weak coordinator = context.coordinator] event in
             coordinator?.menu(for: event)
         }
@@ -123,6 +129,19 @@ struct CaptureLibraryCollection: NSViewRepresentable {
             }
         }
 
+        // MARK: Dragging out
+
+        func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
+            !parent.isBusy && indexPaths.allSatisfy { parent.items.indices.contains($0.item) }
+        }
+
+        /// Every selected capture goes along: NSCollectionView drags the whole
+        /// selection when the drag starts on a selected tile.
+        func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
+            guard parent.items.indices.contains(indexPath.item) else { return nil }
+            return LibraryDragWriter.writer(for: parent.items[indexPath.item])
+        }
+
         private func selectionChanged() {
             guard !updating, let collection else { return }
             parent.selection = Set(collection.selectionIndexPaths.compactMap {
@@ -140,7 +159,7 @@ struct CaptureLibraryCollection: NSViewRepresentable {
             let count = collection.selectionIndexPaths.count
             let menu = NSMenu()
             menu.autoenablesItems = false
-            for action in [CaptureLibraryAction.preview, .edit, .rename, .copy, .export, .reveal, .trash] {
+            for action in [CaptureLibraryAction.preview, .edit, .rename, .duplicate, .copy, .export, .reveal, .trash] {
                 if action == .copy || action == .trash { menu.addItem(.separator()) }
                 let item = NSMenuItem(title: action.rawValue, action: #selector(performMenuAction(_:)), keyEquivalent: "")
                 item.target = self
@@ -184,6 +203,7 @@ final class LibraryCollectionView: NSCollectionView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command), event.charactersIgnoringModifiers == "c" { command?(.copy); return }
         if flags.contains(.command), event.keyCode == 51 { command?(.trash); return }
+        if flags == .command, event.charactersIgnoringModifiers == "d" { command?(.duplicate); return }
         if !flags.contains(.command), !flags.contains(.control), !flags.contains(.option) {
             if event.keyCode == 49 { command?(.open); return }
             if event.keyCode == 36 { command?(.rename); return }
@@ -520,4 +540,76 @@ struct LibraryCellContent: View {
                 }
             }
     }
+}
+
+/// What a dragged capture puts on the pasteboard. Screenshots and recordings
+/// whose export is current go as plain file URLs, which every app accepts.
+/// A recording with edits not yet rendered goes as a file promise, so the
+/// drop itself renders it rather than the drag stalling to encode.
+enum LibraryDragWriter {
+    static func writer(for item: CaptureLibraryItem) -> any NSPasteboardWriting {
+        guard let session = item.session else { return item.fileURL as NSURL }
+        if let fresh = session.freshFinalURL(matching: session.effectiveEditDocument()) { return fresh as NSURL }
+        return LibraryRecordingPromise(mediaURL: item.fileURL, name: item.name,
+                                       fileExtension: VideoExportContainer.default.fileExtension)
+    }
+}
+
+/// Renders a recording's deliverable when the drop asks for the file, then
+/// copies it to where the drop wants it. The provider is its own delegate
+/// because NSFilePromiseProvider holds its delegate weakly.
+nonisolated final class LibraryRecordingPromise: NSFilePromiseProvider, NSFilePromiseProviderDelegate, @unchecked Sendable {
+    private let mediaURL: URL
+    private let name: String
+    private let fileExtension: String
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    init(mediaURL: URL, name: String, fileExtension: String) {
+        self.mediaURL = mediaURL
+        self.name = name
+        self.fileExtension = fileExtension
+        super.init()
+        let type = UTType(filenameExtension: fileExtension) ?? .movie
+        self.fileType = type.identifier
+        self.delegate = self
+    }
+
+    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let stem = (safe as NSString).pathExtension.lowercased() == fileExtension.lowercased()
+            ? (safe as NSString).deletingPathExtension : safe
+        return "\(stem.isEmpty ? "Recording" : stem).\(fileExtension)"
+    }
+
+    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue { queue }
+
+    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, writePromiseTo url: URL,
+                             completionHandler: @escaping (Error?) -> Void) {
+        let completion = PromiseCompletion(completionHandler)
+        let mediaURL = mediaURL
+        Task { @MainActor in
+            do {
+                StudioProjectRegistry.shared.flushDrafts()
+                let source = try await RecordingDeliverable.resolve(for: mediaURL)
+                try await Task.detached(priority: .userInitiated) {
+                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                    try FileManager.default.copyItem(at: source, to: url)
+                }.value
+                completion.call(nil)
+            } catch {
+                completion.call(error)
+            }
+        }
+    }
+}
+
+/// Carries AppKit's promise completion across to the main actor.
+private nonisolated final class PromiseCompletion: @unchecked Sendable {
+    private let handler: (Error?) -> Void
+    init(_ handler: @escaping (Error?) -> Void) { self.handler = handler }
+    func call(_ error: Error?) { handler(error) }
 }

@@ -4,11 +4,12 @@
 //
 //  Touch-ups for the talking head: a soft light on the face and smoother
 //  skin. Vision finds each face's landmarks; masks drawn from them steer
-//  a lift of the face's shadows and midtones, and an edge-preserving blur
-//  over the skin - one `studioFaceTouchUp` kernel - with the eyes, brows
-//  and lips cut out. The camera movie is never changed: the preview runs
-//  the touch-up as the camera player's video composition, the export on
-//  each decoded camera frame, through the same renderer.
+//  a lift of the face's shadows and midtones, and blemish healing with an
+//  edge-preserving blur over the skin - one `studioFaceTouchUp` kernel -
+//  with the eyes, brows and lips cut out. The camera movie is never
+//  changed: the preview runs the touch-up as the camera player's video
+//  composition, the export on each decoded camera frame, through the same
+//  renderer.
 //
 
 import AVFoundation
@@ -22,7 +23,8 @@ import Vision
 nonisolated struct StudioCameraBeauty: Equatable, Sendable {
     /// 0...1: how much the face's shadows and midtones are lifted.
     var faceLight: CGFloat = 0
-    /// 0...1: how much of the edge-preserving blur shows on the skin.
+    /// 0...1: how much blemishes are healed and the skin evened. Healing
+    /// is all there by the middle; the rest is blur.
     var skinSmoothing: CGFloat = 0
 
     var isActive: Bool {
@@ -197,18 +199,27 @@ nonisolated final class StudioCameraBeautyRenderer: @unchecked Sendable {
         // A blemish is a few hundredths of a face across.
         let step = max(1, faceWidth * 0.008)
         let smoothing = min(max(beauty.skinSmoothing, 0), 1)
-        // Eased, so the middle of the slider already does most of the work.
-        let blend = 1 - (1 - smoothing) * (1 - smoothing)
+        let spots = (smoothing > 0.005 ? Self.spots(on: faces, in: normalized) : nil)
+            ?? CIImage(color: .black).cropped(to: frame)
         guard let result = try? StudioFaceTouchUpKernel.apply(
             withExtent: frame,
-            inputs: [normalized.clampedToExtent(), masks.skin.clampedToExtent(), masks.light.clampedToExtent()],
+            inputs: [
+                normalized.clampedToExtent(), masks.skin.clampedToExtent(), masks.light.clampedToExtent(),
+                spots.clampedToExtent()
+            ],
             arguments: [
                 "step": Float(step),
-                "rangeSigma": Float(0.04 + 0.08 * smoothing),
-                // Never all the way, and some fine texture always comes back,
-                // so the skin doesn't read as plastic.
-                "smoothing": Float(0.95 * blend),
-                "grain": Float(0.6 - 0.3 * smoothing),
+                "fineStep": Int32(max(1, (step * 0.2).rounded())),
+                "rangeSigma": Float(0.035 + 0.065 * smoothing),
+                // Blemishes go first: healing is all there by the middle of
+                // the slider, while the blur that evens everything else
+                // comes in slowly, never all the way, and most of the fine
+                // texture always comes back. Blur is what reads as plastic.
+                "smoothing": Float(0.7 * smoothing * (0.4 + 0.6 * smoothing)),
+                "grain": Float(0.75 - 0.3 * smoothing),
+                "healing": Float(min(1, smoothing * 2)),
+                // Further up the slider fainter marks count as blemishes.
+                "healThreshold": Float(0.02 - 0.012 * smoothing),
                 // The light mask's face sits at `faceLightLevel`, so the
                 // shadows under the eyes can take a little more; this puts
                 // the face itself back at full strength.
@@ -219,6 +230,72 @@ nonisolated final class StudioCameraBeautyRenderer: @unchecked Sendable {
         return result
             .cropped(to: frame)
             .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
+    }
+
+    /// Spots are looked for on a copy where the face is this wide: wide
+    /// enough to show one, small enough that the camera's grain is gone.
+    private static let spotFaceWidth: CGFloat = 240
+    /// The widest spot healed, as a share of the face's width.
+    private static let widestSpot: CGFloat = 0.07
+
+    /// How much darker each channel is than the skin around it, wherever
+    /// that's a spot: black elsewhere, and the image's size.
+    ///
+    /// The image is closed (the brightest of a run of pixels, then the
+    /// darkest of those) along a short line, which fills anything dark
+    /// that is narrower than the line along it. A spot is narrow every
+    /// way, a crease or a hair isn't along its own length, so the darkest
+    /// of the closings along eight directions has the spots filled and the
+    /// lines still there. What it added to the image is the spots.
+    private static func spots(on faces: [StudioFaceShape], in image: CIImage) -> CIImage? {
+        let frame = image.extent
+        let faceWidth = (faces.map(\.box.width).max() ?? 0) * frame.width
+        guard faceWidth > 8 else { return nil }
+        let region = faces
+            .map { face in
+                CGRect(
+                    x: face.box.minX * frame.width, y: face.box.minY * frame.height,
+                    width: face.box.width * frame.width, height: face.box.height * frame.height
+                ).insetBy(dx: -face.box.width * frame.width * 0.3, dy: -face.box.height * frame.height * 0.5)
+            }
+            .reduce(CGRect.null) { $0.union($1) }
+            .intersection(frame)
+            .integral
+        guard !region.isEmpty else { return nil }
+
+        let scale = min(1, spotFaceWidth / faceWidth)
+        let shrink = CGAffineTransform(scaleX: scale, y: scale)
+        let small = image.cropped(to: region).transformed(by: shrink)
+        let bounds = small.extent
+        // Under what's left of the grain, which closing would fill too.
+        let soft = small.clampedToExtent().applyingGaussianBlur(sigma: faceWidth * scale * 0.0025)
+        let length = Int((faceWidth * scale * widestSpot / 2).rounded()) * 2 + 1
+        guard length >= 3 else { return nil }
+
+        var filled: CIImage?
+        // Each turn of the image gives two directions, a row and a column.
+        for angle: CGFloat in [0, .pi / 4, .pi / 8, -.pi / 8] {
+            let turn = CGAffineTransform(rotationAngle: angle)
+            let turned = soft.transformed(by: turn)
+            for line in [(width: length, height: 1), (width: 1, height: length)] {
+                let size: [String: Any] = ["inputWidth": line.width, "inputHeight": line.height]
+                let closed = turned
+                    .applyingFilter("CIMorphologyRectangleMaximum", parameters: size)
+                    .applyingFilter("CIMorphologyRectangleMinimum", parameters: size)
+                    .transformed(by: turn.inverted())
+                    .cropped(to: bounds)
+                filled = filled.map {
+                    closed.applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: $0])
+                } ?? closed
+            }
+        }
+        guard let filled else { return nil }
+        // Closing only ever brightens, so the difference is what it added.
+        return filled
+            .applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: soft.cropped(to: bounds)])
+            .transformed(by: shrink.inverted())
+            .composited(over: CIImage(color: .black))
+            .cropped(to: frame)
     }
 
     /// The skin mask - the face with its eyes, brows and lips cut out - and
@@ -346,9 +423,12 @@ nonisolated final class StudioFaceTouchUpKernel: CIImageProcessorKernel {
     private struct Parameters {
         var offset: SIMD2<Int32>
         var step: Float
+        var fineStep: Int32
         var rangeSigma: Float
         var smoothing: Float
         var grain: Float
+        var healing: Float
+        var healThreshold: Float
         var light: Float
     }
 
@@ -362,7 +442,7 @@ nonisolated final class StudioFaceTouchUpKernel: CIImageProcessorKernel {
     override class var outputFormat: CIFormat { .RGBAh }
 
     override class func formatForInput(at input: Int32) -> CIFormat {
-        input == 0 ? .RGBAh : .R8
+        input == 0 || input == 3 ? .RGBAh : .R8
     }
 
     override class func roi(forInput input: Int32, arguments: [String: Any]?, outputRect: CGRect) -> CGRect {
@@ -376,10 +456,11 @@ nonisolated final class StudioFaceTouchUpKernel: CIImageProcessorKernel {
         arguments: [String: Any]?,
         output: any CIImageProcessorOutput
     ) throws {
-        guard let inputs, inputs.count == 3,
+        guard let inputs, inputs.count == 4,
               let source = inputs[0].metalTexture,
               let skin = inputs[1].metalTexture,
               let light = inputs[2].metalTexture,
+              let spots = inputs[3].metalTexture,
               let destination = output.metalTexture,
               let commandBuffer = output.metalCommandBuffer,
               let pipeline = pipeline(for: commandBuffer.device),
@@ -395,16 +476,20 @@ nonisolated final class StudioFaceTouchUpKernel: CIImageProcessorKernel {
                 Int32((inputs[0].region.maxY - output.region.maxY).rounded())
             ),
             step: arguments?["step"] as? Float ?? 1,
+            fineStep: arguments?["fineStep"] as? Int32 ?? 1,
             rangeSigma: arguments?["rangeSigma"] as? Float ?? 0.05,
             smoothing: arguments?["smoothing"] as? Float ?? 0,
             grain: arguments?["grain"] as? Float ?? 0,
+            healing: arguments?["healing"] as? Float ?? 0,
+            healThreshold: arguments?["healThreshold"] as? Float ?? 0.05,
             light: arguments?["light"] as? Float ?? 0
         )
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(skin, index: 1)
         encoder.setTexture(light, index: 2)
-        encoder.setTexture(destination, index: 3)
+        encoder.setTexture(spots, index: 3)
+        encoder.setTexture(destination, index: 4)
         encoder.setBytes(&parameters, length: MemoryLayout<Parameters>.stride, index: 0)
         let threadWidth = pipeline.threadExecutionWidth
         let threadHeight = max(1, min(8, pipeline.maxTotalThreadsPerThreadgroup / threadWidth))

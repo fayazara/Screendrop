@@ -9,7 +9,6 @@
 //
 
 import CoreGraphics
-import CoreImage
 import Foundation
 import ImageIO
 
@@ -21,14 +20,16 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
     case rounded
     case sharp
     case triangle
+    case soft
     case transparent
-    case frosted
+    case liquidGlass
 
     /// Projects saved with a style this build no longer has open on the
-    /// macOS arrow instead of failing to load.
+    /// macOS arrow instead of failing to load; the retired frosted circle
+    /// keeps its existing Circle fallback.
     init(from decoder: Decoder) throws {
         let rawValue = try decoder.singleValueContainer().decode(String.self)
-        self = RecordingCursorStyle(rawValue: rawValue) ?? .system
+        self = rawValue == "frosted" ? .transparent : RecordingCursorStyle(rawValue: rawValue) ?? .system
     }
 
     var title: String {
@@ -38,8 +39,9 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
         case .rounded: "Rounded"
         case .sharp: "Sharp"
         case .triangle: "Triangle"
-        case .transparent: "Transparent"
-        case .frosted: "Frosted"
+        case .soft: "Soft"
+        case .transparent: "Circle"
+        case .liquidGlass: "Liquid Glass"
         }
     }
 
@@ -50,17 +52,44 @@ nonisolated enum RecordingCursorStyle: String, Codable, CaseIterable, Sendable {
         case .rounded: .rounded
         case .sharp: .sharp
         case .triangle: .triangle
+        case .soft: .soft
         case .transparent: .transparent
-        case .frosted: .frosted
+        case .liquidGlass: .liquidGlass
         }
     }
 }
 
-/// What a circle pointer does to the video beneath it. The artwork carries
-/// only its tint and rim; the renderer draws this inside the circle first.
-nonisolated enum PointerMaterial: Sendable {
-    /// The blurred, lightened backdrop of macOS window chrome.
-    case frosted
+/// How an arrow pointer turns while it moves. Hands, circles and other
+/// cursors always stay upright.
+nonisolated enum RecordingCursorTilt: String, Codable, CaseIterable, Sendable {
+    /// Never turns.
+    case upright
+    /// Sways a few degrees with sideways speed.
+    case lean
+    /// Turns its tip toward where it is heading.
+    case follow
+
+    /// Projects saved with a tilt this build doesn't know keep the lean.
+    init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        self = RecordingCursorTilt(rawValue: rawValue) ?? .lean
+    }
+
+    var title: String {
+        switch self {
+        case .upright: "Upright"
+        case .lean: "Lean"
+        case .follow: "Follow"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .upright: "The pointer never turns"
+        case .lean: "The pointer sways a little as it moves sideways"
+        case .follow: "The pointer turns toward where it is heading, and settles back when it stops"
+        }
+    }
 }
 
 nonisolated enum PointerShape: String, CaseIterable, Sendable {
@@ -68,9 +97,10 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
     case rounded
     case sharp
     case triangle
+    case soft
     case hand
     case transparent
-    case frosted
+    case liquidGlass
 
     init?(artworkID: String) {
         guard artworkID.hasPrefix("shape-") else { return nil }
@@ -85,15 +115,8 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
 
     var isCircle: Bool {
         switch self {
-        case .transparent, .frosted: true
+        case .transparent, .liquidGlass: true
         default: false
-        }
-    }
-
-    var material: PointerMaterial? {
-        switch self {
-        case .frosted: .frosted
-        default: nil
         }
     }
 
@@ -155,8 +178,9 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
         case .rounded: CGPoint(x: 27, y: 27)
         case .sharp: CGPoint(x: 29, y: 29)
         case .triangle: CGPoint(x: 39, y: 39)
+        case .soft: CGPoint(x: 30, y: 30)
         case .hand: CGPoint(x: 78, y: 30)
-        case .transparent, .frosted: CGPoint(x: Self.canvas / 2, y: Self.canvas / 2)
+        case .transparent, .liquidGlass: CGPoint(x: Self.canvas / 2, y: Self.canvas / 2)
         }
     }
 
@@ -178,6 +202,13 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
             [Outline(fills: true, lineWidth: 20, isRound: false, path: """
             M34.9984 51.7987C31.5201 39.7099 42.7099 28.5201 54.7987 31.9984L221.466 79.953C234.78 83.7836 237.294 101.669 225.836 109.457C176.203 143.195 145.372 173.444 112.534 222.153C104.736 233.719 86.6395 231.279 82.7824 217.873L34.9984 51.7987Z
             """)]
+        case .soft:
+            // Drawn in Figma on a 116-unit frame, scaled by 2.1 onto the canvas;
+            // its thinner outline is kept in proportion. The right wing mirrors
+            // the bottom one over the diagonal, so the two match exactly.
+            [Outline(fills: true, lineWidth: 14.7, isRound: false, path: """
+            M71.83 217.31L22.3 61.88C14.51 37.43 37.43 14.51 61.88 22.3L217.31 71.83C246.33 81.08 246.64 122.02 217.77 131.71L164.19 149.69C154.77 152.85 152.85 154.77 149.69 164.19L131.71 217.77C122.02 246.64 81.08 246.33 71.83 217.31Z
+            """)]
         case .hand:
             [
                 Outline(fills: true, lineWidth: 16, isRound: true, path: """
@@ -187,7 +218,7 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
                 Outline(fills: false, lineWidth: 16, isRound: true, path: "M149.1 189.979L147.781 145.142"),
                 Outline(fills: false, lineWidth: 16, isRound: true, path: "M122.72 145.142V189.979")
             ]
-        case .transparent, .frosted:
+        case .transparent, .liquidGlass:
             []
         }
     }
@@ -212,7 +243,15 @@ nonisolated enum PointerShape: String, CaseIterable, Sendable {
         let scale = CGFloat(pixelSize) / Self.canvas
         context.translateBy(x: 0, y: CGFloat(pixelSize))
         context.scaleBy(x: scale, y: -scale)
-        if isCircle {
+        if self == .liquidGlass {
+            // Only the style picker uses this swatch. During playback and
+            // export the lens takes its color from the underlying frame.
+            let diameter = CGFloat(pixelSize) * Self.circleRadiusRatio * 2
+            let disc = CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter)
+            context.translateBy(x: Self.canvas / 2, y: Self.canvas / 2)
+            context.scaleBy(x: 1 / scale, y: -1 / scale)
+            LiquidGlassCursor.drawSwatch(in: context, disc: disc)
+        } else if isCircle {
             drawCircle(in: context, scale: scale)
         } else {
             context.concatenate(uprightTransform)
@@ -283,8 +322,8 @@ nonisolated extension PointerShape {
         context.saveGState()
         context.setShadow(
             offset: CGSize(width: shift * scale, height: 0),
-            blur: (self == .transparent ? 6 : 12) * scale,
-            color: CGColor(gray: 0, alpha: self == .transparent ? 0.2 : 0.28)
+            blur: 8 * scale,
+            color: CGColor(gray: 0, alpha: 0.12)
         )
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fillEllipse(in: disc.offsetBy(dx: -shift, dy: 0))
@@ -294,148 +333,14 @@ nonisolated extension PointerShape {
         context.fillEllipse(in: disc)
         context.restoreGState()
 
-        switch self {
-        case .transparent:
-            // A soft white ball, lit a little from the top left and greying
-            // toward its edge, with the video faintly showing through.
-            context.saveGState()
-            context.addEllipse(in: disc)
-            context.clip()
-            let colors = [
-                CGColor(gray: 1, alpha: 0.88),
-                CGColor(gray: 0.95, alpha: 0.82),
-                CGColor(gray: 0.8, alpha: 0.78)
-            ] as CFArray
-            if let gradient = CGGradient(colorsSpace: nil, colors: colors, locations: [0, 0.55, 1]) {
-                context.drawRadialGradient(
-                    gradient,
-                    startCenter: CGPoint(x: center - radius * 0.2, y: center - radius * 0.25),
-                    startRadius: 0,
-                    endCenter: CGPoint(x: center, y: center),
-                    endRadius: radius,
-                    options: []
-                )
-            }
-            context.restoreGState()
-        case .frosted:
-            context.setFillColor(CGColor(gray: 1, alpha: 0.22))
-            context.fillEllipse(in: disc)
-            context.setStrokeColor(CGColor(gray: 1, alpha: 0.6))
-            context.setLineWidth(3)
-            context.strokeEllipse(in: disc.insetBy(dx: 1.5, dy: 1.5))
-        default:
-            break
-        }
-    }
-}
-
-/// Draws a circle pointer's material for export, from the frame pixels
-/// already in the context. The preview uses the system's own materials.
-nonisolated final class PointerMaterialRenderer {
-    private let ciContext = CIContext(options: [.cacheIntermediates: false])
-
-    /// `center` and `radius` are in the context's pixels, bottom-up, with an
-    /// identity transform.
-    func draw(_ material: PointerMaterial, center: CGPoint, radius: CGFloat, in context: CGContext) {
-        guard radius >= 1,
-              let backdrop = Backdrop(around: center, reach: radius * 1.6, in: context),
-              let source = backdrop.image() else {
-            return
-        }
-        let blurred: CIImage
-        switch material {
-        case .frosted:
-            blurred = CIImage(cgImage: source).clampedToExtent()
-                .applyingGaussianBlur(sigma: radius * 0.45)
-                .applyingFilter("CIColorControls", parameters: [
-                    kCIInputSaturationKey: 1.6,
-                    kCIInputBrightnessKey: 0.06
-                ])
-        }
-        let extent = CGRect(origin: .zero, size: backdrop.rect.size)
-        guard let image = ciContext.createCGImage(
-            blurred.cropped(to: extent),
-            from: extent,
-            format: .BGRA8,
-            colorSpace: context.colorSpace
-        ) else {
-            return
-        }
-
-        context.saveGState()
-        context.addEllipse(in: CGRect(
-            x: center.x - radius,
-            y: center.y - radius,
-            width: radius * 2,
-            height: radius * 2
-        ))
-        context.clip()
-        context.draw(image, in: backdrop.rect)
-        context.restoreGState()
-    }
-}
-
-/// A copy of the frame's pixels around a point; only the small square is
-/// read, never the whole frame. Rows run top-down, as in memory.
-nonisolated private struct Backdrop {
-    let pixels: [UInt8]
-    let width: Int
-    let height: Int
-    /// Where the copy sits in the context, bottom-up.
-    let rect: CGRect
-    private let colorSpace: CGColorSpace
-    private let bitmapInfo: CGBitmapInfo
-
-    init?(around center: CGPoint, reach: CGFloat, in context: CGContext) {
-        guard context.bitsPerPixel == 32,
-              let colorSpace = context.colorSpace,
-              let base = context.data?.assumingMemoryBound(to: UInt8.self) else {
-            return nil
-        }
-        let bounds = CGRect(x: 0, y: 0, width: context.width, height: context.height)
-        let rect = CGRect(x: center.x - reach, y: center.y - reach, width: reach * 2, height: reach * 2)
-            .integral
-            .intersection(bounds)
-        guard !rect.isNull, rect.width >= 1, rect.height >= 1 else { return nil }
-
-        width = Int(rect.width)
-        height = Int(rect.height)
-        self.rect = rect
-        self.colorSpace = colorSpace
-        bitmapInfo = context.bitmapInfo
-
-        let rowBytes = width * 4
-        let sourceRowBytes = context.bytesPerRow
-        // The rect's top edge is its maxY.
-        let firstRow = context.height - Int(rect.maxY)
-        let minX = Int(rect.minX)
-        let rows = height
-        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
-        pixels.withUnsafeMutableBytes { buffer in
-            guard let destination = buffer.baseAddress else { return }
-            for row in 0..<rows {
-                let source = base + (firstRow + row) * sourceRowBytes + minX * 4
-                (destination + row * rowBytes).copyMemory(from: source, byteCount: rowBytes)
-            }
-        }
-        self.pixels = pixels
-    }
-
-    func image() -> CGImage? {
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
+        // A see-through light grey disc: the video reads clearly beneath
+        // it without a dark smudge on light pages, and a faint light rim
+        // keeps it visible over dark footage.
+        context.setFillColor(CGColor(gray: 0.72, alpha: 0.45))
+        context.fillEllipse(in: disc)
+        context.setStrokeColor(CGColor(gray: 1, alpha: 0.18))
+        context.setLineWidth(2)
+        context.strokeEllipse(in: disc.insetBy(dx: 1, dy: 1))
     }
 }
 

@@ -48,6 +48,16 @@ final class RecordingBarPresenter {
     }
 
     @ObservationIgnored private var panel: NSPanel?
+    /// Set while the bar moves itself, so only a drag by the user is
+    /// remembered as the picker's place.
+    @ObservationIgnored private var isPositioning = false
+    /// Esc while the picker is up. The bar never holds the keyboard (see
+    /// `allowsKey`), so Esc can't arrive through `cancelOperation`.
+    @ObservationIgnored private var escapeMonitor: Any?
+    /// When an overlay (area sheet, window picker) last put itself away, on
+    /// the event clock. They handle their own Esc; this tells the bar's
+    /// monitor that the same keypress has already been spent.
+    @ObservationIgnored private var lastOverlayDismissal: TimeInterval = 0
 
     private init() {}
 
@@ -58,6 +68,14 @@ final class RecordingBarPresenter {
         // Typing goes to the key window; the panel is nonactivating, so
         // this never activates Screendrop.
         if isTeleprompterOpen { panel?.makeKey() }
+    }
+
+    /// The bar takes the keyboard only while something in it is typed into:
+    /// the teleprompter's script or the area's size fields. Otherwise it
+    /// stays out of the way, like a palette, so the app being recorded keeps
+    /// its focus from the moment the bar opens through the whole recording.
+    var allowsKey: Bool {
+        mode == .picker && (isTeleprompterOpen || RecordingAreaSelectionPresenter.shared.isActive)
     }
 
     func closeTeleprompter() {
@@ -82,13 +100,9 @@ final class RecordingBarPresenter {
             await RecordingSourceCatalog.shared.refresh()
         }
         mode = .picker
-        position(panel, displayID: ActiveDisplayResolver.activeDisplayID(preferPointer: false))
+        positionPicker(panel)
         panel.orderFrontRegardless()
-        // Key without activating (the panel is nonactivating): pointer styles
-        // and Esc both resolve against the key window. Key-ness is dormant
-        // while Screendrop isn't the active app, so this never pulls
-        // keystrokes out of the app being recorded.
-        panel.makeKey()
+        installEscapeMonitor()
         warmCameraPreviewIfEnabled()
     }
 
@@ -114,8 +128,8 @@ final class RecordingBarPresenter {
             isTeleprompterOpen = false
             position(panel, displayID: displayID)
         }
+        removeEscapeMonitor()
         panel.orderFrontRegardless()
-        panel.makeKey()
     }
 
     func hide() {
@@ -125,6 +139,7 @@ final class RecordingBarPresenter {
         // `orderOut` sends no exit events, so a hover that's live when the
         // bar hides has to be ended by hand, or its puck would linger.
         BarControlHoverView.endActiveHover()
+        removeEscapeMonitor()
         panel?.orderOut(nil)
         // Next appearance should always start as the folded picker, and
         // without animating out of a mode nobody can see.
@@ -132,11 +147,63 @@ final class RecordingBarPresenter {
         isTeleprompterOpen = false
     }
 
-    /// Takes the keyboard back from a sheet that's going away, so the next
-    /// Esc reaches the bar and closes it.
-    func reclaimKey() {
-        guard let panel, panel.isVisible else { return }
-        panel.makeKey()
+    // MARK: Escape
+
+    /// Esc backs out one step at a time: the teleprompter folds, then the
+    /// area or window picker goes away, then the bar closes. It never
+    /// abandons a recording that's already running.
+    func handleEscape() {
+        guard mode == .picker else { return }
+        if isTeleprompterOpen {
+            closeTeleprompter()
+            return
+        }
+        if RecordingAreaSelectionPresenter.shared.isActive {
+            RecordingAreaSelectionPresenter.shared.cancel()
+            return
+        }
+        if RecordingSourceTargetPresenter.shared.isActive {
+            RecordingSourceTargetPresenter.shared.cancel()
+            return
+        }
+        if CaptureCountdownPresenter.shared.isRunning {
+            CaptureCountdownPresenter.shared.cancel()
+            return
+        }
+        hide()
+        Task { await CameraRecordingManager.shared.stopPreview() }
+    }
+
+    /// Called by the area sheet and the window picker when they put
+    /// themselves away, so an Esc they consumed doesn't also close the bar.
+    func noteOverlayDismissed() {
+        lastOverlayDismissal = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// A global monitor: Esc pressed while another app has the keyboard,
+    /// which is the usual case now. Like the sheets' own monitors it needs
+    /// Accessibility access and is a no-op without it. When the bar does
+    /// hold the keyboard (teleprompter, size fields), `cancelOperation`
+    /// handles Esc instead.
+    private func installEscapeMonitor() {
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return }
+            let pressedAt = event.timestamp
+            // Deferred so the sheets' and the countdown's own monitors for
+            // this same keypress run first.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.lastOverlayDismissal < pressedAt else { return }
+                    self.handleEscape()
+                }
+            }
+        }
+    }
+
+    private func removeEscapeMonitor() {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
     }
 
     // MARK: Geometry
@@ -173,6 +240,40 @@ final class RecordingBarPresenter {
         return target.frame.intersects(panel.frame)
     }
 
+    /// Reopens the picker where the user last left it, as long as the bar
+    /// would still land on a connected screen; otherwise it starts
+    /// centered on the active display.
+    private func positionPicker(_ panel: NSPanel) {
+        if let origin = ScreendropPreferences.recordingBarOrigin {
+            let frame = CGRect(origin: origin, size: CGSize(width: BarMetrics.panelWidth, height: BarMetrics.panelHeight))
+            // The panel is padded well past the bar, so test the bar's
+            // centre, not the panel, against the screens.
+            let center = barCenter(in: frame)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.contains(center) }) {
+                isPositioning = true
+                panel.setFrame(frame, display: true)
+                isPositioning = false
+                return
+            }
+        }
+        position(panel, displayID: ActiveDisplayResolver.activeDisplayID(preferPointer: false))
+    }
+
+    private func barCenter(in panelFrame: CGRect) -> CGPoint {
+        guard barFrameInPanel != .zero else { return CGPoint(x: panelFrame.midX, y: panelFrame.midY) }
+        return CGPoint(
+            x: panelFrame.minX + barFrameInPanel.midX,
+            y: panelFrame.maxY - barFrameInPanel.midY
+        )
+    }
+
+    /// The user dragged the bar. Only the picker's place is remembered: the
+    /// recording bar opens on the display being recorded.
+    private func panelDidMove(_ panel: NSWindow) {
+        guard !isPositioning, mode == .picker, panel.isVisible else { return }
+        ScreendropPreferences.recordingBarOrigin = panel.frame.origin
+    }
+
     private func position(_ panel: NSPanel, displayID: CGDirectDisplayID?) {
         let screen = ActiveDisplayResolver.screen(for: displayID) ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 800, height: 600)
@@ -183,7 +284,9 @@ final class RecordingBarPresenter {
             // 48pt above the visible frame.
             y: visibleFrame.minY + 48 - BarMetrics.bottomSlack
         )
+        isPositioning = true
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
+        isPositioning = false
     }
 
     /// The bar's hosting view is created once and just reordered in/out on
@@ -248,6 +351,15 @@ final class RecordingBarPresenter {
         panel.contentView?.superview?.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView?.superview?.layer?.isOpaque = false
 
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] notification in
+            guard let window = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated { self?.panelDidMove(window) }
+        }
+
         self.panel = panel
         return panel
     }
@@ -255,7 +367,7 @@ final class RecordingBarPresenter {
 
 private final class RecordingBarPanel: NSPanel {
     override var canBecomeKey: Bool {
-        true
+        RecordingBarPresenter.shared.allowsKey
     }
 
     override var canBecomeMain: Bool {
@@ -263,26 +375,7 @@ private final class RecordingBarPanel: NSPanel {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        // Escape backs out of picking a source; it must not abandon a
-        // recording that's already running.
-        guard RecordingBarPresenter.shared.mode == .picker else { return }
-        // The open teleprompter folds away first.
-        if RecordingBarPresenter.shared.isTeleprompterOpen {
-            RecordingBarPresenter.shared.closeTeleprompter()
-            return
-        }
-        // First Esc puts away the point-to-pick or area sheet; the next one
-        // closes the bar.
-        if RecordingAreaSelectionPresenter.shared.isActive {
-            RecordingAreaSelectionPresenter.shared.cancel()
-            return
-        }
-        if RecordingSourceTargetPresenter.shared.isActive {
-            RecordingSourceTargetPresenter.shared.cancel()
-            return
-        }
-        RecordingBarPresenter.shared.hide()
-        Task { await CameraRecordingManager.shared.stopPreview() }
+        RecordingBarPresenter.shared.handleEscape()
     }
 }
 

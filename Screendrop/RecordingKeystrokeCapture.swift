@@ -7,14 +7,17 @@
 //  recording - Studio decides later whether (and where) the captured chords
 //  appear in the preview and export.
 //
-//  Only special keys (Tab, Esc, arrows, F-keys, …) and modifier shortcuts
-//  (⌘C, ⌃⌥→, …) are recorded as chords. Plain typing - including shifted
-//  letters - never lands in the sidecar as text: every press is kept only
-//  as its timing and kind (key, space, return, delete, modifier), which is
-//  all Studio's typing sounds need.
+//  Special keys (Tab, Esc, arrows, F-keys, …) and modifier shortcuts
+//  (⌘C, ⌃⌥→, …) are recorded as chords. A key pressed on its own (a game's
+//  W, a single-key command) is recorded as a single key, which Studio
+//  shows only when asked to. Keys typed into a password field (secure
+//  input) or a terminal are never recorded as text. Every press is also
+//  kept as its timing and kind (key, space, return, delete, modifier) for
+//  Studio's typing sounds and for hiding the pointer while typing.
 //
 
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 
 @MainActor
@@ -23,6 +26,7 @@ final class RecordingKeystrokeRecorder {
         let uptime: TimeInterval
         let modifiers: [String]
         let key: String
+        let isPlainKey: Bool
     }
 
     private struct PauseInterval {
@@ -140,7 +144,8 @@ final class RecordingKeystrokeRecorder {
             return RecordingKeystrokeEvent(
                 time: min(time, duration),
                 modifiers: event.modifiers,
-                key: event.key
+                key: event.key,
+                isPlainKey: event.isPlainKey ? true : nil
             )
         }
 
@@ -285,15 +290,27 @@ final class RecordingKeystrokeRecorder {
                 return
             }
 
-            // Letters/numbers/punctuation are only meaningful as part of a
-            // shortcut. Shift alone is just typing a capital letter, so it
-            // never forms a recorded chord.
+            // Shift alone is just typing a capital letter, so it never forms
+            // a recorded chord.
             let chordModifiers = modifiers.subtracting(.shift)
-            guard !chordModifiers.isEmpty,
-                  let raw = event.charactersIgnoringModifiers,
+            guard let raw = event.charactersIgnoringModifiers,
                   let first = raw.first,
                   !first.isWhitespace,
                   !first.isNewline else {
+                return
+            }
+            // A key on its own, unless it may be a password or a command.
+            if chordModifiers.isEmpty {
+                guard first.isLetter || first.isNumber || first.isPunctuation || first.isSymbol,
+                      !Self.keysArePrivate() else {
+                    return
+                }
+                record(
+                    modifiers: [],
+                    key: String(first).uppercased(),
+                    uptime: uptime,
+                    isPlainKey: true
+                )
                 return
             }
             record(
@@ -307,9 +324,9 @@ final class RecordingKeystrokeRecorder {
         }
     }
 
-    private func record(modifiers: [String], key: String, uptime: TimeInterval) {
+    private func record(modifiers: [String], key: String, uptime: TimeInterval, isPlainKey: Bool = false) {
         guard pauseStartedUptime == nil else { return }
-        events.append(CapturedKeystroke(uptime: uptime, modifiers: modifiers, key: key))
+        events.append(CapturedKeystroke(uptime: uptime, modifiers: modifiers, key: key, isPlainKey: isPlainKey))
         if events.count > 4_000 {
             events.removeFirst(events.count - 4_000)
         }
@@ -337,6 +354,20 @@ final class RecordingKeystrokeRecorder {
               presses[index].hold == nil else { return }
         presses[index].hold = max(0, uptime - presses[index].time)
     }
+
+    /// Password fields turn on secure input; a terminal takes commands and
+    /// `sudo` passwords without it.
+    private static func keysArePrivate() -> Bool {
+        if IsSecureEventInputEnabled() { return true }
+        guard let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return false }
+        return terminalBundleIDs.contains(bundleID)
+    }
+
+    private static let terminalBundleIDs: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+        "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "io.alacritty", "org.alacritty",
+        "com.github.wez.wezterm", "co.zeit.hyper"
+    ]
 
     /// About eight hours of steady typing.
     private static let maximumPresses = 150_000

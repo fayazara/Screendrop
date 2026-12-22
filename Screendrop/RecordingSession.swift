@@ -346,9 +346,10 @@ nonisolated struct PointerCaptureFile: Codable, Sendable, Equatable {
 }
 
 /// A completed keyboard chord captured during recording: a special key press
-/// (Tab, Esc, arrows, …) or a modifier shortcut (⌘C). Plain typing is never
-/// recorded. Labels are display-ready strings so Studio and export render
-/// exactly what was captured without re-deriving key names.
+/// (Tab, Esc, arrows, …), a modifier shortcut (⌘C), or a single key (W),
+/// marked `isPlainKey`. Single keys are never recorded from password fields
+/// or terminals. Labels are display-ready strings so Studio and export
+/// render exactly what was captured without re-deriving key names.
 nonisolated struct RecordingKeystrokeEvent: Codable, Sendable, Equatable {
     /// Seconds on the screen movie timeline.
     var time: TimeInterval
@@ -356,6 +357,9 @@ nonisolated struct RecordingKeystrokeEvent: Codable, Sendable, Equatable {
     var modifiers: [String] = []
     /// The trigger key's label, e.g. "K", "⇥", "esc".
     var key: String
+    /// A key pressed on its own, like a game control, shown only when the
+    /// project asks for single keys. Nil for shortcuts and special keys.
+    var isPlainKey: Bool?
 }
 
 /// One key press, recorded for its sound and nothing else: the key itself

@@ -26,6 +26,17 @@ enum ScreendropPreferences {
     static let playSoundsKey = "playSounds"
     static let showMenuBarIconKey = "showMenuBarIcon"
     static let hideDockIconKey = "hideDockIcon"
+    /// Settings → Experimental: the Studio and screenshot editor inspectors
+    /// as cards instead of the plain list. The key keeps its first name so
+    /// the choice already made carries over.
+    static let studioCardInspectorKey = "studioCardInspector"
+    /// Studio without a sidebar: one glass row of tools under the picture.
+    /// Off until it has been tried out; read as a window opens.
+    static let usesNewStudioKey = "labs.newStudio"
+    /// The screenshot editor laid out the same way. Read as a window opens.
+    static let usesNewScreenshotEditorKey = "labs.newScreenshotEditor"
+    /// The new screenshot editor's Look card, left as it was last.
+    static let annotationLookOpenKey = "annotationLookOpen"
     static let includeAppWindowsInCapturesKey = "includeAppWindowsInCaptures"
     static let captureWindowShadowKey = "captureWindowShadow"
     static let captureDelaySecondsKey = "captureDelaySeconds"
@@ -48,6 +59,7 @@ enum ScreendropPreferences {
     /// global Quartz points (top-left origin), for Capture Previous Area.
     static let screenshotLastAreaKey = "screenshotLastArea"
     static let recordingCameraDeviceIDKey = "recordingCameraDeviceID"
+    static let recordingBarOriginKey = "recordingBarOrigin"
     static let recordingMicrophoneDeviceIDKey = "recordingMicrophoneDeviceID"
     static let recordingSystemAudioKey = "recordingSystemAudio"
     static let recordingStartDelaySecondsKey = "recordingStartDelaySeconds"
@@ -112,6 +124,24 @@ enum ScreendropPreferences {
         let picturesDirectory = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
         return (picturesDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures"))
             .appendingPathComponent("Screendrop", isDirectory: true)
+    }
+
+    /// Where the user last dragged the pre-record bar's panel, in screen
+    /// coordinates. Nil until they move it; the bar then opens centered.
+    static var recordingBarOrigin: CGPoint? {
+        get {
+            guard let string = UserDefaults.standard.string(forKey: recordingBarOriginKey) else { return nil }
+            let point = NSPointFromString(string)
+            guard point.x.isFinite, point.y.isFinite else { return nil }
+            return point
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(NSStringFromPoint(newValue), forKey: recordingBarOriginKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: recordingBarOriginKey)
+            }
+        }
     }
 
     /// Unique ID of the camera recorded alongside the screen. Empty = camera off.
@@ -272,6 +302,14 @@ enum ScreendropPreferences {
             return true
         }
         return UserDefaults.standard.bool(forKey: revealExportInFinderKey)
+    }
+
+    static var usesNewScreenshotEditor: Bool {
+        UserDefaults.standard.bool(forKey: usesNewScreenshotEditorKey)
+    }
+
+    static var usesNewStudio: Bool {
+        UserDefaults.standard.bool(forKey: usesNewStudioKey)
     }
 
     static var agentServerEnabled: Bool {
@@ -631,5 +669,42 @@ extension ScreendropPreferences {
         let domain = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0) } ?? [:]
         let ownKeys: Set = [onboardingCompletedKey, onboardingStepKey]
         onboardingCompleted = domain.keys.contains { !ownKeys.contains($0) }
+    }
+}
+
+extension ScreendropPreferences {
+    /// Whether Studio transcribes a narrated recording as it opens, so the
+    /// Script is ready by the time it's looked at. Defaults to on.
+    static let studioAutoTranscribeKey = "studioAutoTranscribe"
+    /// Words the transcriber should expect: product names and jargon it
+    /// would otherwise mishear. One per line.
+    static let transcriptionVocabularyKey = "transcriptionVocabulary"
+
+    static var studioAutoTranscribe: Bool {
+        UserDefaults.standard.object(forKey: studioAutoTranscribeKey) as? Bool ?? true
+    }
+
+    static var transcriptionVocabulary: [String] {
+        get {
+            (UserDefaults.standard.string(forKey: transcriptionVocabularyKey) ?? "")
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            UserDefaults.standard.set(newValue.joined(separator: "\n"), forKey: transcriptionVocabularyKey)
+        }
+    }
+
+    /// Adds words to the vocabulary, skipping ones already there in any case.
+    static func addTranscriptionVocabulary(_ words: [String]) {
+        var vocabulary = transcriptionVocabulary
+        var known = Set(vocabulary.map { $0.lowercased() })
+        for word in words {
+            let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, known.insert(trimmed.lowercased()).inserted else { continue }
+            vocabulary.append(trimmed)
+        }
+        transcriptionVocabulary = vocabulary
     }
 }

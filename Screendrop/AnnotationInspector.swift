@@ -37,50 +37,24 @@ struct AnnotationEditorInspector: View {
     let focusedField: FocusState<AnnotationEditorFocusedField?>.Binding
     let onEditorAction: () -> Void
     let onPickWallpaper: () -> Void
+    /// Set where the list floats in a glass card: it is told how tall the
+    /// list is, and the picked annotation's style is shown elsewhere.
+    var onFloatingHeight: ((CGFloat) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var expandedAdvancedSections: Set<AnnotationInspectorAdvancedSection> = AnnotationInspectorSectionState.loadExpandedSections()
 
+    /// Cards or the plain list, shared with Studio. Settings → Experimental.
+    @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCards = false
+    /// A small copy of the screenshot for the blur's focus pad.
+    @State private var focusPadImage: CGImage?
+
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                AnnotationStyleStrip(
-                    model: model,
-                    presetStore: backgroundPresetStore,
-                    onEditorAction: onEditorAction
-                )
+            VStack(alignment: .leading, spacing: usesCards ? InspectorCardMetrics.spacing : 0) {
+                canvasSection
 
-                // Only while a styled tool is picked or an annotation is
-                // selected; with nothing to style it would be filler.
-                if model.hasInspectorStyleControls {
-                    InspectorSection("Annotation") {
-                        styleControls
-                    }
-                }
-
-                // The canvas shape leads the look, as in Studio: no title of
-                // its own, just the choice.
-                InspectorSegmented(
-                    options: AnnotationBackgroundAspectRatio.allCases,
-                    isSelected: { $0 == model.backgroundSettings.aspectRatio },
-                    onTap: { ratio in
-                        onEditorAction()
-                        model.backgroundSettings.aspectRatio = ratio
-                    },
-                    label: { ratio in
-                        Text(ratio.title)
-                            .font(.inspectorSegment)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                )
-                // The ratio shapes the background canvas; there is none
-                // to shape without one.
-                .disabled(!model.backgroundSettings.usesCanvasLayout)
-                .opacity(model.backgroundSettings.usesCanvasLayout ? 1 : 0.4)
-                .padding(.horizontal, InspectorMetrics.horizontalPadding)
-                .padding(.top, 10)
-                .padding(.bottom, 2)
+                pointerSection
 
                 InspectorSection(
                     "Frame",
@@ -182,6 +156,11 @@ struct AnnotationEditorInspector: View {
                             get: { model.backgroundSettings.progressiveBlur },
                             set: { model.backgroundSettings.progressiveBlur = $0 }
                         ),
+                        scene: AnnotationFocusPadScene(
+                            image: focusPadImage,
+                            imageSize: model.imageSize,
+                            background: model.backgroundSettings
+                        ),
                         onEditorAction: onEditorAction
                     )
                 }
@@ -214,10 +193,21 @@ struct AnnotationEditorInspector: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .environment(\.inspectorUsesListHeaders, true)
+            .padding(.top, usesCards ? InspectorCardMetrics.margin : 0)
+            .padding(.bottom, usesCards ? 12 : 0)
+            .environment(\.inspectorUsesCards, usesCards)
+            .environment(\.inspectorUsesListHeaders, !usesCards)
+            .padding(.bottom, isFloating ? 10 : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onFloatingHeight?($0) }
         }
+        .scrollBounceBehavior(isFloating ? .basedOnSize : .automatic)
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
+        // Only while the blur is on: the pad is the one thing that needs it.
+        .task(id: focusPadImageKey) {
+            guard focusPadImageKey != nil else { return }
+            focusPadImage = await AnnotationFocusPadScene.thumbnail(of: model.previewImage)
+        }
         .background(sidebarBackground)
         .inspectorColumnWidth(
             min: InspectorMetrics.columnMinWidth,
@@ -232,6 +222,11 @@ struct AnnotationEditorInspector: View {
         )
     }
 
+    private var focusPadImageKey: ObjectIdentifier? {
+        guard model.backgroundSettings.progressiveBlur.isEnabled else { return nil }
+        return model.previewImage.map(ObjectIdentifier.init)
+    }
+
     private var usesDefaultFrame: Bool {
         let settings = model.backgroundSettings
         let defaults = AnnotationBackgroundSettings()
@@ -242,8 +237,81 @@ struct AnnotationEditorInspector: View {
             && settings.alignment == defaults.alignment
     }
 
+    private var isFloating: Bool { onFloatingHeight != nil }
+
     private var sidebarBackground: Color {
-        colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : .white
+        if isFloating { return .clear }
+        if usesCards { return InspectorControlPalette.groupedBackground }
+        return colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : .white
+    }
+
+    // MARK: Canvas
+
+    /// The saved style and the canvas shape, then the selection's style.
+    /// In cards they are one Canvas card, as in Studio; in the list they
+    /// head the panel untitled, with the Annotation section between them.
+    @ViewBuilder
+    private var canvasSection: some View {
+        if usesCards {
+            InspectorSection("Canvas") {
+                VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                    styleStrip
+                    aspectRatioPicker
+                }
+            }
+            annotationSection
+        } else {
+            styleStrip
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, 12)
+            annotationSection
+            aspectRatioPicker
+                .padding(.horizontal, InspectorMetrics.horizontalPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
+        }
+    }
+
+    private var styleStrip: some View {
+        AnnotationStyleStrip(
+            model: model,
+            presetStore: backgroundPresetStore,
+            onEditorAction: onEditorAction
+        )
+    }
+
+    /// Only while a styled tool is picked or an annotation is selected;
+    /// with nothing to style it would be filler.
+    @ViewBuilder
+    private var annotationSection: some View {
+        if !isFloating, model.hasInspectorStyleControls {
+            InspectorSection("Annotation") {
+                styleControls
+            }
+        }
+    }
+
+    /// The canvas shape leads the look, as in Studio: no title of its own
+    /// in the list, just the choice.
+    private var aspectRatioPicker: some View {
+        InspectorSegmented(
+            options: AnnotationBackgroundAspectRatio.allCases,
+            isSelected: { $0 == model.backgroundSettings.aspectRatio },
+            onTap: { ratio in
+                onEditorAction()
+                model.backgroundSettings.aspectRatio = ratio
+            },
+            label: { ratio in
+                Text(ratio.title)
+                    .font(.inspectorSegment)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        )
+            // The ratio shapes the background canvas; there is none
+            // to shape without one.
+            .disabled(!model.backgroundSettings.usesCanvasLayout)
+            .opacity(model.backgroundSettings.usesCanvasLayout ? 1 : 0.4)
     }
 
     private func expansionBinding(
@@ -282,6 +350,55 @@ struct AnnotationEditorInspector: View {
             withAnimation(.canvasMoveIfAllowed) { reset() }
         }
         .transition(.blurPop)
+    }
+
+    // MARK: Pointer
+
+    /// The mouse pointer, hidden until switched on. It then sits where the
+    /// capture recorded it, as a shape that drags and resizes on the canvas.
+    private var pointerSection: some View {
+        InspectorSection(
+            "Pointer",
+            summary: model.isPointerShown ? model.pointerStyle.title : nil,
+            isOn: Binding(
+                get: { model.isPointerShown },
+                set: { shown in
+                    onEditorAction()
+                    model.setPointerShown(shown)
+                }
+            ),
+            toggleTitle: "Show pointer"
+        ) {
+            VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+                PointerStylePicker(
+                    options: AnnoPointerStyle.allCases,
+                    selection: Binding(
+                        get: { model.pointerStyle },
+                        set: { style in
+                            onEditorAction()
+                            model.setPointerStyle(style)
+                        }
+                    ),
+                    title: \.title,
+                    artwork: { style in
+                        style.vectorShape?.artwork ?? PointerArtworkCapture.defaultArtwork()
+                    }
+                )
+
+                InspectorSlider(
+                    "Size",
+                    value: Binding(
+                        get: { CGFloat(model.pointerMagnification) },
+                        set: {
+                            onEditorAction()
+                            model.setPointerMagnification(Double($0))
+                        }
+                    ),
+                    range: 0.5...8,
+                    format: .magnification(fractionDigits: 1)
+                )
+            }
+        }
     }
 
     // MARK: Tools & style
@@ -341,7 +458,8 @@ private enum AnnotationInspectorSummary {
     static func border(_ settings: AnnotationScreenshotBorderSettings) -> String? {
         guard settings.isEnabled else { return nil }
         let thickness = InspectorValueFormat.percent(fractionDigits: 1).displayString(for: settings.thickness)
-        return "\(settings.color.title) · \(thickness)"
+        let title = settings.style == .glass ? "Glass" : settings.color.title
+        return "\(title) · \(thickness)"
     }
 
     static func camera(_ settings: AnnotationCameraSettings) -> String? {

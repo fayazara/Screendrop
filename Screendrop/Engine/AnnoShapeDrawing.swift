@@ -100,6 +100,8 @@ enum AnnoShapeDrawing {
                 }
             case let .numbered(props):
                 drawNumbered(props, in: context)
+            case let .pointer(props):
+                drawPointer(props, in: context)
             case let .image(props):
                 drawImage(props, in: context)
             case .redaction, .spotlight:
@@ -165,6 +167,22 @@ enum AnnoShapeDrawing {
         if digits <= 2 { return 0.54 }
         if digits == 3 { return 0.44 }
         return 0.34
+    }
+
+    // MARK: - Pointer
+
+    private static func drawPointer(_ props: PointerProps, in context: CGContext) {
+        let art = AnnoPointerArtwork.art(for: props.style)
+        let size = props.size
+        guard size.width > 0, size.height > 0 else { return }
+        // Local space runs y-down on the canvas and in the export alike, and Core Graphics lays an
+        // image in bottom-up, so it is turned the right way up inside the box.
+        context.saveGState()
+        context.interpolationQuality = .high
+        context.translateBy(x: 0, y: size.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(art.image, in: CGRect(origin: .zero, size: size))
+        context.restoreGState()
     }
 
     // MARK: - Spotlight

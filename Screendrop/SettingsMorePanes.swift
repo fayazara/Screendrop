@@ -2,7 +2,7 @@
 //  SettingsMorePanes.swift
 //  Screendrop
 //
-//  Settings → Annotate and Library.
+//  Settings → Annotate, Library and Experimental.
 //
 
 import AppKit
@@ -84,6 +84,45 @@ struct LibrarySettingsPane: View {
                         detail: "Every screenshot and recording, searchable by the text inside it."
                     )
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Experimental
+
+struct ExperimentalSettingsPane: View {
+    @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var studioCardInspector = false
+    @AppStorage(ScreendropPreferences.usesNewStudioKey) private var usesNewStudio = false
+    @AppStorage(ScreendropPreferences.usesNewScreenshotEditorKey) private var usesNewScreenshotEditor = false
+
+    var body: some View {
+        SettingsPage {
+            Section {
+                Toggle(isOn: $usesNewStudio) {
+                    SettingsControlLabel(
+                        "New Studio",
+                        detail: "A new layout for editing recordings: no sidebar, one row of tools under the video, and zooms drawn as a line along the timeline. Applies to recordings you open from now on."
+                    )
+                }
+
+                Toggle(isOn: $usesNewScreenshotEditor) {
+                    SettingsControlLabel(
+                        "New screenshot editor",
+                        detail: "The same style for screenshots: the tools float under the picture, and backdrop, frame and the rest are in a glass card you can put away. Applies to screenshots you open from now on."
+                    )
+                }
+
+                Toggle(isOn: $studioCardInspector) {
+                    SettingsControlLabel(
+                        "Card inspector",
+                        detail: "Group the settings in Studio and the screenshot editor into rounded cards, one control per row. Open windows switch right away."
+                    )
+                }
+            } footer: {
+                Text("Features still being tried out. They may change or go away.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }

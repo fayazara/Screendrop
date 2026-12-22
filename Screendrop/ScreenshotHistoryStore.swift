@@ -29,6 +29,9 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
     var displayName: String?
     /// The app the screenshot was taken from, when it could be told.
     var source: CaptureSource?
+    /// Where the mouse pointer was in the screenshot, for the editor's
+    /// Pointer to start from. Nil for videos, imports and older captures.
+    var pointer: CapturedPointer?
 
     var recordingSession: RecordingSession? {
         guard let recordingSessionPath else { return nil }
@@ -66,6 +69,7 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
         recordingSessionPath = try container.decodeIfPresent(String.self, forKey: .recordingSessionPath)
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
         source = try container.decodeIfPresent(CaptureSource.self, forKey: .source)
+        pointer = try? container.decodeIfPresent(CapturedPointer.self, forKey: .pointer)
     }
 
     init(
@@ -81,7 +85,8 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
         hasEdits: Bool = false,
         recordingSessionPath: String? = nil,
         displayName: String? = nil,
-        source: CaptureSource? = nil
+        source: CaptureSource? = nil,
+        pointer: CapturedPointer? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -96,6 +101,7 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
         self.recordingSessionPath = recordingSessionPath
         self.displayName = displayName
         self.source = source
+        self.pointer = pointer
     }
 }
 
@@ -165,7 +171,7 @@ final class ScreenshotHistoryStore {
     }
 
     @discardableResult
-    func importScreenshot(from sourceURL: URL, source: CaptureSource? = nil) -> URL {
+    func importScreenshot(from sourceURL: URL, source: CaptureSource? = nil, pointer: CapturedPointer? = nil) -> URL {
         do {
             try FileManager.default.createDirectory(at: Self.historyDirectory, withIntermediateDirectories: true)
             let destinationURL = uniqueHistoryURL(for: sourceURL, source: source)
@@ -185,7 +191,8 @@ final class ScreenshotHistoryStore {
                 fileName: destinationURL.lastPathComponent,
                 pixelWidth: Int(imageSize.width),
                 pixelHeight: Int(imageSize.height),
-                source: source
+                source: source,
+                pointer: pointer
             )
             items.insert(item, at: 0)
             saveMetadata()
@@ -374,6 +381,12 @@ final class ScreenshotHistoryStore {
         return true
     }
 
+    /// Where the pointer was when the screenshot at `url` was taken.
+    func capturedPointer(for url: URL) -> CapturedPointer? {
+        let standardized = url.standardizedFileURL
+        return items.first(where: { $0.url.standardizedFileURL == standardized })?.pointer
+    }
+
     func setCloudURL(for fileURL: URL, cloudURL: String) {
         let standardized = fileURL.standardizedFileURL
         guard let index = items.firstIndex(where: { $0.url.standardizedFileURL == standardized }) else {
@@ -406,6 +419,74 @@ final class ScreenshotHistoryStore {
             guard let self, !Task.isCancelled, generation == mutationGeneration else { return }
             if loaded != items { items = loaded }
         }
+    }
+
+    /// Copies a screenshot into a new History row named `name`, with its
+    /// untouched base image and editable sidecar, so the copy reopens with
+    /// the same annotations. It keeps the original's date, so it sits beside
+    /// it in the Library. Returns the new row's ID.
+    func duplicate(id: UUID, name: String) throws -> UUID {
+        guard let original = items.first(where: { $0.id == id }), original.recordingSessionPath == nil else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let sourceURL = original.url
+        let ext = sourceURL.pathExtension
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let fileManager = FileManager.default
+        var destination: URL?
+        for index in 1...10_000 {
+            let candidateStem = index == 1 ? "\(stem) copy" : "\(stem) copy \(index)"
+            let candidate = Self.historyDirectory.appendingPathComponent(candidateStem)
+                .appendingPathExtension(ext)
+            let parts = [candidate, Self.baseImageURL(for: candidate), Self.editDocumentURL(for: candidate)]
+            if !parts.contains(where: { fileManager.fileExists(atPath: $0.path) }) {
+                destination = candidate
+                break
+            }
+        }
+        guard let destination else { throw CocoaError(.fileWriteFileExists) }
+
+        var written: [URL] = []
+        do {
+            try fileManager.copyItem(at: sourceURL, to: destination)
+            written.append(destination)
+            let sourceBase = Self.baseImageURL(for: sourceURL)
+            let destinationBase = Self.baseImageURL(for: destination)
+            if fileManager.fileExists(atPath: sourceBase.path) {
+                try fileManager.copyItem(at: sourceBase, to: destinationBase)
+                written.append(destinationBase)
+            }
+            // The sidecar names its base image, so the copy's must name the
+            // copied one rather than the original's.
+            if var document = loadEditDocument(for: sourceURL) {
+                document.baseImageFileName = destinationBase.lastPathComponent
+                let documentURL = Self.editDocumentURL(for: destination)
+                try JSONEncoder().encode(document).write(to: documentURL, options: .atomic)
+                written.append(documentURL)
+            }
+        } catch {
+            for url in written { try? fileManager.removeItem(at: url) }
+            throw error
+        }
+
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let copy = ScreenshotHistoryItem(
+            id: UUID(),
+            createdAt: original.createdAt,
+            updatedAt: Date(),
+            fileName: destination.lastPathComponent,
+            pixelWidth: original.pixelWidth,
+            pixelHeight: original.pixelHeight,
+            kind: original.kind,
+            duration: original.duration,
+            hasEdits: fileManager.fileExists(atPath: Self.editDocumentURL(for: destination).path),
+            displayName: trimmed.isEmpty ? nil : trimmed,
+            source: original.source
+        )
+        let index = items.firstIndex(where: { $0.id == id }) ?? 0
+        items.insert(copy, at: index)
+        saveMetadata()
+        return copy.id
     }
 
     func rename(id: UUID, to name: String) {

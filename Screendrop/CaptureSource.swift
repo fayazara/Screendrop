@@ -148,6 +148,13 @@ final class CaptureSourceProbe {
         pollTimer = nil
     }
 
+    /// The bounds of the window a window pick landed on, in global Quartz
+    /// points: the one under the click (or the pointer, if no click was
+    /// heard). Nil when no ordinary app window is there.
+    func pickedWindowBounds() -> CGRect? {
+        topmostWindow(at: release ?? Self.quartzPoint(NSEvent.mouseLocation))?.bounds
+    }
+
     private func topmostWindow(at point: CGPoint) -> Window? {
         windows.first { $0.bounds.contains(point) }
     }

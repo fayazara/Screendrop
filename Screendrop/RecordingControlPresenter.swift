@@ -66,7 +66,7 @@ struct RecordingSessionControls: View {
                 systemImage: "arrow.counterclockwise",
                 accessibility: "Restart - discard what's recorded and start again"
             ) {
-                manager.restartRecording()
+                manager.confirmRestartRecording()
             }
             .disabled(isSettling)
 
@@ -87,7 +87,7 @@ struct RecordingSessionControls: View {
                 systemImage: "trash.fill",
                 accessibility: "Discard - delete this recording without saving"
             ) {
-                manager.deleteRecording()
+                manager.confirmDeleteRecording()
             }
             .disabled(manager.state == .starting)
         }

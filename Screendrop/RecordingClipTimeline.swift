@@ -353,6 +353,65 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
         return RecordingClipTimeline(segments: next)
     }
 
+    /// Puts a source range back into the edit: the reverse of
+    /// `removingSourceRanges`. Parts already playing are left alone. A part
+    /// that touches a clip grows that clip; when it closes the gap between
+    /// two clips that play one after the other with the same speed and
+    /// sound, they become one clip again, so cutting and restoring a passage
+    /// returns the timeline it started from. A part touching nothing becomes
+    /// a clip of its own, after the last clip that ends before it.
+    func restoringSourceRange(_ range: ClosedRange<TimeInterval>) -> RecordingClipTimeline {
+        guard range.lowerBound.isFinite, range.upperBound.isFinite,
+              range.upperBound > range.lowerBound else { return self }
+        let tolerance = 0.0005
+
+        var missing = [range]
+        for segment in segments {
+            missing = missing.flatMap { piece -> [ClosedRange<TimeInterval>] in
+                guard segment.sourceEnd > piece.lowerBound, segment.sourceStart < piece.upperBound else {
+                    return [piece]
+                }
+                var pieces: [ClosedRange<TimeInterval>] = []
+                if segment.sourceStart > piece.lowerBound {
+                    pieces.append(piece.lowerBound...segment.sourceStart)
+                }
+                if segment.sourceEnd < piece.upperBound {
+                    pieces.append(segment.sourceEnd...piece.upperBound)
+                }
+                return pieces
+            }
+        }
+
+        var next = segments
+        for piece in missing where piece.upperBound - piece.lowerBound > tolerance {
+            let before = next.firstIndex { abs($0.sourceEnd - piece.lowerBound) < tolerance }
+            let after = next.firstIndex { abs($0.sourceStart - piece.upperBound) < tolerance }
+            if let before {
+                next[before].sourceEnd = piece.upperBound
+                if let after, after == before + 1, Self.soundsAlike(next[before], next[after]) {
+                    next[before].sourceEnd = next[after].sourceEnd
+                    next.remove(at: after)
+                }
+            } else if let after {
+                next[after].sourceStart = piece.lowerBound
+            } else {
+                let anchor = next.indices
+                    .filter { next[$0].sourceEnd <= piece.lowerBound }
+                    .max { next[$0].sourceEnd < next[$1].sourceEnd }
+                let restored = (anchor.map { next[$0] } ?? next.first)?
+                    .covering(piece.lowerBound, piece.upperBound, id: UUID())
+                    ?? RecordingClipSegment(sourceStart: piece.lowerBound, sourceEnd: piece.upperBound)
+                next.insert(restored, at: anchor.map { $0 + 1 } ?? 0)
+            }
+        }
+        return RecordingClipTimeline(segments: next)
+    }
+
+    /// Two clips that would play as one: same speed, level and mute.
+    private static func soundsAlike(_ a: RecordingClipSegment, _ b: RecordingClipSegment) -> Bool {
+        a.speed == b.speed && a.volume == b.volume && a.isMuted == b.isMuted
+    }
+
     /// Overlapping/touching ranges collapsed into disjoint sorted ranges;
     /// empty and non-finite ranges are dropped.
     static func mergedRanges(_ ranges: [ClosedRange<TimeInterval>]) -> [ClosedRange<TimeInterval>] {
@@ -468,6 +527,56 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
         return RecordingClipTimeline(segments: kept)
     }
 
+    /// The stretches of the recording that play inside an edited range.
+    func sourceRanges(inEditorRange range: ClosedRange<TimeInterval>) -> [ClosedRange<TimeInterval>] {
+        var ranges: [ClosedRange<TimeInterval>] = []
+        var editorStart: TimeInterval = 0
+        for segment in segments {
+            let editorEnd = editorStart + segment.editorDuration
+            defer { editorStart = editorEnd }
+            let low = max(range.lowerBound, editorStart)
+            let high = min(range.upperBound, editorEnd)
+            guard high > low else { continue }
+            let start = segment.sourceStart + (low - editorStart) * segment.rate
+            let end = min(segment.sourceStart + (high - editorStart) * segment.rate, segment.sourceEnd)
+            if end > start { ranges.append(start...end) }
+        }
+        return ranges
+    }
+
+    /// Every stretch of the recording no clip plays, at the cut it was taken
+    /// out of. Slivers shorter than a couple of frames are left out: they
+    /// come from trims landing between frames, not from a cut.
+    func cutSeams(sourceDuration: TimeInterval) -> [RecordingCutSeam] {
+        guard sourceDuration > 0, !segments.isEmpty else { return [] }
+        let tolerance = 0.001
+        var seams: [RecordingCutSeam] = []
+
+        func add(_ start: TimeInterval, _ end: TimeInterval) {
+            guard end - start > 0.08 else { return }
+            var editorStart: TimeInterval = 0
+            var following: TimeInterval?
+            for segment in segments {
+                let editorEnd = editorStart + segment.editorDuration
+                if abs(segment.sourceEnd - start) < tolerance {
+                    seams.append(RecordingCutSeam(source: start...end, editorTime: editorEnd))
+                    return
+                }
+                if following == nil, abs(segment.sourceStart - end) < tolerance { following = editorStart }
+                editorStart = editorEnd
+            }
+            if let following { seams.append(RecordingCutSeam(source: start...end, editorTime: following)) }
+        }
+
+        var cursor: TimeInterval = 0
+        for used in Self.mergedRanges(segments.map { $0.sourceStart...max($0.sourceStart, $0.sourceEnd) }) {
+            add(cursor, used.lowerBound)
+            cursor = max(cursor, used.upperBound)
+        }
+        add(cursor, sourceDuration)
+        return seams
+    }
+
     /// Editor times of cuts that jump back in the recording, where the
     /// clips have been put in a new order. Motion (zoom, the pointer) lands
     /// on these instead of easing across from another moment. Ordinary
@@ -512,4 +621,14 @@ nonisolated extension RecordingClipSegment {
             : String(format: "%g", rounded)
         return "\(text)×"
     }
+}
+
+/// Footage cut out of the video, and the place on the edited timeline it was
+/// cut from.
+nonisolated struct RecordingCutSeam: Identifiable, Equatable, Sendable {
+    let source: ClosedRange<TimeInterval>
+    let editorTime: TimeInterval
+
+    var id: Int { Int((source.lowerBound * 1000).rounded()) }
+    var length: TimeInterval { source.upperBound - source.lowerBound }
 }

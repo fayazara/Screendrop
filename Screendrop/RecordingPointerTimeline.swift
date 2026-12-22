@@ -37,6 +37,10 @@ nonisolated struct PointerTimeline: Sendable {
     private static let anticipationWindow: TimeInterval = 0.5
     private static let interceptWindow: TimeInterval = 0.175
     private static let pressAnticipation: TimeInterval = 0.13
+    /// A cursor that only says what's under the pointer (I-beam, resize)
+    /// takes over this long before the click that uses it, as the pointer
+    /// heads in.
+    private static let intentLead: TimeInterval = anticipationWindow
     private static let orphanPressHold: TimeInterval = 0.15
     private static let pulseDuration = PointerPressEffectStyle.duration
     private static let tiltSampleWindow: TimeInterval = 0.4
@@ -45,6 +49,10 @@ nonisolated struct PointerTimeline: Sendable {
     /// A lean past this reads as the pointer wobbling, not being swung.
     private static let maxTiltDegrees = 8.0
     private static let revealLeadWindow: TimeInterval = 0.25
+    /// Keys this close together are typing, not a lone key or shortcut.
+    private static let typingRunGap: TimeInterval = 1
+    /// The pointer starts leaving just before the first letter lands.
+    private static let typingHideLead: TimeInterval = 0.15
 
     private let frames: [PointerFrame]
     private let duration: TimeInterval
@@ -122,7 +130,10 @@ nonisolated struct PointerTimeline: Sendable {
         duration: TimeInterval,
         recordingSizeInPoints: CGSize = CGSize(width: 1_000, height: 1_000),
         fallbackArtwork: PointerArtwork? = nil,
+        steadyCursorImages: Set<Data> = [],
         hideAfterInactivity: TimeInterval? = nil,
+        hidesWhileTyping: Bool = false,
+        tilt: RecordingCursorTilt = .lean,
         clipTimeline: RecordingClipTimeline? = nil
     ) -> PointerTimeline {
         guard duration.isFinite, duration > 0 else { return .empty }
@@ -152,9 +163,10 @@ nonisolated struct PointerTimeline: Sendable {
         guard let firstSample = samples.first else { return .empty }
 
         let pressSamples = samples.filter { $0.kind == .press }
-        let travelSamples = samples.filter {
-            $0.kind == .travel || $0.kind == .drag
-        }
+        let activitySamples = Self.activitySamples(in: samples)
+        let typingTimes = hidesWhileTyping
+            ? Self.typingTimes(in: capture, clipTimeline: clipTimeline)
+            : []
         let intervals = pressIntervals(
             from: samples,
             duration: timelineDuration
@@ -165,6 +177,22 @@ nonisolated struct PointerTimeline: Sendable {
             artworkByID[artwork.artworkID] = artwork
         }
 
+        // Hovering text or a resize handle changes the macOS cursor, but on
+        // video that reads as noise. Only the steady cursors (arrow, hand)
+        // show on hover; any other shape shows from just before the press
+        // that uses it, through the drag, until macOS changes it again.
+        // An empty `steadyCursorImages` keeps the cursor as recorded.
+        let shapesIntent = !steadyCursorImages.isEmpty
+        let steadyArtworkIDs = Set(artworkByID.values.filter {
+            steadyCursorImages.contains($0.imageData) || $0.isBrowserHand
+        }.map(\.artworkID))
+        func isIntentCursor(_ id: String?) -> Bool {
+            guard shapesIntent, let id, artworkByID[id] != nil else { return false }
+            return !steadyArtworkIDs.contains(id)
+        }
+        var restingArtworkID = samples.first { !isIntentCursor($0.artworkID) }?.artworkID
+        var heldIntentID: String?
+
         let frameCount = max(2, Int((timelineDuration * stepRate).rounded(.up)) + 1)
         let dt = 1 / stepRate
         var xSpring = DampedSpring(position: firstSample.x)
@@ -174,7 +202,8 @@ nonisolated struct PointerTimeline: Sendable {
         var blurSpring = DampedSpring(position: 0)
 
         var sampleIndex = -1
-        var travelIndex = -1
+        var activityIndex = -1
+        var typingIndex = -1
         var latestPressIndex = -1
         var pressIntervalIndex = 0
         var currentArtworkID = firstSample.artworkID
@@ -191,9 +220,9 @@ nonisolated struct PointerTimeline: Sendable {
                 currentArtworkID = sample.artworkID
             }
 
-            while travelIndex + 1 < travelSamples.count,
-                  travelSamples[travelIndex + 1].time <= time {
-                travelIndex += 1
+            while activityIndex + 1 < activitySamples.count,
+                  activitySamples[activityIndex + 1].time <= time {
+                activityIndex += 1
             }
             while latestPressIndex + 1 < pressSamples.count,
                   pressSamples[latestPressIndex + 1].time <= time {
@@ -219,6 +248,33 @@ nonisolated struct PointerTimeline: Sendable {
 
             let isPressed = pressIntervalIndex < intervals.count
                 && intervals[pressIntervalIndex].contains(time)
+
+            var shownArtworkID = currentArtworkID
+            if shapesIntent {
+                var leadIntentID: String?
+                if upcomingPressIndex < pressSamples.count {
+                    let press = pressSamples[upcomingPressIndex]
+                    let remaining = press.time - time
+                    if remaining >= 0, remaining <= intentLead, isIntentCursor(press.artworkID) {
+                        leadIntentID = press.artworkID
+                    }
+                }
+                if isIntentCursor(currentArtworkID) {
+                    if isPressed {
+                        heldIntentID = currentArtworkID
+                    } else if heldIntentID != currentArtworkID {
+                        heldIntentID = nil
+                    }
+                } else {
+                    restingArtworkID = currentArtworkID
+                    if !isPressed { heldIntentID = nil }
+                }
+                if let leadIntentID {
+                    shownArtworkID = leadIntentID
+                } else if isIntentCursor(currentArtworkID), heldIntentID != currentArtworkID {
+                    shownArtworkID = restingArtworkID
+                }
+            }
             // A drag sample is authoritative even if a press sample was lost
             // to permissions or an interrupted capture. Release immediately
             // becomes the latest sample and returns to the ordinary spring.
@@ -234,18 +290,34 @@ nonisolated struct PointerTimeline: Sendable {
                 ySpring.step(toward: target.y, using: motion, dt: dt)
             }
 
+            while typingIndex + 1 < typingTimes.count,
+                  typingTimes[typingIndex + 1] <= time {
+                typingIndex += 1
+            }
+
             var isHidden = false
-            if let hideAfterInactivity,
-               hideAfterInactivity > 0,
-               travelIndex >= 0 {
-                let previousTravel = travelSamples[travelIndex]
-                let nextTravel = travelIndex + 1 < travelSamples.count
-                    ? travelSamples[travelIndex + 1]
+            if !isPressed {
+                let nextActivity = activityIndex + 1 < activitySamples.count
+                    ? activitySamples[activityIndex + 1]
                     : nil
-                let willMoveSoon = nextTravel.map {
+                let willMoveSoon = nextActivity.map {
                     $0.time - time <= revealLeadWindow
                 } ?? false
-                isHidden = time - previousTravel.time > hideAfterInactivity && !willMoveSoon
+                let lastActivityTime = activityIndex >= 0
+                    ? activitySamples[activityIndex].time
+                    : -Double.infinity
+                // Resting too long.
+                if let hideAfterInactivity,
+                   hideAfterInactivity > 0,
+                   activityIndex >= 0,
+                   time - lastActivityTime > hideAfterInactivity {
+                    isHidden = !willMoveSoon
+                }
+                // Typing since the pointer last moved: it stays away until
+                // the pointer is used again.
+                if typingIndex >= 0, typingTimes[typingIndex] > lastActivityTime {
+                    isHidden = isHidden || !willMoveSoon
+                }
             }
 
             let targetMagnification = (isPressed ? 0.8 : 1) * (isHidden ? 0.8 : 1)
@@ -269,7 +341,7 @@ nonisolated struct PointerTimeline: Sendable {
 
             frames.append(PointerFrame(
                 location: CGPoint(x: xSpring.position, y: ySpring.position),
-                artworkID: currentArtworkID,
+                artworkID: shownArtworkID,
                 magnification: magnificationSpring.position,
                 tiltDegrees: 0,
                 opacity: min(max(opacitySpring.position, 0), 1),
@@ -278,10 +350,99 @@ nonisolated struct PointerTimeline: Sendable {
             ))
         }
 
-        // The lean follows its target through a soft spring, so a change of
-        // direction swings the pointer back gently instead of rocking it.
+        switch tilt {
+        case .upright:
+            break
+        case .lean:
+            applyLean(to: &frames, recordingSize: safeSize, hardCutFrames: hardCutFrames)
+        case .follow:
+            applyFollow(to: &frames, recordingSize: safeSize, hardCutFrames: hardCutFrames)
+        }
+
+        return PointerTimeline(
+            frames: frames,
+            duration: timelineDuration,
+            artworkByID: artworkByID,
+            fallbackArtwork: fallbackArtwork
+        )
+    }
+
+    /// When typing starts and continues, on the timeline's clock, for
+    /// hiding the pointer while text goes in. A key counts when another
+    /// one lands within `typingRunGap` of it, so a lone key doesn't hide
+    /// the pointer; shortcuts never count.
+    private static func typingTimes(
+        in capture: PointerCaptureFile,
+        clipTimeline: RecordingClipTimeline?
+    ) -> [TimeInterval] {
+        let chordTimes = capture.keystrokes
+            .filter { !$0.modifiers.isEmpty }
+            .map(\.time)
+            .sorted()
+        let presses = capture.keyPresses
+            .filter { $0.kind != .modifier && $0.time.isFinite }
+            .map(\.time)
+            .sorted()
+        var keys: [TimeInterval] = []
+        keys.reserveCapacity(presses.count)
+        var chordIndex = 0
+        for time in presses {
+            while chordIndex < chordTimes.count, chordTimes[chordIndex] < time - 0.05 {
+                chordIndex += 1
+            }
+            let isChord = chordIndex < chordTimes.count && chordTimes[chordIndex] <= time + 0.05
+            if !isChord { keys.append(time) }
+        }
+        var result: [TimeInterval] = []
+        for (index, time) in keys.enumerated() {
+            let previousIsClose = index > 0 && time - keys[index - 1] <= typingRunGap
+            let nextIsClose = index + 1 < keys.count && keys[index + 1] - time <= typingRunGap
+            guard previousIsClose || nextIsClose else { continue }
+            let mapped: TimeInterval?
+            if let clipTimeline {
+                mapped = editorTime(forSourceEventTime: time, in: clipTimeline)
+            } else {
+                mapped = time
+            }
+            if let mapped { result.append(max(0, mapped - typingHideLead)) }
+        }
+        return result.sorted()
+    }
+
+    /// The moments the pointer was in use, for hiding it at rest: a press,
+    /// or a sample that actually moved it. Samples that only repeat where
+    /// it already was (a seed at a cut, an idle report) don't count, so a
+    /// resting pointer stays hidden across cuts.
+    private static func activitySamples(in samples: [PointerStreamEvent]) -> [PointerStreamEvent] {
+        let threshold = 0.000_5
+        var result: [PointerStreamEvent] = []
+        var last: CGPoint?
+        for sample in samples {
+            let location = sample.location
+            defer { last = location }
+            switch sample.kind {
+            case .press, .release, .drag:
+                result.append(sample)
+            default:
+                guard let last else { continue }
+                if abs(location.x - last.x) > threshold || abs(location.y - last.y) > threshold {
+                    result.append(sample)
+                }
+            }
+        }
+        return result
+    }
+
+    /// The lean follows its target through a soft spring, so a change of
+    /// direction swings the pointer back gently instead of rocking it.
+    private static func applyLean(
+        to frames: inout [PointerFrame],
+        recordingSize: CGSize,
+        hardCutFrames: Set<Int>
+    ) {
+        let dt = 1 / stepRate
         let tiltOffset = max(1, Int((tiltSampleWindow * stepRate).rounded()))
-        let recordingWidth = max(Double(safeSize.width), 1)
+        let recordingWidth = max(Double(recordingSize.width), 1)
         var tiltSpring = DampedSpring(position: 0)
         var latestHardCut = 0
         for index in frames.indices {
@@ -296,13 +457,103 @@ nonisolated struct PointerTimeline: Sendable {
             tiltSpring.step(toward: target, using: PointerSpring.lean, dt: dt)
             frames[index].tiltDegrees = tiltSpring.position
         }
+    }
 
-        return PointerTimeline(
-            frames: frames,
-            duration: timelineDuration,
-            artworkByID: artworkByID,
-            fallbackArtwork: fallbackArtwork
-        )
+    /// Where an arrow's tip points at rest, in degrees on screen (y down):
+    /// up and a little left, like the macOS arrow and the upright vector ones.
+    private static let followRestHeading = -120.0
+    /// The furthest the tip turns toward its heading.
+    private static let followMaxDegrees = 30.0
+    /// Headings within this of the tip get the full turn; beyond it, toward
+    /// travelling tail-first, the turn fades to nothing, so a heading
+    /// straight behind the tip can never flip it from one side to the other.
+    private static let followFullTurnSpan = 135.0
+    /// Speeds below this, in points a second, are a hand resting on the
+    /// mouse, not a move: no turn.
+    private static let followDeadSpeed = 60.0
+    /// How quickly the turn builds with speed. It grows with the square of
+    /// speed at first, so slow, careful aiming barely turns the tip, reaches
+    /// 63% of the most this many points a second past the dead zone, and
+    /// eases toward the most beyond, never hitting a hard stop.
+    private static let followSpeedScale = 900.0
+    /// Velocity is read across this much time either side of a frame, so a
+    /// single frame's wobble can't swing the tip, and the turn starts with
+    /// the move instead of trailing it.
+    private static let followVelocityWindow: TimeInterval = 0.05
+
+    /// Turns the tip toward where the pointer is heading. Everything is read
+    /// from the smoothed path, which has no overshoot, so the heading holds
+    /// steady as a move lands and the tip eases back upright as it slows.
+    private static func applyFollow(
+        to frames: inout [PointerFrame],
+        recordingSize: CGSize,
+        hardCutFrames: Set<Int>
+    ) {
+        guard !frames.isEmpty else { return }
+        let dt = 1 / stepRate
+        let window = max(1, Int((followVelocityWindow * stepRate).rounded()))
+        let width = max(Double(recordingSize.width), 1)
+        let height = max(Double(recordingSize.height), 1)
+
+        // Runs of frames between hard cuts; velocity never reads across one,
+        // where the pointer jumps instead of moving.
+        let cuts = hardCutFrames.filter { $0 > 0 && $0 < frames.count }.sorted()
+        let runStarts = [0] + cuts
+        let runEnds = cuts.map { $0 - 1 } + [frames.count - 1]
+
+        var spring = DampedSpring(position: 0)
+        for run in runStarts.indices {
+            let start = runStarts[run]
+            let end = runEnds[run]
+            guard start <= end else { continue }
+            for index in start...end {
+                let lower = max(start, index - window)
+                let upper = min(end, index + window)
+                var target = 0.0
+                if upper > lower {
+                    let a = frames[lower].location
+                    let b = frames[upper].location
+                    let span = Double(upper - lower) * dt
+                    let vx = Double(b.x - a.x) * width / span
+                    let vy = Double(b.y - a.y) * height / span
+                    if vx.isFinite, vy.isFinite {
+                        target = followTarget(vx: vx, vy: vy)
+                    }
+                }
+                // Footage from another moment starts with its own turn
+                // rather than swinging over from the last clip's.
+                if index == start, run > 0 {
+                    spring.snap(to: target)
+                } else {
+                    spring.step(toward: target, using: PointerSpring.follow, dt: dt)
+                }
+                frames[index].tiltDegrees = spring.position
+            }
+        }
+    }
+
+    /// The turn, in degrees clockwise, for a velocity in points a second.
+    private static func followTarget(vx: Double, vy: Double) -> Double {
+        let speed = (vx * vx + vy * vy).squareRoot()
+        let moving = max(0, speed - followDeadSpeed)
+        guard moving > 0 else { return 0 }
+        let ratio = moving / followSpeedScale
+        let strength = 1 - exp(-ratio * ratio)
+
+        let heading = atan2(vy, vx) * 180 / .pi
+        var offset = (heading - followRestHeading).truncatingRemainder(dividingBy: 360)
+        if offset > 180 { offset -= 360 }
+        if offset <= -180 { offset += 360 }
+
+        let magnitude = abs(offset)
+        let turn: Double
+        if magnitude <= followFullTurnSpan {
+            turn = min(magnitude, followMaxDegrees)
+        } else {
+            let behind = (180 - magnitude) / (180 - followFullTurnSpan)
+            turn = followMaxDegrees * behind
+        }
+        return (offset < 0 ? -turn : turn) * strength
     }
 
     /// Maps retained source events onto edited time before spring integration.
@@ -496,4 +747,7 @@ nonisolated private enum PointerSpring {
     static let track = SpringConstant(tension: 1_000, friction: 40, inertia: 1, clampsOvershoot: true)
     static let settle = SpringConstant(tension: 300, friction: 30, inertia: 0.3)
     static let lean = SpringConstant(tension: 60, friction: 14, inertia: 1)
+    /// Critically damped and quick: the tip turns with the move, is back
+    /// upright about 150 ms after it lands, and never wobbles past.
+    static let follow = SpringConstant(tension: 400, friction: 40, inertia: 1)
 }

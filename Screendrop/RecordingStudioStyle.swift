@@ -58,6 +58,9 @@ struct RecordingEditDocument: Codable, Equatable {
     var showsClickEffects: Bool?
     var showsKeystrokes: Bool?
     var keystrokePlacement: RecordingKeystrokePlacement?
+    /// Nil unless single keys (game controls, typed letters) show alongside
+    /// shortcuts.
+    var showsSingleKeys: Bool?
     /// The "2× ›››" badge over sped-up clips. Opt-in: projects saved before
     /// it existed, and new ones, decode with it off.
     var showsSpeedBadge: Bool?
@@ -115,6 +118,7 @@ struct RecordingEditDocument: Codable, Equatable {
         case showsClickEffects
         case showsKeystrokes
         case keystrokePlacement
+        case showsSingleKeys
         case showsSpeedBadge
         case speedBadgePlacement
         case showsSubtitles
@@ -153,6 +157,7 @@ struct RecordingEditDocument: Codable, Equatable {
         showsClickEffects: Bool? = nil,
         showsKeystrokes: Bool? = nil,
         keystrokePlacement: RecordingKeystrokePlacement? = nil,
+        showsSingleKeys: Bool? = nil,
         showsSpeedBadge: Bool? = nil,
         speedBadgePlacement: RecordingKeystrokePlacement? = nil,
         showsSubtitles: Bool? = nil,
@@ -191,6 +196,7 @@ struct RecordingEditDocument: Codable, Equatable {
         self.showsClickEffects = showsClickEffects
         self.showsKeystrokes = showsKeystrokes
         self.keystrokePlacement = keystrokePlacement
+        self.showsSingleKeys = showsSingleKeys
         self.showsSpeedBadge = showsSpeedBadge
         self.speedBadgePlacement = speedBadgePlacement
         self.showsSubtitles = showsSubtitles
@@ -273,6 +279,7 @@ struct RecordingEditDocument: Codable, Equatable {
             RecordingKeystrokePlacement.self,
             forKey: .keystrokePlacement
         )
+        showsSingleKeys = try container.decodeIfPresent(Bool.self, forKey: .showsSingleKeys)
         showsSpeedBadge = try container.decodeIfPresent(Bool.self, forKey: .showsSpeedBadge)
         speedBadgePlacement = try container.decodeIfPresent(
             RecordingKeystrokePlacement.self,
@@ -333,6 +340,7 @@ struct RecordingEditDocument: Codable, Equatable {
         try container.encodeIfPresent(showsClickEffects, forKey: .showsClickEffects)
         try container.encodeIfPresent(showsKeystrokes, forKey: .showsKeystrokes)
         try container.encodeIfPresent(keystrokePlacement, forKey: .keystrokePlacement)
+        try container.encodeIfPresent(showsSingleKeys, forKey: .showsSingleKeys)
         try container.encodeIfPresent(showsSpeedBadge, forKey: .showsSpeedBadge)
         try container.encodeIfPresent(speedBadgePlacement, forKey: .speedBadgePlacement)
         try container.encodeIfPresent(showsSubtitles, forKey: .showsSubtitles)
@@ -367,6 +375,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     var background: StoredBackgroundStyle
     var padding: Double
     var cornerRadius: Double
+    var border: StoredScreenshotBorder?
     var shadow: Double
     /// Optional so project files saved before cursor scaling decode to the
     /// current default.
@@ -377,6 +386,12 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     var cursorStyle: RecordingCursorStyle?
     /// Nil unless the vector pointers are inverted.
     var invertsCursor: Bool?
+    /// Nil while it is the lean, which projects saved before it had.
+    var cursorTilt: RecordingCursorTilt?
+    /// Nil unless a resting pointer fades away.
+    var hidesIdleCursor: Bool?
+    /// Nil unless the pointer steps aside while text is typed.
+    var hidesCursorWhileTyping: Bool?
     var cameraIsVisible: Bool
     var cameraCenterX: Double
     var cameraCenterY: Double
@@ -407,11 +422,15 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
         }
         padding = Double(style.padding)
         cornerRadius = Double(style.cornerRadius)
+        border = StoredScreenshotBorder(style.border)
         shadow = Double(style.shadow)
         cursorScale = Double(style.cursorScale)
         hidesCursor = style.hidesCursor ? true : nil
         cursorStyle = style.cursorStyle == .system ? nil : style.cursorStyle
         invertsCursor = style.invertsCursor ? true : nil
+        cursorTilt = style.cursorTilt == .lean ? nil : style.cursorTilt
+        hidesIdleCursor = style.hidesIdleCursor ? true : nil
+        hidesCursorWhileTyping = style.hidesCursorWhileTyping ? true : nil
         cameraIsVisible = style.camera.isVisible
         let legacyCenter = style.camera.layout.legacyCenter
         cameraCenterX = Double(legacyCenter.x)
@@ -444,11 +463,15 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
             background: backgroundValue,
             padding: CGFloat(padding),
             cornerRadius: CGFloat(cornerRadius),
+            border: border?.settings ?? .init(style: .glass),
             shadow: CGFloat(shadow),
             cursorScale: CGFloat(cursorScale ?? RecordingStudioStyle.defaultCursorScale),
             hidesCursor: hidesCursor ?? false,
             cursorStyle: cursorStyle ?? .system,
             invertsCursor: invertsCursor ?? false,
+            cursorTilt: cursorTilt ?? .lean,
+            hidesIdleCursor: hidesIdleCursor ?? false,
+            hidesCursorWhileTyping: hidesCursorWhileTyping ?? false,
             camera: RecordingCameraBubbleSettings(
                 isVisible: cameraIsVisible,
                 // A legacy circle becomes the circle shape; rectangular
@@ -486,6 +509,15 @@ struct RecordingStudioStyle: Equatable {
     var padding: CGFloat = 0.06
     /// Card corner radius as a fraction of the canvas's smaller dimension.
     var cornerRadius: CGFloat = 0.02
+    var border = AnnotationScreenshotBorderSettings(style: .glass)
+
+    // A border sits in the existing padding. Reserve just enough space
+    // for the ring at zero padding, including on Original's growing canvas.
+    nonisolated var minimumFrameInset: CGFloat {
+        guard border.isVisible else { return 0 }
+        let thickness = min(border.thickness, 0.08)
+        return thickness / (1 + 2 * thickness)
+    }
     /// Shadow strength 0...1.
     var shadow: CGFloat = 0.45
     /// Synthetic cursor magnification (1 = natural size, up to 4).
@@ -494,43 +526,68 @@ struct RecordingStudioStyle: Equatable {
     var cursorStyle = RecordingCursorStyle.system
     /// Black vector pointers with a white outline.
     var invertsCursor = false
+    var cursorTilt = RecordingCursorTilt.lean
+    /// Fades the pointer out once it has rested for `idleCursorDelay`, and
+    /// back in just before it moves or clicks again.
+    var hidesIdleCursor = false
+    static let idleCursorDelay: TimeInterval = 3
+    /// Fades the pointer out as typing starts, until it moves or clicks.
+    var hidesCursorWhileTyping = false
+
+    /// The inactivity a pointer timeline hides the pointer after, if any.
+    var idleCursorHideDelay: TimeInterval? {
+        hidesIdleCursor ? Self.idleCursorDelay : nil
+    }
     var camera = RecordingCameraBubbleSettings()
 }
 
 /// Cross-video defaults for Studio choices that should follow the user from
-/// one recording to the next. Per-recording project files still win whenever
-/// a video has already been edited.
+/// one recording to the next: the last look and toggles set in any recording
+/// are where the next new recording starts. Per-recording project files
+/// still win whenever a video has already been edited.
 enum RecordingStudioDefaults {
-    private static let backgroundKey = "recordingStudio.lastUsedBackground.v1"
+    private static let styleKey = "recordingStudio.lastUsedStyle.v1"
+    /// The background-only memory that came before the whole look was kept.
+    /// Still read so an upgrade keeps the remembered background.
+    private static let legacyBackgroundKey = "recordingStudio.lastUsedBackground.v1"
+    private static let zoomEnabledKey = "recordingStudio.lastUsedZoomEnabled.v1"
+    private static let showsClickEffectsKey = "recordingStudio.lastUsedShowsClickEffects.v1"
 
-    static var background: AnnotationBackgroundStyle {
+    /// The look a new recording opens with. The camera always starts shown;
+    /// whether a recording has one is up to the recording.
+    static var style: RecordingStudioStyle {
         get {
-            guard let data = UserDefaults.standard.data(forKey: backgroundKey),
-                  let stored = try? JSONDecoder().decode(StoredBackgroundStyle.self, from: data) else {
-                return RecordingStudioStyle.defaultBackground
+            var style: RecordingStudioStyle
+            if let data = UserDefaults.standard.data(forKey: styleKey),
+               let stored = try? JSONDecoder().decode(StoredRecordingStudioStyle.self, from: data) {
+                style = stored.value
+            } else if let data = UserDefaults.standard.data(forKey: legacyBackgroundKey),
+                      let stored = try? JSONDecoder().decode(StoredBackgroundStyle.self, from: data) {
+                style = RecordingStudioStyle(background: backgroundStyle(from: stored))
+            } else {
+                style = RecordingStudioStyle()
             }
-            return backgroundStyle(from: stored)
+            if style.hasMissingCustomWallpaper {
+                style.background = RecordingStudioStyle.defaultBackground
+            }
+            style.camera.isVisible = true
+            return style
         }
         set {
-            let stored = storedBackgroundStyle(from: newValue)
-            guard let data = try? JSONEncoder().encode(stored) else { return }
-            UserDefaults.standard.set(data, forKey: backgroundKey)
+            guard let data = try? JSONEncoder().encode(StoredRecordingStudioStyle(newValue)) else { return }
+            UserDefaults.standard.set(data, forKey: styleKey)
         }
     }
 
-    private static func storedBackgroundStyle(
-        from style: AnnotationBackgroundStyle
-    ) -> StoredBackgroundStyle {
-        switch style {
-        case .none:
-            .none
-        case .solid(let color):
-            .solid(StoredColor(color))
-        case .gradient(let gradient):
-            .gradient(StoredGradient(gradient))
-        case .customWallpaper(let wallpaper):
-            .customWallpaper(path: wallpaper.url.path)
-        }
+    static var zoomEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: zoomEnabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: zoomEnabledKey) }
+    }
+
+    /// Nil until click effects are first toggled in Studio.
+    static var showsClickEffects: Bool? {
+        get { UserDefaults.standard.object(forKey: showsClickEffectsKey) as? Bool }
+        set { UserDefaults.standard.set(newValue, forKey: showsClickEffectsKey) }
     }
 
     private static func backgroundStyle(
@@ -568,7 +625,7 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
             width: sourceSize.width * crop.width,
             height: sourceSize.height * crop.height
         )
-        let padding = min(max(style.padding, 0), 0.475)
+        let padding = min(max(style.padding, style.minimumFrameInset), 0.475)
         let inset = min(visibleSize.width, visibleSize.height) * padding / (1 - 2 * padding)
         return CGSize(width: visibleSize.width + 2 * inset, height: visibleSize.height + 2 * inset)
     }
@@ -643,9 +700,10 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
         contentCropRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     ) -> RecordingStudioLayout {
         let minDimension = min(canvasSize.width, canvasSize.height)
+        let minimumInset = style.minimumFrameInset * minDimension
         let inset = usesUniformPadding
-            ? min(max(style.padding, 0), 0.475) * minDimension
-            : (style.padding * minDimension).rounded()
+            ? max(minimumInset, min(max(style.padding, 0), 0.475) * minDimension)
+            : max(ceil(minimumInset), (style.padding * minDimension).rounded())
         // Fixed presets retain their existing scale-based layout. Original's
         // canvas already includes the border, so inset each edge equally.
         let cardScale = max(0.05, 1 - 2 * inset / minDimension)

@@ -10,13 +10,22 @@
 
 import SwiftUI
 
-/// Remembers the last-confirmed export settings so a recording that has never
-/// been exported starts from what the user picked previously instead of the
-/// factory defaults. Projects that already saved their own settings keep them.
+/// Remembers the last-confirmed export settings: every Export popover opens
+/// on them, whichever recording it is, so audio, codec, resolution, frame
+/// rate and format follow the user from one export to the next. A project's
+/// own saved settings are only the fallback before anything was confirmed.
 enum RecordingExportPreferences {
     private static let settingsKey = "recordingExportDefaultSettings"
     /// Set once the remembered codec has moved to the HEVC default.
     private static let hevcDefaultKey = "recordingExportDefaultsMovedToHEVC"
+
+    /// What the Export popover opens on for a project whose own settings
+    /// are `projectSettings`.
+    static func settingsForNextExport(
+        projectSettings: VideoCompressionSettings
+    ) -> VideoCompressionSettings {
+        UserDefaults.standard.data(forKey: settingsKey) == nil ? projectSettings : lastSettings
+    }
 
     static var lastSettings: VideoCompressionSettings {
         get {

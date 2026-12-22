@@ -2,22 +2,19 @@
 //  RecordingStudioTimelineDock.swift
 //  Screendrop
 //
-//  The Studio timeline: a glass control row over the tracks. Edit tools sit
-//  on the left, transport in the middle, timeline zoom on the right - each a
-//  cluster of glass shapes in its own container. Tools that only mean
-//  something in context are born out of their neighbour when they start to
-//  apply and melt back into it when they stop: Delete grows out of Split
-//  once something is selected, Reset appears beside Undo once the cut has
-//  edits, and the fit chip grows out of the zoom buttons once the lanes are
-//  zoomed.
+//  The Studio timeline, under the glass tool row it hosts. Three things are
+//  always there: the camera line, the film, and the words said over it. Text,
+//  effects, camera layouts and audio get a track of their own once there is
+//  something on it, so an edit that doesn't use them never makes room for
+//  them. Below the row nothing is glass: it is content, on the window's
+//  flat ground.
 //
-//  Sound has its own lanes under the video: one per layer of overlapping
-//  audio, added as clips need them. The blade, trims and the transport all
-//  have keys that work anywhere in the window (`StudioKeyCommands`).
+//  Cutting is one gesture. A drag across the film or the words, or a click
+//  on a phrase or a pause, marks a stretch, and the Cut button over it takes
+//  it out; the seam it leaves brings it back (`StudioFilmOverlays`).
 //
-//  Under the row the tracks follow the web editor: a gutter of glyphs names
-//  each track, every track is a flat full-width row, and the ruler labels
-//  its major ticks from their leading edge.
+//  Every edit also has a key that works anywhere in the window
+//  (`StudioKeyCommands`).
 //
 
 import AppKit
@@ -26,6 +23,7 @@ import UniformTypeIdentifiers
 
 struct StudioTimelineDock: View {
     @Bindable var model: RecordingStudioModel
+    let workspace: StudioWorkspace
 
     /// Horizontal scale of the lanes, as a multiplier over "the whole
     /// recording fits the viewport". Zoom 1 is the timeline's original
@@ -41,8 +39,6 @@ struct StudioTimelineDock: View {
     /// The playhead is being dragged along the ruler, the clips or an
     /// empty track, which opens its head into the time readout.
     @State private var isScrubbing = false
-    /// The + has opened into the things that can be added.
-    @State private var isAddOpen = false
     /// Files being dragged over the tracks: which tracks they'll land on,
     /// and when.
     @State private var mediaDrop: StudioMediaDrop?
@@ -80,11 +76,6 @@ struct StudioTimelineDock: View {
     /// into one with overlapping blocks run into stacks. Tucked by default.
     @AppStorage("StudioTimelineTextRowsOpen") private var textRowsOpen = false
     @AppStorage("StudioTimelineEffectRowsOpen") private var effectRowsOpen = false
-    @Namespace private var glass
-
-    /// Below this track width the opened + shows bare glyphs, so the edit
-    /// tools never run under the transport.
-    private static let addLabelsMinimumWidth: CGFloat = 820
     /// Step per zoom button press / keyboard shortcut.
     private static let zoomStep: Double = 1.6
     /// How close to the viewport edge the playhead may drift before the
@@ -101,45 +92,20 @@ struct StudioTimelineDock: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            controlRow
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-            // As in the web editor, a hairline closes the tool row off from
-            // the tracks edge to edge, and the gutter's own line runs from
-            // it to the bottom of the dock.
-            Rectangle()
-                .fill(Palette.hairline)
-                .frame(height: 1)
+            StudioToolRow(model: model, workspace: workspace) { glass in
+                editingTools(glass: glass)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 8)
+
             HStack(alignment: .top, spacing: 0) {
                 trackGutter
                 lanes
             }
-            .overlay(alignment: .bottom) {
-                // A dock dragged shorter than its tracks scrolls them. The
-                // last row fades out while there is more below, so a track
-                // cut by the window's edge reads as "scroll" and not as
-                // a clipped layout.
-                if fullTracksHeight - visibleTracksHeight - scrollY > 1 {
-                    LinearGradient(
-                        colors: [
-                            Color(nsColor: .windowBackgroundColor).opacity(0),
-                            Color(nsColor: .windowBackgroundColor)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 16)
-                    .allowsHitTesting(false)
-                }
-            }
+            .overlay(alignment: .top) { resizeHandle }
+            .padding(.trailing, StudioTimelineMetrics.trailingMargin)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Color(nsColor: .separatorColor).opacity(0.45))
-                .frame(height: 0.5)
-        }
-        .overlay(alignment: .top) { resizeHandle }
         // The Clip and Playback menus act on this window's editor.
         .focusedSceneValue(\.studioModel, model)
         .background {
@@ -153,6 +119,9 @@ struct StudioTimelineDock: View {
                     model.showNotice(skims ? "Skimming On" : "Skimming Off")
                     if !skims { model.hoverPreviewTime = nil }
                 case .delete: deleteSelection()
+                case .zoomIn: applyZoom(factor: Self.zoomStep, anchorTime: buttonZoomAnchor)
+                case .zoomOut: applyZoom(factor: 1 / Self.zoomStep, anchorTime: buttonZoomAnchor)
+                case .fit: fitTimeline()
                 }
             }
         }
@@ -168,7 +137,7 @@ struct StudioTimelineDock: View {
     /// Every track with the gap after it, and the room under the last.
     private var scrollingLanesHeight: CGFloat {
         tracks.reduce(StudioTimelineMetrics.scrollerGutter) {
-            $0 + height(of: $1) + StudioTimelineMetrics.trackSpacing
+            $0 + height(of: $1) + $1.gapBelow
         }
     }
 
@@ -307,7 +276,7 @@ struct StudioTimelineDock: View {
         var top: CGFloat = 0
         for track in tracks {
             if track == .clips { break }
-            top += self.height(of: track) + StudioTimelineMetrics.trackSpacing
+            top += self.height(of: track) + track.gapBelow
         }
         let bottom = top + StudioTrack.clips.height
         if scrollY > top {
@@ -319,275 +288,165 @@ struct StudioTimelineDock: View {
         }
     }
 
-    // MARK: Control row
+    // MARK: Editing tools
 
-    private var controlRow: some View {
-        ZStack {
-            HStack(spacing: 0) {
-                editCluster
-                Spacer(minLength: 0)
-                zoomCluster
-            }
-
-            transport
-        }
-        .frame(height: 38)
-        .motion(.morph, value: clusterKey)
-    }
-
-    /// Changes when a contextual tool appears or leaves, so the clusters
-    /// morph once per change rather than on every model update.
-    private var clusterKey: [Bool] {
-        [canDeleteSelection, isAddOpen, model.canUndo, model.canRedo, zoom > 1.0001]
-    }
-
-    private var editCluster: some View {
-        GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
-            HStack(spacing: GlassMetrics.gap) {
-                StudioBladeButton(model: model)
-                    .glassEffectID("split", in: glass)
-
-                addTools
-
-                if canDeleteSelection {
-                    GlassIconButton(systemImage: "trash", help: "Delete Selection (⌫)") {
-                        deleteSelection()
-                    }
-                    .glassEffectID("delete", in: glass)
-                }
-
-                GlassIconButton(systemImage: "arrow.uturn.backward", help: "Undo (⌘Z)") {
-                    model.undo()
-                }
-                .keyboardShortcut("z", modifiers: .command)
-                .disabled(!model.canUndo)
-                .glassEffectID("undo", in: glass)
-                .padding(.leading, 6)
-
-                GlassIconButton(systemImage: "arrow.uturn.forward", help: "Redo (⇧⌘Z)") {
-                    model.redo()
-                }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(!model.canRedo)
-                .glassEffectID("redo", in: glass)
-            }
-        }
-        .confirmationDialog(
-            "Reset all clip edits?",
-            isPresented: $isResetClipsConfirmationPresented
-        ) {
-            Button("Reset Clips", role: .destructive) {
-                model.resetClips()
-            }
-        } message: {
-            Text("Every split, trim, deletion and speed change goes back to the original recording. You can undo this.")
-        }
-    }
-
-    /// One + that opens into the things that can be added over the video,
-    /// melting out of it the way Delete grows out of Split, and folding
-    /// back once one is picked. Labels show when the row has room for them.
+    /// The right end of the tool row: what acts on the timeline itself.
+    /// Delete grows out of Split once something is picked.
     @ViewBuilder
-    private var addTools: some View {
-        GlassIconButton(
-            systemImage: isAddOpen ? "xmark" : "plus",
-            help: isAddOpen ? "Close" : "Add Text, Pixelate or Media"
-        ) {
-            withAnimation(.morphIfAllowed) { isAddOpen.toggle() }
+    private func editingTools(glass: Namespace.ID) -> some View {
+        if canDeleteSelection {
+            GlassIconButton(systemImage: "trash", help: "Delete Selection (⌫)", size: Self.toolSize) {
+                deleteSelection()
+            }
+            .glassEffectID("delete", in: glass)
         }
-        .disabled(!model.isLoaded)
-        .motion(.morphQuick, value: isAddOpen)
-        .glassEffectID("add", in: glass)
 
-        if isAddOpen {
-            addTool("Text", systemImage: "textformat", help: "Add Text at Playhead") {
+        StudioBladeButton(model: model, size: Self.toolSize)
+            .glassEffectID("split", in: glass)
+
+        addMenu
+            .glassEffectID("add", in: glass)
+
+        timelineMenu
+            .glassEffectID("timeline", in: glass)
+            .confirmationDialog(
+                "Reset all clip edits?",
+                isPresented: $isResetClipsConfirmationPresented
+            ) {
+                Button("Reset Clips", role: .destructive) {
+                    model.resetClips()
+                }
+            } message: {
+                Text("Every split, trim, deletion and speed change goes back to the original recording. You can undo this.")
+            }
+    }
+
+    private static let toolSize: CGFloat = 36
+
+    /// Everything that can be laid over or under the video. Each lands at
+    /// the playhead and brings its own track.
+    private var addMenu: some View {
+        StudioGlassMenu(systemImage: "plus", help: "Add to the Video", size: Self.toolSize) {
+            Button("Text", systemImage: "textformat") {
+                model.pause()
                 model.addText(atEditorTime: model.currentTime)
             }
-            .glassEffectID("text", in: glass)
-
-            addTool("Pixelate", systemImage: "squareshape.split.3x3", help: "Pixelate Part of the Picture") {
+            Button("Pixelate an Area", systemImage: "squareshape.split.3x3") {
+                model.pause()
                 model.addRedaction(atEditorTime: model.currentTime)
             }
-            .glassEffectID("pixelate", in: glass)
-
-            addTool(
-                "Media",
-                systemImage: "photo.badge.plus",
-                help: model.mediaDirectoryURL == nil
-                    ? "Save this recording as a project to add images and audio"
-                    : "Add Images, GIFs or Audio at Playhead"
-            ) {
-                pickMedia()
+            Button("Images, GIFs or Audio…", systemImage: "photo.badge.plus") { pickMedia() }
+                .disabled(!model.canImportMedia)
+            Divider()
+            Button("Zoom", systemImage: "plus.magnifyingglass") {
+                model.pause()
+                model.addZoomCue(at: model.currentTime)
             }
-            .disabled(!model.canImportMedia)
-            .glassEffectID("media", in: glass)
+            if model.hasCameraVideo {
+                Button("Camera Layout", systemImage: "person.crop.rectangle") {
+                    model.pause()
+                    model.addLayoutCue(at: model.currentTime)
+                }
+            }
+            Button("Marker", systemImage: "flag") { model.toggleMarker() }
         }
     }
 
-    @ViewBuilder
-    private func addTool(
-        _ title: String,
-        systemImage: String,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        let run = {
-            model.pause()
-            withAnimation(.morphIfAllowed) {
-                isAddOpen = false
-                action()
+    /// How the timeline behaves and how much of it shows. Everything here
+    /// has a key, so it waits in a menu rather than taking up the row.
+    private var timelineMenu: some View {
+        StudioGlassMenu(systemImage: "ellipsis", help: "Timeline Options", size: Self.toolSize) {
+            Toggle("Snapping (N)", systemImage: "arrow.right.and.line.vertical.and.arrow.left", isOn: $snapsEdits)
+            Toggle("Skimming (⇧S)", systemImage: "eye", isOn: Binding(
+                get: { skims },
+                set: { isOn in
+                    skims = isOn
+                    if !isOn { model.hoverPreviewTime = nil }
+                }
+            ))
+            Divider()
+            Button("Zoom Timeline In (⌘=)", systemImage: "plus.magnifyingglass") {
+                applyZoom(factor: Self.zoomStep, anchorTime: buttonZoomAnchor)
             }
-        }
-        if viewportWidth >= Self.addLabelsMinimumWidth {
-            GlassCapsuleButton(title: title, systemImage: systemImage, action: run)
-                .help(help)
-        } else {
-            GlassIconButton(systemImage: systemImage, help: help, action: run)
-        }
-    }
-
-    /// Current time, the three playback buttons, and the cut's length. The
-    /// play button is the one large shape; its glyph swaps with a symbol
-    /// replace so the glass itself never jumps.
-    private var transport: some View {
-        HStack(spacing: 12) {
-            StudioTimecodeField(model: model)
-                .frame(width: 58, alignment: .trailing)
-
-            GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
-                HStack(spacing: GlassMetrics.gap) {
-                    GlassIconButton(systemImage: "backward.end.fill", help: "Back to Start") {
-                        model.pause()
-                        model.seek(to: 0)
-                    }
-
-                    GlassIconButton(
-                        systemImage: model.isPlaying ? "pause.fill" : "play.fill",
-                        help: model.isPlaying ? "Pause (Space)" : "Play (Space)",
-                        size: 38,
-                        symbolSize: 15
-                    ) {
-                        model.togglePlayback()
-                    }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .motion(.morphQuick, value: model.isPlaying)
-
-                    GlassIconButton(systemImage: "forward.end.fill", help: "Skip to End") {
-                        model.pause()
-                        model.seek(to: model.duration)
-                    }
-                }
+            .disabled(zoom >= scale.maxZoom - 0.0001)
+            Button("Zoom Timeline Out (⌘-)", systemImage: "minus.magnifyingglass") {
+                applyZoom(factor: 1 / Self.zoomStep, anchorTime: buttonZoomAnchor)
             }
-            .disabled(!model.isLoaded)
-
-            HStack(spacing: 6) {
-                Text(studioPreciseTimecode(model.duration))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                // J/K/L speed, while it isn't plain forward play.
-                if model.isPlaying, model.shuttleRate != 1 {
-                    Text(RecordingStudioModel.shuttleTitle(model.shuttleRate))
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 58, alignment: .leading)
-        }
-    }
-
-    private var zoomCluster: some View {
-        GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
-            HStack(spacing: GlassMetrics.gap) {
-                if zoom > 1.0001 {
-                    GlassCapsuleButton(
-                        title: String(format: "%.1f×", zoom),
-                        systemImage: "arrow.left.and.right"
-                    ) {
-                        fitTimeline()
-                    }
-                    .keyboardShortcut("0", modifiers: .command)
-                    .help("Fit Timeline (⌘0)")
-                    .glassEffectID("fit", in: glass)
-                }
-
-                GlassIconButton(
-                    systemImage: "eye",
-                    help: skims ? "Skimming On (⇧S)" : "Skimming Off (⇧S)",
-                    isOn: skims
-                ) {
-                    skims.toggle()
-                    if !skims { model.hoverPreviewTime = nil }
-                }
-                .glassEffectID("skim", in: glass)
-
-                GlassIconButton(
-                    systemImage: "arrow.right.and.line.vertical.and.arrow.left",
-                    help: snapsEdits ? "Snapping On (N). Hold ⌘ while dragging to turn it around." : "Snapping Off (N)",
-                    isOn: snapsEdits
-                ) {
-                    snapsEdits.toggle()
-                }
-                .glassEffectID("snap", in: glass)
-                .padding(.trailing, 6)
-
-                GlassIconButton(systemImage: "minus.magnifyingglass", help: "Zoom Out (⌘-)") {
-                    applyZoom(factor: 1 / Self.zoomStep, anchorTime: buttonZoomAnchor)
-                }
-                .keyboardShortcut("-", modifiers: .command)
+            .disabled(zoom <= 1.0001)
+            Button("Fit Timeline (⌘0)", systemImage: "arrow.left.and.right") { fitTimeline() }
                 .disabled(zoom <= 1.0001)
-                .glassEffectID("zoomOut", in: glass)
-
-                GlassIconButton(systemImage: "plus.magnifyingglass", help: "Zoom In (⌘=)") {
-                    applyZoom(factor: Self.zoomStep, anchorTime: buttonZoomAnchor)
+            if model.hasClipEdits {
+                Divider()
+                Button("Reset All Clip Edits…", systemImage: "arrow.counterclockwise", role: .destructive) {
+                    isResetClipsConfirmationPresented = true
                 }
-                .keyboardShortcut("=", modifiers: .command)
-                .disabled(zoom >= scale.maxZoom - 0.0001)
-                .glassEffectID("zoomIn", in: glass)
             }
         }
     }
 
     // MARK: Tracks
 
-    /// The tracks top to bottom: what goes over the picture above the clips,
-    /// what changes the camera below them, sound last. Layouts arrange the
-    /// camera, so a recording without one has no layout track.
+    /// The tracks top to bottom: what goes over the picture above the camera
+    /// line, the film and its words under it, then layouts and sound. Only
+    /// the line, the film and the words are always there. A file dragged in
+    /// from Finder opens the track it would land on.
     private var tracks: [StudioTrack] {
-        var tracks: [StudioTrack] = [.text, .overlay, .clips, .zooms]
-        if model.hasCameraVideo { tracks.append(.layouts) }
-        // One lane per layer of sound, and always at least one.
-        for lane in 0..<model.audioLaneCount { tracks.append(.audio(lane)) }
+        var tracks: [StudioTrack] = []
+        let dropped = mediaDrop?.tracks ?? []
+        if !model.textOverlays.isEmpty { tracks.append(.text) }
+        if !model.imageOverlays.isEmpty || !model.redactions.isEmpty || dropped.contains(.overlay) {
+            tracks.append(.overlay)
+        }
+        tracks.append(.zooms)
+        tracks.append(.clips)
+        if model.hasTranscriptWords { tracks.append(.words) }
+        if model.hasCameraVideo, !model.cameraLayoutCues.isEmpty { tracks.append(.layouts) }
+        if !model.audioClips.isEmpty || dropped.contains(.audio(0)) {
+            for lane in 0..<max(model.audioLaneCount, 1) { tracks.append(.audio(lane)) }
+        }
         return tracks
     }
 
-    /// One glyph per track beside its row, over a hairline that keeps the
-    /// column apart from the tracks.
+    /// Where a track's row starts, under the ruler.
+    private func top(of track: StudioTrack) -> CGFloat {
+        var top: CGFloat = 0
+        for other in tracks {
+            if other == track { break }
+            top += height(of: other) + other.gapBelow
+        }
+        return top
+    }
+
+    /// One glyph per track beside its row.
     private var trackGutter: some View {
         VStack(spacing: 0) {
             Color.clear
                 .frame(height: StudioTimelineMetrics.headerHeight + StudioTimelineMetrics.trackSpacing)
             // The glyphs ride the tracks' vertical scroll, so each stays
             // beside its row in a short timeline.
-            VStack(spacing: StudioTimelineMetrics.trackSpacing) {
+            VStack(spacing: 0) {
                 ForEach(tracks) { track in
-                    if case .audio(let lane) = track {
-                        audioLaneGlyph(lane: lane, track: track)
-                    } else if canTuck(track) {
-                        tuckGlyph(for: track)
-                            .frame(height: height(of: track), alignment: .top)
-                    } else {
-                        // A track spread over rows keeps its glyph beside
-                        // the first.
-                        Image(systemName: track.systemImage)
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(Palette.secondaryLabel)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: track.height)
-                            .contentShape(Rectangle())
-                            .help(track.title)
-                            .accessibilityLabel(track.title)
-                            .frame(height: height(of: track), alignment: .top)
+                    Group {
+                        if case .audio(let lane) = track {
+                            audioLaneGlyph(lane: lane, track: track)
+                        } else if canTuck(track) {
+                            tuckGlyph(for: track)
+                                .frame(height: height(of: track), alignment: .top)
+                        } else {
+                            // A track spread over rows keeps its glyph beside
+                            // the first.
+                            Image(systemName: track.systemImage)
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(Palette.secondaryLabel)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: track.height)
+                                .contentShape(Rectangle())
+                                .help(track.title)
+                                .accessibilityLabel(track.title)
+                                .frame(height: height(of: track), alignment: .top)
+                        }
                     }
+                    .padding(.bottom, track.gapBelow)
                 }
             }
             .offset(y: -scrollY)
@@ -595,11 +454,6 @@ struct StudioTimelineDock: View {
             .clipped()
         }
         .frame(width: StudioTimelineMetrics.gutterWidth)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Palette.hairline)
-                .frame(width: 1)
-        }
     }
 
     /// A track with overlapping blocks opens and tucks from its glyph. A
@@ -875,7 +729,7 @@ struct StudioTimelineDock: View {
     /// oversized layer, while an AppKit view only ever draws its visible rect.
     private func scrollingLanes(scale: StudioTimelineScale) -> some View {
         ZStack(alignment: .topLeading) {
-            VStack(spacing: StudioTimelineMetrics.trackSpacing) {
+            VStack(spacing: 0) {
                 ForEach(tracks) { track in
                     let isDropTarget = mediaDrop?.tracks.contains(track) == true
                     // One ground per row, a hairline apart, so the rows of
@@ -886,22 +740,27 @@ struct StudioTimelineDock: View {
                                 hint: row > 0 ? nil : isDropTarget ? dropHint(for: track) : hint(for: track),
                                 dropX: isDropTarget ? mediaDrop.map { scale.x(for: $0.time) - scrollX } : nil,
                                 trackID: track.id,
+                                corners: track.groundCorners,
                                 skim: skim
                             )
                             .frame(height: track.height)
                         }
                     }
                     .frame(height: height(of: track))
+                    .padding(.bottom, track.gapBelow)
                 }
                 Color.clear
                     .frame(height: StudioTimelineMetrics.scrollerGutter)
             }
 
             ScrollView(.horizontal) {
-                VStack(spacing: StudioTimelineMetrics.trackSpacing) {
+                VStack(spacing: 0) {
                     ForEach(tracks) { track in
                         laneContent(for: track, scale: scale)
                             .frame(width: scale.contentWidth, height: height(of: track), alignment: .top)
+                            .padding(.bottom, track.gapBelow)
+                            // A picked zoom's feet stand over the film's edge.
+                            .zIndex(track == .zooms ? 1 : 0)
                     }
 
                     Color.clear
@@ -921,6 +780,18 @@ struct StudioTimelineDock: View {
                     scrollX = offset
                 }
             }
+
+            let filmTop = top(of: .clips)
+            let filmHeight = StudioTrack.clips.height
+            StudioSeamLayer(model: model, scale: scale, scrollX: scrollX, y: filmTop + filmHeight + 1)
+            StudioRangeOverlay(
+                model: model,
+                scale: scale,
+                scrollX: scrollX,
+                top: filmTop,
+                height: filmHeight + (model.hasTranscriptWords
+                    ? StudioTrack.clips.gapBelow + StudioTrack.words.height : 0)
+            )
         }
         .frame(height: scrollingLanesHeight)
     }
@@ -934,14 +805,19 @@ struct StudioTimelineDock: View {
             clipLane
                 .padding(.horizontal, StudioTimelineScale.edgeInset)
         case .zooms:
-            StudioZoomLane(
+            StudioCameraLane(
                 model: model,
                 scale: scale,
-                visibleRange: scale.visibleRange(scrollX: scrollX),
-                pressTimes: editorPressTimes
+                visibleRange: scale.visibleRange(scrollX: scrollX)
             )
         case .layouts:
             StudioLayoutLane(
+                model: model,
+                scale: scale,
+                visibleRange: scale.visibleRange(scrollX: scrollX)
+            )
+        case .words:
+            StudioWordLane(
                 model: model,
                 scale: scale,
                 visibleRange: scale.visibleRange(scrollX: scrollX)
@@ -1010,7 +886,7 @@ struct StudioTimelineDock: View {
         for track in tracks {
             let trackHeight = height(of: track)
             if y >= top, y < top + trackHeight { return track }
-            top += trackHeight + StudioTimelineMetrics.trackSpacing
+            top += trackHeight + track.gapBelow
         }
         return nil
     }
@@ -1021,18 +897,10 @@ struct StudioTimelineDock: View {
     private func hint(for track: StudioTrack) -> String? {
         switch track {
         case .zooms:
-            model.zoomEnabled && model.zoomTimelineBlocks.isEmpty ? "Drag across to add a zoom" : nil
-        case .layouts:
-            model.cameraLayoutCues.isEmpty ? "Drag across to change the camera layout" : nil
-        case .text:
-            model.textOverlays.isEmpty ? "Drag across to add text" : nil
-        case .overlay:
-            model.redactions.isEmpty && model.imageOverlays.isEmpty
-                ? "Add images and GIFs, or pixelate part of the picture, with +"
-                : nil
-        case .audio:
-            model.audioClips.isEmpty ? "Drop music or sound here, or add it with +" : nil
-        case .clips:
+            model.zoomEnabled && model.zoomTimelineBlocks.isEmpty ? "Click where the video should zoom in" : nil
+        case .layouts, .text, .overlay, .audio:
+            nil
+        case .clips, .words:
             nil
         }
     }
@@ -1087,6 +955,9 @@ struct StudioTimelineDock: View {
             },
             title: model.projectDisplayName,
             onScrubbing: { isScrubbing = $0 },
+            onSweep: { range in
+                if let range { model.selectRange(range) } else { model.clearRange() }
+            },
             // Rarely needed, so it waits in the clips' own menu rather
             // than taking a place in the tool row.
             onResetAll: model.hasClipEdits ? { isResetClipsConfirmationPresented = true } : nil
@@ -1213,8 +1084,9 @@ struct StudioTimelineDock: View {
     }
 
     private func deleteSelection() {
-        // A marked range goes first when nothing on a track is picked.
-        if model.rangeSelection != nil, !canDeleteSelection {
+        // Picking anything lets go of a marked stretch, so while there is
+        // one it's what Delete means.
+        if model.rangeSelection != nil {
             model.deleteRange()
             return
         }
@@ -1240,6 +1112,8 @@ private enum StudioTimelineMetrics {
     /// Between one track and the next, as in the web editor.
     static let trackSpacing: CGFloat = 4
     static let gutterWidth: CGFloat = 40
+    /// Between the tracks and the window's edge, so their round ends show.
+    static let trailingMargin: CGFloat = 12
     static let playheadLaneHeight: CGFloat = 18
     static let rulerHeight: CGFloat = 20
     /// The playhead's lane and the ruler, above the first track.
@@ -1256,7 +1130,7 @@ private enum StudioTimelineMetrics {
     static let rowSpacing: CGFloat = 1
 }
 
-private extension ClosedRange where Bound == TimeInterval {
+extension ClosedRange where Bound == TimeInterval {
     /// Whether a block from `start` to `end` is on screen, touching the
     /// edges of the span included.
     func reaches(start: TimeInterval, end: TimeInterval) -> Bool {
@@ -1266,7 +1140,7 @@ private extension ClosedRange where Bound == TimeInterval {
 
 /// The last rows packed for the text and effects tracks, and what they
 /// were packed from. A plain object, so updating it never redraws.
-private final class StudioRowCache {
+final class StudioRowCache {
     struct Key: Equatable {
         let spans: [StudioLaneSpan]
         let minimumLength: TimeInterval
@@ -1284,7 +1158,7 @@ private final class StudioRowCache {
 
 /// The recorded clicks as editor times, and what they were worked out from.
 /// A plain object, so updating it never redraws.
-private final class StudioPressTimeCache {
+final class StudioPressTimeCache {
     struct Key: Equatable {
         let timeline: RecordingClipTimeline
         let count: Int
@@ -1297,12 +1171,14 @@ private final class StudioPressTimeCache {
 }
 
 /// A row of the timeline, named by its glyph in the gutter.
-private enum StudioTrack: Hashable, Identifiable {
+enum StudioTrack: Hashable, Identifiable {
     case text
     case overlay
     case clips
     case zooms
     case layouts
+    /// The narration's words, where each plays.
+    case words
     /// An audio lane, 0 at the top.
     case audio(Int)
 
@@ -1313,19 +1189,39 @@ private enum StudioTrack: Hashable, Identifiable {
         case .clips: "clips"
         case .zooms: "zooms"
         case .layouts: "layouts"
+        case .words: "words"
         case .audio(let lane): "audio\(lane)"
         }
     }
 
     static let audioHeight: CGFloat = 36
 
+    /// The room under the track. The camera line runs along the film's own
+    /// top edge, so the two are one track with nothing between them.
+    var gapBelow: CGFloat {
+        self == .zooms ? 0 : StudioTimelineMetrics.trackSpacing
+    }
+
+    /// The camera line and the film share one ground: its top half and its
+    /// bottom half.
+    var groundCorners: RectangleCornerRadii {
+        let radius = Radius.field
+        return switch self {
+        case .zooms: RectangleCornerRadii(topLeading: radius, topTrailing: radius)
+        case .clips: RectangleCornerRadii(bottomLeading: radius, bottomTrailing: radius)
+        default: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+        }
+    }
+
     /// One row's height. Text and effects grow a row for each layer of
     /// blocks that overlap; the dock's `height(of:)` is the whole track.
     var height: CGFloat {
         switch self {
         case .clips: 60
+        case .words: StudioWordLane.height
         case .audio: Self.audioHeight
-        case .text, .overlay, .zooms, .layouts: 30
+        case .zooms: StudioCameraLineMetrics.height
+        case .text, .overlay, .layouts: 30
         }
     }
 
@@ -1334,8 +1230,9 @@ private enum StudioTrack: Hashable, Identifiable {
         case .text: "character.textbox"
         case .overlay: "square.3.layers.3d"
         case .clips: "video"
-        case .zooms: "viewfinder"
+        case .zooms: "plus.magnifyingglass"
         case .layouts: "person.crop.rectangle"
+        case .words: "text.quote"
         case .audio: "music.note"
         }
     }
@@ -1345,8 +1242,9 @@ private enum StudioTrack: Hashable, Identifiable {
         case .text: "Text"
         case .overlay: "Images and Effects"
         case .clips: "Clips"
-        case .zooms: "Zooms"
+        case .zooms: "Camera"
         case .layouts: "Camera Layouts"
+        case .words: "Transcript"
         case .audio(let lane): lane == 0 ? "Audio" : "Audio \(lane + 1)"
         }
     }
@@ -1425,7 +1323,7 @@ struct StudioTimelineScale: Equatable {
 
 /// The transport's current time. A click turns it into a field: type a
 /// time (`12`, `1:05`, `1:05.5`) and Return goes there; Escape leaves it.
-private struct StudioTimecodeField: View {
+struct StudioTimecodeField: View {
     @Bindable var model: RecordingStudioModel
     @State private var isEditing = false
     @State private var text = ""
@@ -1435,8 +1333,7 @@ private struct StudioTimecodeField: View {
         if isEditing {
             TextField("", text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .multilineTextAlignment(.trailing)
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
                 .focused($isFocused)
                 .onSubmit {
                     if let time = Self.seconds(from: text) {
@@ -1452,8 +1349,8 @@ private struct StudioTimecodeField: View {
                 .onAppear { isFocused = true }
         } else {
             Text(studioPreciseTimecode(model.displayTime))
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.primary.opacity(0.9))
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Palette.label)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     model.pause()
@@ -1490,7 +1387,7 @@ final class StudioSkimState {
 /// The playhead and the skim line, with the only reads of the playhead's
 /// time and the pointer's place in the dock. Both change many times a
 /// second; kept here, they redraw this layer instead of every lane.
-private struct StudioPlayheadLayer: View {
+struct StudioPlayheadLayer: View {
     let model: RecordingStudioModel
     let skim: StudioSkimState
     let scale: StudioTimelineScale
@@ -1522,11 +1419,12 @@ private struct StudioPlayheadLayer: View {
 /// button rather than the tool row.
 private struct StudioBladeButton: View {
     let model: RecordingStudioModel
+    let size: CGFloat
 
     var body: some View {
         // Read once: this body runs on every playhead tick.
         let time = model.currentTime
-        // What the scissors will cut: the selected audio clip when the
+        // What will be split: the selected audio clip when the
         // playhead is inside it, otherwise the video.
         let audioClip = model.selectedAudioClip.flatMap { $0.start < time && time < $0.end ? $0 : nil }
         let canBlade: Bool = if !model.isLoaded {
@@ -1537,9 +1435,11 @@ private struct StudioBladeButton: View {
             model.clipTimeline.split(at: time) != nil
         }
         GlassIconButton(
-            systemImage: "scissors",
+            // Not scissors: those are for taking a stretch out.
+            systemImage: "square.split.2x1",
             help: (audioClip != nil ? "Split Audio at Playhead (⌘B)" : "Split Clip at Playhead (⌘B)")
-                + ". ⇧⌘B splits the video and every audio clip."
+                + ". ⇧⌘B splits the video and every audio clip.",
+            size: size
         ) {
             model.blade(at: model.currentTime)
         }
@@ -1753,7 +1653,7 @@ private struct PlayheadPinShape: Shape {
 /// ruler off from the tracks. The ruler itself never scrolls: it draws only
 /// the time span currently on screen, so a deeply zoomed timeline costs the
 /// same to render as a fitted one.
-private struct StudioTimelineRuler: View {
+struct StudioTimelineRuler: View {
     let duration: Double
     let pointsPerSecond: CGFloat
     let scrollX: CGFloat
@@ -1931,6 +1831,7 @@ private struct StudioTrackGround: View {
     /// tracks they'll land on.
     var dropX: CGFloat? = nil
     let trackID: String
+    let corners: RectangleCornerRadii
     let skim: StudioSkimState
 
     /// A drop hint shows as long as files hang over the track; an empty
@@ -1940,7 +1841,7 @@ private struct StudioTrackGround: View {
     }
 
     var body: some View {
-        Rectangle()
+        UnevenRoundedRectangle(cornerRadii: corners, style: .continuous)
             .fill(dropX == nil ? Color.primary.opacity(0.04) : Palette.highlight.opacity(0.12))
             .overlay(alignment: .leading) {
                 if showsHint, let hint {
@@ -1971,7 +1872,7 @@ private struct StudioTrackGround: View {
 
 /// Files dragged over the tracks: the tracks their kinds land on, and the
 /// moment under the pointer.
-private struct StudioMediaDrop: Equatable {
+struct StudioMediaDrop: Equatable {
     var tracks: Set<StudioTrack>
     var time: TimeInterval
 }
@@ -1979,7 +1880,7 @@ private struct StudioMediaDrop: Equatable {
 /// Takes files from Finder. Images and GIFs land on the overlay track and
 /// audio on the audio track; when a drag doesn't say what it carries, both
 /// light up.
-private struct StudioMediaDropDelegate: DropDelegate {
+struct StudioMediaDropDelegate: DropDelegate {
     let canDrop: Bool
     let time: (CGPoint) -> TimeInterval
     let onPreview: (StudioMediaDrop?) -> Void
@@ -2027,205 +1928,11 @@ private struct StudioMediaDropDelegate: DropDelegate {
     }
 }
 
-/// Zoom cues. Dragging across empty track draws out a zoom in the gap it
-/// started in; a click scrubs. Recorded clicks mark the track's floor.
-private struct StudioZoomLane: View {
-    @Bindable var model: RecordingStudioModel
-    let scale: StudioTimelineScale
-    let visibleRange: ClosedRange<TimeInterval>
-    /// Every recorded click on the edited timeline.
-    let pressTimes: [TimeInterval]
-
-    var body: some View {
-        let blocks = model.zoomTimelineBlocks
-        StudioBlockLane(
-            model: model,
-            blocks: visibleBlocks(of: blocks),
-            selectedID: model.selectedCueID,
-            scale: scale,
-            height: StudioTrack.zooms.height,
-            overlap: .forbidden(spans: blocks.map {
-                StudioLaneSpan(id: $0.id, editorStart: $0.editorStart, editorEnd: $0.editorEnd)
-            }),
-            empty: .create(tint: Palette.highlight, minimumLength: ZoomCue.minimumDuration) { range in
-                model.addZoomCue(overEditorRange: range)
-            },
-            actions: StudioBlockLaneActions(
-                select: { model.selectZoomCue(id: $0.id) },
-                begin: { _ in model.beginZoomCueEdit() },
-                edit: apply,
-                end: { kind in model.endZoomCueEdit(actionName: kind == .move ? "Move Zoom" : "Resize Zoom") }
-            ),
-            decoration: { pressMarks },
-            content: { block, state in content(for: block, state: state) },
-            menu: { block in menu(for: block.item) },
-            help: { block in
-                block.item.isEnabled
-                    ? "Drag to move, drag an end to resize, right-click for options"
-                    : "Turned off. Right-click to turn it back on."
-            }
-        )
-        .opacity(model.zoomEnabled ? 1 : 0.45)
-        .contextMenu {
-            Button("Add Zoom at Playhead", systemImage: "plus.viewfinder") {
-                model.addZoomCue(at: model.currentTime)
-            }
-        }
-    }
-
-    /// Recorded clicks as small dots along the track's floor, so they mark
-    /// where Auto Zoom would act without striping the blocks. Culled to the
-    /// visible span: an hour-long take can hold thousands of clicks.
-    private var pressMarks: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(visiblePressTimes.enumerated()), id: \.offset) { _, pressTime in
-                Circle()
-                    .fill(Color.primary.opacity(0.28))
-                    .frame(width: 3, height: 3)
-                    .offset(
-                        x: scale.x(for: pressTime) - 1.5,
-                        y: StudioTrack.zooms.height - StudioBlockMetrics.inset - 3
-                    )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func content(for block: StudioLaneBlock<ZoomCue>, state: StudioBlockState) -> some View {
-        let cue = block.item
-        StudioBlockLabel(
-            systemImage: cue.anchorMode == .pinnedAnchor ? "scope" : "viewfinder",
-            title: cue.isEnabled
-                ? InspectorValueFormat.magnification(fractionDigits: 1).displayString(for: cue.zoom)
-                : "Off",
-            // Following the pointer is the default, so only a zoom that
-            // does something else says so, ahead of its length.
-            detail: (cue.isEnabled && cue.anchorMode != .pointerAnchor ? "\(cue.anchorMode.laneTitle) · " : "")
-                + studioTimecode(block.editorLength),
-            state: state,
-            color: cue.isEnabled ? StudioBlockStyle.zoom.onTint : .secondary
-        )
-        .background {
-            if cue.isEnabled {
-                StudioBlockSurface(fill: StudioBlockStyle.zoom.fill(isHovering: state.isHovered))
-            } else {
-                // Hatched, so a turned-off zoom reads as "kept, not used".
-                StudioBlockSurface(fill: Color.primary.opacity(0.08))
-                    .overlay { StudioBlockHatch(color: .primary.opacity(0.10)) }
-            }
-        }
-    }
-
-    private func apply(_ edit: StudioBlockEdit<ZoomCue>) {
-        let base = edit.base
-        var cue = base.item
-        switch edit.kind {
-        case .move:
-            let range = studioMovedSourceRange(
-                model: model,
-                editorStart: base.editorStart + edit.delta,
-                editorLength: base.editorLength
-            )
-            cue.start = range.start
-            cue.end = range.end
-            model.moveZoomCue(cue)
-        case .trimLeading:
-            let source = model.sourceTime(atEditorTime: base.editorStart + edit.delta)
-            cue.start = min(max(0, source), base.item.end - ZoomCue.minimumDuration)
-            model.updateZoomCue(cue)
-        case .trimTrailing:
-            let source = model.sourceTime(atEditorTime: base.editorEnd + edit.delta)
-            cue.end = max(base.item.start + ZoomCue.minimumDuration, min(model.sourceDuration, source))
-            model.updateZoomCue(cue)
-        }
-    }
-
-    @ViewBuilder
-    private func menu(for cue: ZoomCue) -> some View {
-        Menu("Zoom Level") {
-            ForEach(Self.zoomPresets, id: \.self) { preset in
-                Toggle(
-                    String(format: "%g×", preset),
-                    isOn: Binding(
-                        get: { abs(cue.zoom - preset) < 0.01 },
-                        set: { _ in edit(cue, action: "Change Zoom Level") { $0.zoom = preset } }
-                    )
-                )
-            }
-        }
-
-        Menu("Camera Focus") {
-            ForEach(ZoomAnchorMode.allCases, id: \.self) { mode in
-                Toggle(
-                    mode.laneTitle,
-                    isOn: Binding(
-                        get: { cue.anchorMode == mode },
-                        set: { _ in
-                            edit(cue, action: "Change Camera Focus") { updated in
-                                updated.anchorMode = mode
-                                if mode == .pinnedAnchor,
-                                   let pointer = model.pointerLocation(at: model.currentTime) {
-                                    updated.pinnedPoint = pointer
-                                }
-                            }
-                        }
-                    )
-                )
-            }
-        }
-
-        Divider()
-
-        Button(cue.isEnabled ? "Turn Off This Zoom" : "Turn On This Zoom",
-               systemImage: cue.isEnabled ? "eye.slash" : "eye") {
-            edit(cue, action: cue.isEnabled ? "Turn Off Zoom" : "Turn On Zoom") {
-                $0.isEnabled.toggle()
-            }
-        }
-
-        Button("Remove Zoom", systemImage: "trash", role: .destructive) {
-            model.removeZoomCue(id: cue.id)
-        }
-    }
-
-    /// Magnifications offered from a block's context menu.
-    private static let zoomPresets: [Double] = [1.25, 1.5, 2, 2.5, 3]
-
-    /// One undoable change to a zoom from its context menu.
-    private func edit(_ cue: ZoomCue, action: String, _ change: (inout ZoomCue) -> Void) {
-        var updated = cue
-        change(&updated)
-        model.beginZoomCueEdit()
-        model.updateZoomCue(updated)
-        model.endZoomCueEdit(actionName: action)
-    }
-
-    private var visiblePressTimes: [TimeInterval] {
-        pressTimes.filter { visibleRange.contains($0) }
-    }
-
-    private func visibleBlocks(of blocks: [RecordingZoomTimelineBlock]) -> [StudioLaneBlock<ZoomCue>] {
-        blocks
-            .filter { visibleRange.reaches(start: $0.editorStart, end: $0.editorEnd) }
-            .map { StudioLaneBlock(item: $0.cue, editorStart: $0.editorStart, editorEnd: $0.editorEnd) }
-    }
-}
-
-private extension ZoomAnchorMode {
-    var laneTitle: String {
-        switch self {
-        case .pointerAnchor: "Pointer"
-        case .smartAnchor: "Smart"
-        case .pinnedAnchor: "Fixed"
-        }
-    }
-}
-
 // MARK: - Layout lane
 
 /// Camera layout cues. Dragging across empty track draws out a layout in
 /// the gap it started in; a click scrubs, as on the zoom track.
-private struct StudioLayoutLane: View {
+struct StudioLayoutLane: View {
     @Bindable var model: RecordingStudioModel
     let scale: StudioTimelineScale
     let visibleRange: ClosedRange<TimeInterval>
@@ -2290,12 +1997,9 @@ private struct StudioLayoutLane: View {
             StudioBlockSurface(fill: StudioBlockStyle.layout.fill(isHovering: state.isHovered))
                 .overlay(alignment: .leading) {
                     // Where the layout is still morphing in.
-                    LinearGradient(
-                        colors: [StudioBlockStyle.layout.onTint.opacity(0.2), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: rampWidth)
+                    Rectangle()
+                        .fill(StudioBlockStyle.layout.onTint.opacity(0.16))
+                        .frame(width: rampWidth)
                     .studioBlockClip()
                 }
         }
@@ -2364,7 +2068,7 @@ private struct StudioLayoutLane: View {
 /// dragged range; a click scrubs. Texts may overlap in time: each sits on
 /// the first row with room for it, or, with the track tucked, overlapping
 /// texts run into one stack that opens the track when clicked.
-private struct StudioTextLane: View {
+struct StudioTextLane: View {
     @Bindable var model: RecordingStudioModel
     let scale: StudioTimelineScale
     let visibleRange: ClosedRange<TimeInterval>
@@ -2523,7 +2227,7 @@ private enum StudioEffectsItem: Identifiable {
 /// Effects track. Blocks that overlap in time sit on rows of their own, or,
 /// with the track tucked, run into one stack that opens the track when
 /// clicked. A drag across empty track scrubs.
-private struct StudioRedactionLane: View {
+struct StudioRedactionLane: View {
     @Bindable var model: RecordingStudioModel
     let scale: StudioTimelineScale
     let visibleRange: ClosedRange<TimeInterval>
@@ -2762,7 +2466,7 @@ private struct StudioOverlayBlockContent: View {
 /// selection, and a drag moves all of them. A linked clip wears a link
 /// mark and is cut with the video above it. A drag across empty lane
 /// scrubs.
-private struct StudioAudioLane: View {
+struct StudioAudioLane: View {
     @Bindable var model: RecordingStudioModel
     let lane: Int
     let snaps: Bool

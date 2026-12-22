@@ -57,7 +57,36 @@ struct AnnotationBackgroundSettings: Equatable {
     }
 }
 
-struct AnnotationScreenshotBorderSettings: Equatable {
+nonisolated struct AnnotationScreenshotBorderSettings: Equatable {
+    enum Style: String, CaseIterable, Codable { case solid, glass }
+    enum Tint: String, CaseIterable, Codable { case dark, light, custom }
+
+    var style: Style = .solid
+    var tint: Tint = .dark
+    var blur: CGFloat = 0.45
+
+    var frameColor: AnnotationSwatch {
+        guard style == .glass else { return color }
+        switch tint {
+        case .dark: return .black
+        case .light: return .white
+        case .custom: return color
+        }
+    }
+
+    var fillOpacity: CGFloat {
+        min(max(opacity, 0), 1) * (style == .glass ? (tint == .light ? 0.22 : 0.28) : 1)
+    }
+
+    func frostRadius(for imageSize: CGSize, background: AnnotationBackgroundStyle) -> CGFloat {
+        guard style == .glass, isVisible else { return 0 }
+        switch background {
+        case .none, .solid: return 0
+        case .gradient, .customWallpaper: break
+        }
+        return min(imageSize.width, imageSize.height) * 0.025 * min(max(blur, 0), 1)
+    }
+
     var isEnabled = false
     var color: AnnotationSwatch = .white
     /// Thickness as a fraction of the screenshot's shortest edge so saved

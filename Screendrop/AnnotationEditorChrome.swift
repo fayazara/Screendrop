@@ -108,6 +108,9 @@ struct LowResolutionPreviewNotice: View {
 }
 
 struct AnnotationEditorWorkspaceBackground: View {
+    /// The ground under the dots. Studio passes the inspector's grouped
+    /// ground so its preview and panels share one surface.
+    var fill: Color = Palette.workspace
     private let dotSpacing: CGFloat = 18
     private let dotRadius: CGFloat = 1.15
 
@@ -118,7 +121,7 @@ struct AnnotationEditorWorkspaceBackground: View {
             // and whatever's behind the window, which reads as tinted rather
             // than neutral.
             Rectangle()
-                .fill(Palette.workspace)
+                .fill(fill)
 
             Canvas { context, size in
                 var path = Path()

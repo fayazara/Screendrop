@@ -17,6 +17,8 @@ struct AnnotationActionFooter: View {
     let isFinishing: Bool
     let isBusy: Bool
     let suggestedTitle: String
+    /// In the window's toolbar, rather than under the inspector.
+    var isInToolbar = false
     let onUpload: (CloudUploadOptions) -> Void
     let onSaveAs: () -> Void
     let onDone: () -> Void
@@ -37,7 +39,7 @@ struct AnnotationActionFooter: View {
                     }
                     .disabled(isBusy)
                     .glassEffectID("share", in: glass)
-                    .popover(isPresented: $isShareOptionsPresented, arrowEdge: .top) {
+                    .popover(isPresented: $isShareOptionsPresented, arrowEdge: isInToolbar ? .bottom : .top) {
                         CloudUploadOptionsPopover(suggestedTitle: suggestedTitle, onConfirm: onUpload)
                     }
                 }
@@ -63,9 +65,10 @@ struct AnnotationActionFooter: View {
                 .glassEffectID("done", in: glass)
             }
         }
-        .padding(.horizontal, InspectorMetrics.horizontalPadding)
-        .padding(.top, 10)
-        .padding(.bottom, 16)
+        .frame(width: isInToolbar ? (canShare ? 270 : 150) : nil)
+        .padding(.horizontal, isInToolbar ? 0 : InspectorMetrics.horizontalPadding)
+        .padding(.top, isInToolbar ? 0 : 10)
+        .padding(.bottom, isInToolbar ? 0 : 16)
         .motion(.morph, value: canShare)
         .motion(.morphQuick, value: didCopyLink)
     }
