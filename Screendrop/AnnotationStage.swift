@@ -87,6 +87,7 @@ struct AnnotationStage<Failure: View>: View {
                 model: model,
                 image: image,
                 bottomReserve: Self.bottomReserve,
+                showsFrameHandles: true,
                 onEditorInteraction: onEditorAction
             )
         } else {

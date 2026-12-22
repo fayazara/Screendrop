@@ -52,6 +52,8 @@ struct AnnotationCanvas: View {
     let image: NSImage
     /// Height kept clear for the tools under the picture.
     var bottomReserve: CGFloat = AnnotationToolDock.canvasReserve
+    /// Padding and corners can be dragged on the screenshot.
+    var showsFrameHandles = false
     let onEditorInteraction: () -> Void
 
     @Environment(\.displayScale) private var displayScale
@@ -151,6 +153,19 @@ struct AnnotationCanvas: View {
                     .frame(width: boundaryFrame.width, height: boundaryFrame.height)
                     .position(x: boundaryFrame.midX, y: boundaryFrame.midY)
                     .allowsHitTesting(false)
+                }
+
+                // Not on a tilted screenshot, whose edges aren't where the
+                // layout has them.
+                if showsFrameHandles, model.backgroundSettings.isEnabled, !effectiveCamera.hasEffect,
+                   !model.isCropping, model.selectedTool == .select, model.selectionCount == 0 {
+                    AnnotationFrameHandles(
+                        model: model,
+                        viewport: viewport,
+                        geometry: screenshotGeometry,
+                        isPointerOverCanvas: hoveredLocation != nil && !hasActiveInteraction,
+                        onEditorInteraction: onEditorInteraction
+                    )
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
