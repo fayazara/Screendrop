@@ -13,7 +13,7 @@ import SwiftUI
 
 /// The tools in the glass row under the picture. Each is one thing you can
 /// change about the whole video; its controls sit beside it.
-enum StudioTool: String, CaseIterable, Identifiable {
+enum StudioTool: String, CaseIterable, Identifiable, GlassTool {
     case backdrop, frame, camera, zoom, cursor, captions, sound
 
     var id: String { rawValue }

@@ -62,9 +62,15 @@ struct StudioToolRow<Editing: View>: View {
 
                 // The tools never move: the options grow away from them, so
                 // the next one is still under the pointer after a pick.
-                StudioToolPicker(model: model, workspace: workspace, focus: focus, groupGap: density > .tight ? 12 : 6)
-                    .glassEffect(.regular, in: .capsule)
-                    .glassEffectID("tools", in: glass)
+                GlassToolPicker(
+                    capsules: [StudioTool.available(for: model)],
+                    lit: focus.tool,
+                    groupGap: density > .tight ? 12 : 6,
+                    glassID: "tools",
+                    glass: glass
+                ) { tool in
+                    workspace.pick(tool, in: model)
+                }
 
                 StudioToolOptions(model: model, workspace: workspace, focus: focus, density: density)
                     .glassEffect(.regular, in: .capsule)
@@ -122,83 +128,6 @@ private struct StudioTransport: View {
             }
         }
         .fixedSize()
-    }
-}
-
-// MARK: - Tools
-
-private struct StudioToolPicker: View {
-    let model: RecordingStudioModel
-    let workspace: StudioWorkspace
-    let focus: StudioFocus
-    let groupGap: CGFloat
-
-    @State private var hovered: StudioTool?
-    @Environment(\.colorScheme) private var colorScheme
-
-    // An accent glyph on a faint tint reads well on light glass but
-    // disappears on dark, which takes a stronger bead and a white glyph.
-    private var litGlyph: Color { colorScheme == .dark ? .white : .accentColor }
-    private var beadTint: Double { colorScheme == .dark ? 0.62 : 0.14 }
-
-    private let side = StudioToolRowMetrics.height - StudioToolRowMetrics.inset * 2
-    private let spacing: CGFloat = 2
-
-    var body: some View {
-        let tools = StudioTool.available(for: model)
-        HStack(spacing: spacing) {
-            ForEach(tools) { tool in
-                button(tool)
-                    .padding(.leading, tool.startsGroup ? groupGap : 0)
-            }
-        }
-        .background(alignment: .leading) {
-            // One bead that slides. Glass that changes owner through
-            // `glassEffectID` cross-fades here instead, and leaves its rim
-            // behind on the old tool for a moment.
-            if let lit = focus.tool, let x = beadOffset(of: lit, in: tools) {
-                Color.clear
-                    .frame(width: side, height: side)
-                    .glassEffect(.clear.tint(Color.accentColor.opacity(beadTint)), in: .circle)
-                    .offset(x: x)
-            }
-        }
-        .padding(StudioToolRowMetrics.inset)
-        .frame(height: StudioToolRowMetrics.height)
-        .fixedSize()
-        .motion(.morphQuick, value: focus.tool)
-    }
-
-    private func beadOffset(of lit: StudioTool, in tools: [StudioTool]) -> CGFloat? {
-        guard let index = tools.firstIndex(of: lit) else { return nil }
-        let gaps = tools[...index].count { $0.startsGroup }
-        return CGFloat(index) * (side + spacing) + CGFloat(gaps) * groupGap
-    }
-
-    private func button(_ tool: StudioTool) -> some View {
-        let isLit = focus.tool == tool
-        return Button {
-            workspace.pick(tool, in: model)
-        } label: {
-            Image(systemName: tool.systemImage)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(isLit ? litGlyph : Palette.secondaryLabel)
-                .frame(width: side, height: side)
-                .background {
-                    if !isLit, hovered == tool {
-                        Circle().fill(Color.primary.opacity(0.05))
-                    }
-                }
-                .contentShape(Circle())
-                .onHover { isOver in
-                    if isOver { hovered = tool } else if hovered == tool { hovered = nil }
-                }
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .help(tool.title)
-        .accessibilityLabel(tool.title)
-        .accessibilityAddTraits(isLit ? .isSelected : [])
     }
 }
 
@@ -340,7 +269,11 @@ private struct StudioToolOptions: View {
             if density == .full {
                 HStack(spacing: 6) {
                     ForEach(Self.quickColors) { color in
-                        swatch(color)
+                        StudioBackdropSwatch(color: color, isPicked: model.style.background == .solid(color)) {
+                            model.previewBackground = nil
+                            model.style.background = .solid(color)
+                        }
+                        .onHover { model.previewBackground(.solid(color), isHovering: $0) }
                     }
                 }
                 .padding(.horizontal, 2)
@@ -381,29 +314,6 @@ private struct StudioToolOptions: View {
             .fixedSize()
             .help("The shape of the finished video")
         }
-    }
-
-    private func swatch(_ color: AnnotationBackgroundColor) -> some View {
-        let isPicked = model.style.background == .solid(color)
-        return Button {
-            model.previewBackground = nil
-            model.style.background = .solid(color)
-        } label: {
-            Circle()
-                .fill(color.color)
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5) }
-                .frame(width: 20, height: 20)
-                .padding(3)
-                .overlay {
-                    if isPicked { Circle().strokeBorder(Palette.accent, lineWidth: 2) }
-                }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onHover { model.previewBackground(.solid(color), isHovering: $0) }
-        .help(color.title)
-        .accessibilityLabel(color.title)
-        .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 
     // MARK: Frame
@@ -766,6 +676,31 @@ struct StudioRowButton: View {
         if isOpen { return Color.primary.opacity(0.13) }
         return isHovering && isEnabled
             ? Color.primary.opacity(0.1) : InspectorControlPalette.trackFill(for: colorScheme)
+    }
+}
+
+/// One flat colour for the backdrop, a tap away.
+struct StudioBackdropSwatch: View {
+    let color: AnnotationBackgroundColor
+    let isPicked: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(color.color)
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5) }
+                .frame(width: 20, height: 20)
+                .padding(3)
+                .overlay {
+                    if isPicked { Circle().strokeBorder(Palette.accent, lineWidth: 2) }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(color.title)
+        .accessibilityLabel(color.title)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 }
 
