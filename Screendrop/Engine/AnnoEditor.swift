@@ -312,18 +312,20 @@ final class AnnoEditor {
         selectedShapes.contains { $0.isImage }
     }
 
+    /// Images can extend the canvas, but dragging a group must not strand its other members.
+    var constrainedSelectionBounds: Box? {
+        let boxes = selectedShapes.filter { !$0.isImage }.compactMap { document.pageBounds($0.id) }
+        return boxes.isEmpty ? nil : Box.common(boxes)
+    }
+
     func nudgeSelected(dx: Double, dy: Double) {
         guard !selectedIds.isEmpty else { return }
         var dx = dx
         var dy = dy
         // Arrow keys stop at the boundary too.
-        if let limits = pageLimits, !selectionContainsImage {
-            let boxes = selectedIds.compactMap { document.pageBounds($0) }
-            if !boxes.isEmpty {
-                let box = Box.common(boxes)
-                dx = Swift.max(limits.minX - box.minX, Swift.min(dx, limits.maxX - box.maxX))
-                dy = Swift.max(limits.minY - box.minY, Swift.min(dy, limits.maxY - box.maxY))
-            }
+        if let limits = pageLimits, let box = constrainedSelectionBounds {
+            dx = Swift.max(limits.minX - box.minX, Swift.min(dx, limits.maxX - box.maxX))
+            dy = Swift.max(limits.minY - box.minY, Swift.min(dy, limits.maxY - box.maxY))
         }
         guard dx != 0 || dy != 0 else { return }
         markUndo()
