@@ -109,7 +109,7 @@ struct ExperimentalSettingsPane: View {
                 Toggle(isOn: $usesNewScreenshotEditor) {
                     SettingsControlLabel(
                         "New screenshot editor",
-                        detail: "The same layout for screenshots: no sidebar, with the tools and their controls under the picture. Applies to screenshots you open from now on."
+                        detail: "The same style for screenshots: the tools float under the picture, and backdrop, frame and the rest are in a glass card you can put away. Applies to screenshots you open from now on."
                     )
                 }
 

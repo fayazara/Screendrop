@@ -18,7 +18,6 @@ struct AnnotationEditorWindow: View {
     @State private var isInspectorPresented = true
     /// Settled as the window opens. Settings → Experimental.
     @State private var usesNewLayout = ScreendropPreferences.usesNewScreenshotEditor
-    @State private var workspace = AnnotationWorkspace()
     /// The inspector's card look, so the footer sits on the same ground.
     @AppStorage(ScreendropPreferences.studioCardInspectorKey) private var usesCardInspector = false
     /// The tool dock and the crop bar share glass, so one morphs into the
@@ -92,7 +91,7 @@ struct AnnotationEditorWindow: View {
                 onUndo: model.undo,
                 onRedo: model.redo,
                 onSelectAll: model.selectAllAnnotations,
-                onSelectTool: { workspace.take($0, in: model) },
+                onSelectTool: model.selectTool,
                 onZoomIn: model.zoomIn,
                 onZoomOut: model.zoomOut,
                 onFitCanvas: model.fitCanvas,
@@ -145,7 +144,6 @@ struct AnnotationEditorWindow: View {
     private var newLayout: some View {
         AnnotationStage(
             model: model,
-            workspace: workspace,
             wallpaperStore: wallpaperStore,
             presetStore: backgroundPresetStore,
             focusedField: $focusedField,

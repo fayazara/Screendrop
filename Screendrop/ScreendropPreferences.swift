@@ -35,6 +35,8 @@ enum ScreendropPreferences {
     static let usesNewStudioKey = "labs.newStudio"
     /// The screenshot editor laid out the same way. Read as a window opens.
     static let usesNewScreenshotEditorKey = "labs.newScreenshotEditor"
+    /// The new screenshot editor's Look card, left as it was last.
+    static let annotationLookOpenKey = "annotationLookOpen"
     static let includeAppWindowsInCapturesKey = "includeAppWindowsInCaptures"
     static let captureWindowShadowKey = "captureWindowShadow"
     static let captureDelaySecondsKey = "captureDelaySeconds"

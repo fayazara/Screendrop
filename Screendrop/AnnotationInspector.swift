@@ -37,6 +37,9 @@ struct AnnotationEditorInspector: View {
     let focusedField: FocusState<AnnotationEditorFocusedField?>.Binding
     let onEditorAction: () -> Void
     let onPickWallpaper: () -> Void
+    /// Set where the list floats in a glass card: it is told how tall the
+    /// list is, and the picked annotation's style is shown elsewhere.
+    var onFloatingHeight: ((CGFloat) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var expandedAdvancedSections: Set<AnnotationInspectorAdvancedSection> = AnnotationInspectorSectionState.loadExpandedSections()
@@ -194,7 +197,10 @@ struct AnnotationEditorInspector: View {
             .padding(.bottom, usesCards ? 12 : 0)
             .environment(\.inspectorUsesCards, usesCards)
             .environment(\.inspectorUsesListHeaders, !usesCards)
+            .padding(.bottom, isFloating ? 10 : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onFloatingHeight?($0) }
         }
+        .scrollBounceBehavior(isFloating ? .basedOnSize : .automatic)
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
         // Only while the blur is on: the pad is the one thing that needs it.
@@ -231,7 +237,10 @@ struct AnnotationEditorInspector: View {
             && settings.alignment == defaults.alignment
     }
 
+    private var isFloating: Bool { onFloatingHeight != nil }
+
     private var sidebarBackground: Color {
+        if isFloating { return .clear }
         if usesCards { return InspectorControlPalette.groupedBackground }
         return colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : .white
     }
@@ -275,7 +284,7 @@ struct AnnotationEditorInspector: View {
     /// with nothing to style it would be filler.
     @ViewBuilder
     private var annotationSection: some View {
-        if model.hasInspectorStyleControls {
+        if !isFloating, model.hasInspectorStyleControls {
             InspectorSection("Annotation") {
                 styleControls
             }

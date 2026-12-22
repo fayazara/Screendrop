@@ -3,17 +3,17 @@
 //  Screendrop
 //
 //  The new screenshot editor's canvas and the glass over it. The screenshot
-//  has the whole window, on a flat ground tinted from its own background.
-//  The tools float under it, with the controls of the one in hand in a
-//  capsule just above; a tool with more to it opens a panel at the side.
-//  Cropping folds the tools into the crop bar.
+//  sits on a flat ground tinted from its own background, with the tools
+//  floating under it and the controls of the one in hand just above them.
+//  Its look is one card at the side, which stays open while drawing and can
+//  be put away for the whole window. Cropping folds the tools into the crop
+//  bar.
 //
 
 import SwiftUI
 
 struct AnnotationStage<Failure: View>: View {
     @Bindable var model: AnnotationEditorModel
-    let workspace: AnnotationWorkspace
     let wallpaperStore: AnnotationWallpaperStore
     let presetStore: AnnotationBackgroundPresetStore
     let focusedField: FocusState<AnnotationEditorFocusedField?>.Binding
@@ -26,6 +26,7 @@ struct AnnotationStage<Failure: View>: View {
     /// Shown when the screenshot can't be opened.
     @ViewBuilder let failure: (String) -> Failure
 
+    @AppStorage(ScreendropPreferences.annotationLookOpenKey) private var isLookOpen = true
     @State private var tint: NSColor?
     @Namespace private var glass
 
@@ -43,20 +44,21 @@ struct AnnotationStage<Failure: View>: View {
                     if showsPanel {
                         AnnotationLookPanel(
                             model: model,
-                            tool: workspace.lit(in: model),
                             wallpaperStore: wallpaperStore,
+                            presetStore: presetStore,
                             focusedField: focusedField,
-                            maxHeight: proxy.size.height - Self.bottomPadding - GlassToolPicker<AnnotationEditorTool>.height - 24,
+                            // Clear of the tools and of their controls, which
+                            // reach under it in a narrow window.
+                            maxHeight: proxy.size.height - Self.bottomReserve - Self.bottomPadding - 10,
                             onEditorAction: onEditorAction,
-                            onPickWallpaper: onPickWallpaper,
-                            onClose: { withAnimation(.panelIfAllowed) { workspace.isPanelOpen = false } }
+                            onPickWallpaper: onPickWallpaper
                         )
                         .padding(.trailing, StudioInspectorMetrics.margin)
                         .transition(.blurPop)
                     }
                 }
         }
-        .frame(minWidth: 860, minHeight: 580)
+        .frame(minWidth: 900, minHeight: 580)
         .overlay(alignment: .bottom) {
             if hasImage { chrome }
         }
@@ -72,7 +74,7 @@ struct AnnotationStage<Failure: View>: View {
 
     private var ground: Color { StudioGround.color(for: tint) }
 
-    private var showsPanel: Bool { hasImage && workspace.showsPanel(in: model) }
+    private var showsPanel: Bool { hasImage && isLookOpen && !model.isCropping }
 
     private var hasImage: Bool {
         model.previewImage != nil && model.imageSize != .zero
@@ -114,7 +116,7 @@ struct AnnotationStage<Failure: View>: View {
                         .transition(.blurPop)
                 }
             }
-            .frame(height: GlassToolPicker<AnnotationEditorTool>.height)
+            .frame(height: GlassToolPicker<AnnotationRowTool>.height)
             .padding(.horizontal, 16)
 
             VStack(spacing: 10) {
@@ -135,12 +137,8 @@ struct AnnotationStage<Failure: View>: View {
                     } else {
                         AnnotationToolRow(
                             model: model,
-                            workspace: workspace,
-                            wallpaperStore: wallpaperStore,
-                            presetStore: presetStore,
-                            focusedField: focusedField,
+                            isLookOpen: $isLookOpen,
                             onEditorAction: onEditorAction,
-                            onPickWallpaper: onPickWallpaper,
                             glass: glass
                         )
                     }
@@ -167,6 +165,6 @@ struct AnnotationStage<Failure: View>: View {
             onApply: onApplyCrop,
             namespace: glass
         )
-        .frame(height: GlassToolPicker<AnnotationEditorTool>.height)
+        .frame(height: GlassToolPicker<AnnotationRowTool>.height)
     }
 }
