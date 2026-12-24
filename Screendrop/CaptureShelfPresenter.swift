@@ -80,6 +80,14 @@ final class CaptureShelfPresenter {
         if panel.frame != frame {
             panel.setFrame(frame, display: panel.isVisible)
         }
+
+        let shelf = CaptureShelf.shared
+        let capacity = CaptureShelfMetrics.capacity(forHeight: frame.height)
+        if shelf.capacity != capacity { shelf.capacity = capacity }
+        if shelf.edgeHeight != frame.height { shelf.edgeHeight = frame.height }
+        // Settle the new height now. Left pending, it can join the slide that
+        // follows and the handle would travel diagonally to its new place.
+        hostingView?.layoutSubtreeIfNeeded()
     }
 
     // MARK: Following the pointer
@@ -136,7 +144,6 @@ final class CaptureShelfPresenter {
             guard let self else { return }
             self.targetDisplayID = self.pointerDisplayID() ?? displayID
             self.applyPlacement()
-            await Task.yield()
 
             // In through the new screen's edge.
             shelf.isAway = false
@@ -173,6 +180,17 @@ final class CaptureShelfPresenter {
 
         let hostingView = CaptureShelfHostingView(rootView: CaptureShelfView())
         panel.setHostedContent(hostingView)
+        // Pinned to the panel's bottom at a height that never changes, and
+        // clipped by the panel. SwiftUI measures from the top, so if this
+        // view took the panel's height, moving to a taller or shorter screen
+        // would move every card, and that move could get caught up in the
+        // horizontal slide and turn it diagonal.
+        hostingView.autoresizingMask = [.width, .maxYMargin]
+        hostingView.frame = CGRect(
+            x: 0, y: 0,
+            width: CaptureShelfMetrics.panelWidth,
+            height: CaptureShelfMetrics.canvasHeight
+        )
         self.hostingView = hostingView
 
         self.panel = panel
@@ -265,6 +283,11 @@ enum CaptureShelfMetrics {
     static let shadowRoom: CGFloat = 28
     static var panelWidth: CGFloat { edgeInset + cardSize.width + shadowRoom }
 
+    /// Height of the view the shelf is laid out in: taller than any screen,
+    /// and the same on all of them, so cards never move vertically when the
+    /// shelf changes screens. The panel shows only its bottom part.
+    static let canvasHeight: CGFloat = 8192
+
     /// Cards that fit a panel of this height under the header.
     static func capacity(forHeight height: CGFloat) -> Int {
         let usable = height - bottomInset - headerHeight - headerSpacing - edgeInset
@@ -289,7 +312,7 @@ private final class CaptureShelfPanel: NSPanel {
     @objc(_hasKeyAppearance) private func hasKeyAppearancePrivate() -> Bool { true }
 }
 
-/// Hosts the shelf at the panel's size, and turns two-finger swipes into
+/// Hosts the shelf at a size the presenter sets, and turns two-finger swipes into
 /// tucking and untucking: toward the edge tucks the shelf away, away from it
 /// brings the shelf back from its handle.
 private final class CaptureShelfHostingView<Content: View>: NSHostingView<Content> {
@@ -298,7 +321,7 @@ private final class CaptureShelfHostingView<Content: View>: NSHostingView<Conten
 
     required init(rootView: Content) {
         super.init(rootView: rootView)
-        // The panel sets this view's size; letting SwiftUI size the window
+        // The presenter sets this view's size; letting SwiftUI size the window
         // while it animates feeds a layout loop.
         sizingOptions = []
     }

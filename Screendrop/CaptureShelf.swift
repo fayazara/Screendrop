@@ -88,7 +88,11 @@ final class CaptureShelf {
     /// after the one above it.
     var isAway = false
 
-    /// The most cards the screen fits, set by the view as it lays out.
+    /// Height of the screen edge the shelf stands against, set by the
+    /// presenter as it places the panel. The handle slides along it.
+    var edgeHeight: CGFloat = 600
+
+    /// The most cards the screen fits, set by the presenter with it.
     @ObservationIgnored var capacity = 6 {
         didSet { trimToCapacity() }
     }
