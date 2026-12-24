@@ -5,7 +5,6 @@
 
 import AppKit
 import CoreGraphics
-import os
 import SwiftUI
 
 struct AnnotationProgressiveBlurBlendMask: View {
@@ -160,11 +159,6 @@ struct AnnotationProgressiveBlurPreviewKey: Hashable {
 actor AnnotationProgressiveBlurPreviewWorker {
     static let shared = AnnotationProgressiveBlurPreviewWorker()
 
-    private let signposter = OSSignposter(
-        subsystem: "com.fayazahmed.Screendrop",
-        category: "SceneBlurPreview"
-    )
-
     /// The last source brought down to the size it has on screen. Settings
     /// change far more often than the image or the zoom does.
     private var displaySized: (source: CGImage, width: Int, image: CGImage)?
@@ -187,7 +181,7 @@ actor AnnotationProgressiveBlurPreviewWorker {
         if let displaySized, displaySized.source === source, displaySized.width == width {
             return displaySized.image
         }
-        guard let image = try? AnnotationScenePreviewRenderer.downscaled(
+        guard let image = try? AnnotationImageScaling.downscaled(
             source, scale: scale, colorSpace: colorSpace
         ) else { return source }
         displaySized = (source, width, image)
@@ -203,27 +197,6 @@ actor AnnotationProgressiveBlurPreviewWorker {
         guard !Task.isCancelled else { return nil }
         return try? AnnotationMockupEffectsRenderer.progressiveBlur(
             displaySizedImage(source, pixelWidth: contentPixelWidth, colorSpace: colorSpace),
-            settings: settings,
-            colorSpace: colorSpace
-        )
-    }
-
-    func renderScene(
-        source: CGImage,
-        shapes: [AnnoShape],
-        bindings: [ArrowBinding],
-        settings: AnnotationBackgroundSettings,
-        contentPixelWidth: CGFloat,
-        colorSpace: CGColorSpace
-    ) -> CGImage? {
-        guard !Task.isCancelled else { return nil }
-        let state = signposter.beginInterval("settleRender")
-        defer { signposter.endInterval("settleRender", state) }
-        return try? AnnotationScenePreviewRenderer.render(
-            contentImage: displaySizedImage(source, pixelWidth: contentPixelWidth, colorSpace: colorSpace),
-            pageSize: CGSize(width: source.width, height: source.height),
-            shapes: shapes,
-            bindings: bindings,
             settings: settings,
             colorSpace: colorSpace
         )
@@ -302,54 +275,7 @@ final class AnnotationProgressiveBlurPreview {
     }
 }
 
-/// Identity of one settled scene render. The canvas shows a settled frame only
-/// while the key it was rendered for still matches the live editing state, so
-/// any change hides the frame instantly instead of showing stale output.
-struct AnnotationSceneSettleKey: Equatable {
-    let sourceID: ObjectIdentifier
-    let shapes: [AnnoShape]
-    let bindings: [ArrowBinding]
-    let settings: AnnotationBackgroundSettings
-    let contentPixelWidth: CGFloat
-    let isEligible: Bool
-}
-
-struct AnnotationSceneSettleResult {
-    let key: AnnotationSceneSettleKey
-    let image: NSImage
-}
-
-/// Renders the exact export composition at display resolution for the settled
-/// scene preview. The background layout and blur geometry are proportional to
-/// their extent, so this matches the full-resolution export apart from scale.
-nonisolated enum AnnotationScenePreviewRenderer {
-    static func render(
-        contentImage: CGImage,
-        /// The full-size screenshot's, which the shapes are placed in.
-        pageSize: CGSize,
-        shapes: [AnnoShape],
-        bindings: [ArrowBinding],
-        settings: AnnotationBackgroundSettings,
-        colorSpace: CGColorSpace
-    ) throws -> CGImage {
-        try AnnotationBackgroundRenderer.compose(
-            contentImage: contentImage,
-            settings: settings,
-            colorSpace: colorSpace,
-            foregroundOverlay: { context, _, imageRect, imageClipPath in
-                AnnotationRenderer.drawAnnotations(
-                    shapes,
-                    bindings: bindings,
-                    in: imageRect,
-                    pageSize: pageSize,
-                    context: context,
-                    colorSpace: colorSpace,
-                    highlightClipPath: imageClipPath
-                )
-            }
-        )
-    }
-
+nonisolated enum AnnotationImageScaling {
     static func downscaled(
         _ source: CGImage,
         scale: CGFloat,

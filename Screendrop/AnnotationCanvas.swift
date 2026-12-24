@@ -66,7 +66,7 @@ struct AnnotationCanvas: View {
     @State private var hoveredLocation: CGPoint?
     @State private var currentCursor: AnnotationCanvasCursor = .arrow
     @State private var clippedBlur = AnnotationProgressiveBlurPreview()
-    @State private var settledScene: AnnotationSceneSettleResult?
+    @State private var liveScene = AnnotationLiveScene()
 
     var body: some View {
         GeometryReader { proxy in
@@ -115,17 +115,7 @@ struct AnnotationCanvas: View {
                 && !model.isCropping
                 ? clippedBlur.image(for: image) ?? image
                 : image
-            let sceneSettleKey = AnnotationSceneSettleKey(
-                sourceID: ObjectIdentifier(image),
-                // Compared on every update of the canvas; only worth it when used.
-                shapes: usesSceneBlur ? model.shapes : [],
-                bindings: usesSceneBlur ? model.bindings : [],
-                settings: model.backgroundSettings,
-                contentPixelWidth: previewPixelWidth,
-                isEligible: usesSceneBlur
-                    && !hasActiveInteraction
-                    && !model.isTransformingExistingAnnotation
-            )
+            let liveSceneRequest = usesSceneBlur ? liveSceneRequest(contentPixelWidth: previewPixelWidth) : nil
 
             ZStack(alignment: .topLeading) {
                 sceneStage(
@@ -139,12 +129,7 @@ struct AnnotationCanvas: View {
                     displayedImage: displayedImage,
                     projection: projection,
                     clipsForegroundToCanvas: effectiveCamera.hasEffect || usesSceneBlur,
-                    sceneBlurSettings: usesSceneBlur
-                        ? model.backgroundSettings.progressiveBlur
-                        : nil,
-                    settledSceneImage: settledScene.flatMap {
-                        $0.key == sceneSettleKey ? $0.image : nil
-                    }
+                    usesSceneBlur: usesSceneBlur
                 )
 
                 if model.backgroundSettings.watermark.isVisible {
@@ -246,7 +231,7 @@ struct AnnotationCanvas: View {
                 model.endCanvasPinch()
                 setCursor(.arrow)
                 clippedBlur.stop()
-                settledScene = nil
+                liveScene.stop()
                 Task { await AnnotationProgressiveBlurPreviewWorker.shared.releaseResources() }
             }
             .onChange(of: blurPreviewKey, initial: true) {
@@ -257,8 +242,8 @@ struct AnnotationCanvas: View {
                     contentPixelWidth: previewPixelWidth
                 )
             }
-            .task(id: sceneSettleKey) {
-                await updateSceneSettlePreview(key: sceneSettleKey)
+            .onChange(of: liveSceneRequest, initial: true) { _, request in
+                liveScene.update(request)
             }
         }
     }
@@ -288,10 +273,12 @@ struct AnnotationCanvas: View {
         displayedImage: NSImage,
         projection: AnnotationCameraProjection,
         clipsForegroundToCanvas: Bool,
-        sceneBlurSettings: AnnotationProgressiveBlurSettings?,
-        settledSceneImage: NSImage? = nil
+        usesSceneBlur: Bool
     ) -> some View {
-        ZStack(alignment: .topLeading) {
+        // The sharp scene stands in until the first blurred frame is ready.
+        let showsLiveScene = usesSceneBlur && liveScene.isShowing
+
+        return ZStack(alignment: .topLeading) {
             // Keeps its place in the tree whether or not the scene is
             // blurred, so turning the blur on doesn't rebuild the canvas.
             sceneContent(
@@ -305,53 +292,16 @@ struct AnnotationCanvas: View {
                 displayedImage: displayedImage,
                 projection: projection,
                 clipsForegroundToCanvas: clipsForegroundToCanvas,
-                annotationRole: sceneBlurSettings == nil ? .everything : .shapes
+                annotationRole: !usesSceneBlur ? .everything : showsLiveScene ? .standby : .shapes
             )
+            // A see-through background must not show the sharp scene behind it.
+            .opacity(showsLiveScene ? 0 : 1)
 
-            if let sceneBlurSettings {
-                let blurRadius = max(
-                    0.5,
-                    sceneBlurSettings.strength * min(canvasFrame.width, canvasFrame.height) / 1000
-                )
-                ForEach(0..<3, id: \.self) { level in
-                    sceneContent(
-                        viewportSize: viewportSize,
-                        canvasFrame: canvasFrame,
-                        backgroundStyle: backgroundStyle,
-                        showsBackground: showsBackground,
-                        screenshotGeometry: screenshotGeometry,
-                        allowedBounds: allowedBounds,
-                        clipCorners: clipCorners,
-                        displayedImage: displayedImage,
-                        projection: projection,
-                        clipsForegroundToCanvas: true,
-                        annotationRole: .shapesCopy
-                    )
-                    .compositingGroup()
-                    .blur(radius: blurRadius * CGFloat(level + 1) / 3)
-                    .mask {
-                        progressiveBlurBlendMask(
-                            settings: sceneBlurSettings,
-                            canvasFrame: canvasFrame,
-                            level: level,
-                            levelCount: 3
-                        )
-                    }
+            if usesSceneBlur {
+                AnnotationLiveSceneView(scene: liveScene)
+                    .frame(width: canvasFrame.width, height: canvasFrame.height)
+                    .position(x: canvasFrame.midX, y: canvasFrame.midY)
                     .allowsHitTesting(false)
-                }
-
-                // Export-exact frame rendered off-main once editing settles.
-                // The gradient-band approximation above stays live underneath
-                // so interaction never waits on a Core Image render.
-                if let settledSceneImage {
-                    Image(nsImage: settledSceneImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: canvasFrame.width, height: canvasFrame.height)
-                        .position(x: canvasFrame.midX, y: canvasFrame.midY)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
 
                 // Handles and frames stay sharp over the blurred scene.
                 annotationLayer(role: .chrome, geometry: screenshotGeometry, clipCorners: clipCorners)
@@ -449,21 +399,6 @@ struct AnnotationCanvas: View {
         }
     }
 
-    private func progressiveBlurBlendMask(
-        settings: AnnotationProgressiveBlurSettings,
-        canvasFrame: CGRect,
-        level: Int,
-        levelCount: Int
-    ) -> some View {
-        AnnotationProgressiveBlurBlendMask(
-            settings: settings,
-            level: level,
-            levelCount: levelCount
-        )
-        .frame(width: canvasFrame.width, height: canvasFrame.height)
-        .position(x: canvasFrame.midX, y: canvasFrame.midY)
-    }
-
     private func cameraForeground(
         viewportSize: CGSize,
         screenshotGeometry: AnnotationScreenshotFrameGeometry,
@@ -541,11 +476,11 @@ struct AnnotationCanvas: View {
             .position(x: imageFrame.midX, y: imageFrame.midY)
     }
 
-    /// Pixel width for preview renders (settled scene and clipped blur):
+    /// Pixel width for preview renders (blurred scene and clipped blur):
     /// exactly the pixels the image occupies on screen, including any
     /// enlargement from the camera projection, so rendered previews are
     /// indistinguishable from the live view. A generous budget only guards
-    /// pathological canvas sizes; renders are debounced, never per frame.
+    /// pathological canvas sizes.
     private func previewContentPixelWidth(
         imageFrame: CGRect,
         canvasFrame: CGRect,
@@ -585,46 +520,18 @@ struct AnnotationCanvas: View {
         return max(1, (imageFrame.width * renderScale * budgetScale).rounded())
     }
 
-    @MainActor
-    private func updateSceneSettlePreview(key: AnnotationSceneSettleKey) async {
-        guard key.isEligible else {
-            settledScene = nil
-            return
-        }
-
-        // Let slider and focus-pad streams go quiet before paying for an
-        // export-exact render; every keystroke restarts this task.
-        do {
-            try await Task.sleep(for: .milliseconds(200))
-        } catch {
-            return
-        }
-        guard !Task.isCancelled, let source = model.previewCGImage else { return }
-
-        let colorSpace = source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
+    private func liveSceneRequest(contentPixelWidth: CGFloat) -> AnnotationLiveSceneRequest? {
+        guard let source = model.previewCGImage else { return nil }
+        var settings = model.backgroundSettings
+        // A background tried on by hovering over it.
+        if settings.isEnabled { settings.style = model.displayedBackgroundStyle }
+        return AnnotationLiveSceneRequest(
             source: source,
-            shapes: key.shapes,
-            bindings: key.bindings,
-            settings: key.settings,
-            contentPixelWidth: key.contentPixelWidth,
-            colorSpace: colorSpace
-        ), !Task.isCancelled else {
-            return
-        }
-
-        withAnimation(.fade) {
-            settledScene = AnnotationSceneSettleResult(
-                key: key,
-                image: NSImage(
-                    cgImage: output,
-                    size: NSSize(
-                        width: CGFloat(output.width) / displayScale,
-                        height: CGFloat(output.height) / displayScale
-                    )
-                )
-            )
-        }
+            shapes: model.shapes,
+            bindings: model.bindings,
+            settings: settings,
+            contentPixelWidth: contentPixelWidth
+        )
     }
 
     @ViewBuilder

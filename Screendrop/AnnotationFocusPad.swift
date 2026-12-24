@@ -47,7 +47,7 @@ struct AnnotationFocusPadScene {
             let scale = min(1, 520 / max(longest, 1))
             guard scale < 1 else { return source }
             let colorSpace = source.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-            return try? AnnotationScenePreviewRenderer.downscaled(source, scale: scale, colorSpace: colorSpace)
+            return try? AnnotationImageScaling.downscaled(source, scale: scale, colorSpace: colorSpace)
         }.value
     }
 }

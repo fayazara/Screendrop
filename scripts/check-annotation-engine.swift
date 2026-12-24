@@ -1,10 +1,13 @@
-// Drives the annotation engine and its draw routine without the app: what the
-// canvas shows and what an export contains must agree, and undo must only hold
-// steps that changed something. Takes a few seconds.
+// Drives the annotation engine, the canvas view and the compositor without the
+// app: what the canvas and the live blurred scene show and what an export
+// contains must agree through any run of edits, and undo must only hold steps
+// that changed something. Takes a few seconds.
 //
 // DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer scripts/check-annotation-engine.sh
 
 import AppKit
+import IOSurface
+import UniformTypeIdentifiers
 
 func require(_ condition: Bool, _ message: @autoclosure () -> String) {
     guard !condition else { return }
@@ -194,9 +197,330 @@ struct AnnotationEngineCheck {
         print("PASS: undo steps, redo kept across clicks, slider drags")
     }
 
-    static func main() {
+    /// Save As over a file that exists: replaced when it works, kept when it doesn't.
+    static func checkSaveOver() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "screendrop-check-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "source.png"), saved = folder.appending(path: "saved.png")
+        try! NSBitmapImageRep(cgImage: screenshot(320, 200)).representation(using: .png, properties: [:])!.write(to: source)
+        let old = Data("an older file".utf8)
+        try! old.write(to: saved)
+        func save(as type: UTType) throws {
+            try AnnotationRenderer.render(
+                sourceURL: source, shapes: [], bindings: [], destinationURL: saved, contentType: type
+            )
+        }
+        require((try? save(as: .mpeg4Movie)) == nil, "an image can't be written as a movie")
+        require((try? Data(contentsOf: saved)) == old, "a failed save lost the file it was replacing")
+        try! save(as: .png)
+        require(NSBitmapImageRep(data: try! Data(contentsOf: saved))?.pixelsWide == 320, "saving over a file should replace it")
+        let left = try! FileManager.default.contentsOfDirectory(atPath: folder.path)
+        require(left.count == 2, "saving left files behind (\(left))")
+        print("PASS: saving over a file replaces it, and a failed save keeps it")
+    }
+
+    // MARK: - Shadow
+
+    static func checkShadow() {
+        var worst = 0
+        for (size, card, blur) in [
+            (CGSize(width: 1400, height: 1000), CGRect(x: 160, y: 140, width: 1080, height: 720), 140.0),
+            (CGSize(width: 1400, height: 1000), CGRect(x: 600, y: 420, width: 120, height: 90), 260.0),
+            // Cut off by the canvas on two sides.
+            (CGSize(width: 1400, height: 1000), CGRect(x: 0, y: 0, width: 900, height: 700), 180.0),
+        ] {
+            let path = CGPath(roundedRect: card, cornerWidth: 24, cornerHeight: 24, transform: nil)
+            func draw(_ body: (CGContext) -> Void) -> CGContext {
+                let context = bitmap(Int(size.width), Int(size.height))
+                context.setFillColor(CGColor(gray: 1, alpha: 1))
+                context.fill(CGRect(origin: .zero, size: size))
+                body(context)
+                return context
+            }
+            let fast = draw { SoftShadow.draw(around: path, blur: blur, drop: 40, alpha: 0.6, in: $0) }
+            let full = draw { SoftShadow.drawFullSize(around: path, blur: blur, drop: 40, alpha: 0.6, in: $0) }
+            let d = difference(fast, full)
+            require(difference(full, draw { _ in }).max > 8, "the shadow should show")
+            require(d.max <= 5 && d.mean < 1, "the quick shadow differs from the full one (\(d))")
+            worst = max(worst, d.max)
+        }
+        print("PASS: quick shadows match full ones (at most \(worst) of 255 levels)")
+    }
+
+    // MARK: - Live scene
+
+    /// Detailed, so that frost over it shows.
+    static let wallpaper: AnnotationCustomWallpaper = {
+        let url = FileManager.default.temporaryDirectory.appending(path: "screendrop-check-wallpaper.png")
+        try! NSBitmapImageRep(cgImage: screenshot(640, 400)).representation(using: .png, properties: [:])!.write(to: url)
+        return AnnotationCustomWallpaper(url: url)
+    }()
+
+    static func randomSettings(_ random: inout Seeded, from old: AnnotationBackgroundSettings) -> AnnotationBackgroundSettings {
+        var s = old
+        switch Int.random(in: 0..<9, using: &random) {
+        case 0: s.style = [.none, .solid(.blue), .solid(.white), .customWallpaper(wallpaper)]
+            .randomElement(using: &random)!
+        case 1: s.padding = .random(in: 0.02...0.2, using: &random)
+        case 2: s.cornerRadius = .random(in: 0...0.06, using: &random)
+        case 3: s.shadow = [0, 0.1, 0.3, 0.8].randomElement(using: &random)!
+        case 4: s.shadowStyle = AnnotationShadowStyle.allCases.randomElement(using: &random)!
+        case 5:
+            s.camera = .init()
+            if Bool.random(using: &random) {
+                s.camera.tiltXDegrees = .random(in: -25...25, using: &random)
+                s.camera.rollDegrees = .random(in: -10...10, using: &random)
+                s.camera.panX = .random(in: -0.1...0.1, using: &random)
+            }
+        case 6:
+            s.border.isEnabled = true
+            s.border.blur = .random(in: 0.2...1, using: &random)
+            s.border.style = AnnotationScreenshotBorderSettings.Style.allCases.randomElement(using: &random)!
+            s.border.thickness = .random(in: 0...0.02, using: &random)
+        case 7: s.alignment = AnnotationBackgroundAlignment.allCases.randomElement(using: &random)!
+        default:
+            s.progressiveBlur.strength = .random(in: 5...40, using: &random)
+            s.progressiveBlur.mode = Bool.random(using: &random) ? .radial : .directional
+            s.progressiveBlur.focusPosition.x = .random(in: 0.2...0.8, using: &random)
+        }
+        return s
+    }
+
+    static func bitmap(_ surface: IOSurface) -> CGContext {
+        let ref = unsafeBitCast(surface, to: IOSurfaceRef.self)
+        IOSurfaceLock(ref, .readOnly, nil)
+        defer { IOSurfaceUnlock(ref, .readOnly, nil) }
+        let result = bitmap(surface.width, surface.height)
+        for y in 0..<surface.height {
+            let from = (surface.baseAddress + y * surface.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            let to = (result.data! + y * result.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            for x in stride(from: 0, to: surface.width * 4, by: 4) {
+                (to[x], to[x + 1], to[x + 2], to[x + 3]) = (from[x + 2], from[x + 1], from[x], from[x + 3])
+            }
+        }
+        return result
+    }
+
+    /// One renderer keeps its parts through many changes; a stale part shows
+    /// as a difference from an export made from scratch.
+    static func checkLiveScene() async {
+        var random = Seeded(state: 7)
+        let image = screenshot(450, 300)
+        let renderer = AnnotationLiveSceneRenderer()
+        var settings = AnnotationBackgroundSettings()
+        settings.style = .solid(.blue)
+        settings.progressiveBlur.isEnabled = true
+        settings.progressiveBlur.edgeMode = .bleed
+        settings.progressiveBlur.strength = 20
+        var shapes = [
+            redaction(.blur, CGRect(x: 60, y: 60, width: 100, height: 60)),
+            AnnoShape(x: 150, y: 100, kind: .geo(GeoProps())),
+        ]
+        var worst = (max: 0, mean: 0.0)
+        func compare(_ what: String, _ width: CGFloat) async {
+            guard let surface = await renderer.render(AnnotationLiveSceneRequest(
+                source: image, shapes: shapes, bindings: [], settings: settings, contentPixelWidth: width
+            )) else { return require(false, "the live scene did not render (\(what))") }
+            let scale = width / 450
+            let content = scale < 1
+                ? try! AnnotationImageScaling.downscaled(image, scale: scale, colorSpace: space) : image
+            let exported = try! AnnotationBackgroundRenderer.compose(
+                contentImage: content, settings: settings, colorSpace: space,
+                foregroundOverlay: { context, _, rect, clip in
+                    AnnotationRenderer.drawAnnotations(
+                        shapes, bindings: [], in: rect, pageSize: CGSize(width: 450, height: 300),
+                        context: context, colorSpace: space, highlightClipPath: clip
+                    )
+                }
+            )
+            require(surface.width == exported.width && surface.height == exported.height,
+                    "the live scene has another size (\(what))")
+            let full = bitmap(exported.width, exported.height)
+            full.draw(exported, in: CGRect(x: 0, y: 0, width: exported.width, height: exported.height))
+            let d = difference(bitmap(surface), full)
+            require(d.max <= 6 && d.mean < 0.6, "the live scene differs from the export (\(what), \(d), \(settings))")
+            worst = (max(worst.max, d.max), max(worst.mean, d.mean))
+        }
+        for step in 0..<400 {
+            if step % 3 == 0 {
+                shapes[Int.random(in: 0..<2, using: &random)].x += .random(in: -40...40, using: &random)
+            } else {
+                settings = randomSettings(&random, from: settings)
+            }
+            guard settings.progressiveBlur.isActive else { continue }
+            let width: CGFloat = step % 20 < 10 ? 450 : 250
+            await compare("step \(step)", width)
+        }
+        // Straightening a card on nothing takes its shadow away.
+        settings = AnnotationBackgroundSettings()
+        settings.padding = 0.2
+        settings.shadow = 0.1
+        settings.progressiveBlur = .init(isEnabled: true)
+        settings.progressiveBlur.edgeMode = .bleed
+        for tilt in [8.0, 0, 8] {
+            settings.camera.tiltXDegrees = tilt
+            await compare("tilting to \(tilt)", 450)
+        }
+        // The frost in a glass border is part of the background, and moves with a tilted card.
+        settings.style = .customWallpaper(wallpaper)
+        settings.border.isEnabled = true
+        settings.border.style = .glass
+        settings.border.thickness = 0.06
+        for blur in [0.2, 1] {
+            settings.border.blur = blur
+            await compare("frosting by \(blur)", 450)
+        }
+        settings.camera.rollDegrees = 12
+        await compare("turning a frosted card", 450)
+        print("PASS: the live scene shows what an export contains, through 400 changes (at most \(worst.max) levels, mean \(worst.mean))")
+    }
+
+    // MARK: - Canvas view
+
+    /// What a view has on screen. Reading a view's pixels makes it draw again,
+    /// which would hide a pane that was never told to; so this keeps what each
+    /// pane last drew of its own accord.
+    final class Screen {
+        private let view: AnnoCanvasNSView
+        private var drawn: Set<ObjectIdentifier> = []
+        private var pictures: [ObjectIdentifier: CGImage] = [:]
+
+        init(_ view: AnnoCanvasNSView) {
+            self.view = view
+            for case let pane as AnnoCanvasPane in view.subviews {
+                let content = pane.content, id = ObjectIdentifier(pane)
+                pane.content = { [weak self] context in
+                    self?.drawn.insert(id)
+                    content?(context)
+                }
+            }
+        }
+
+        func read() -> CGContext {
+            view.window!.displayIfNeeded()
+            CATransaction.flush()
+            let fresh = drawn
+            let screen = bitmap(Int(view.bounds.width), Int(view.bounds.height))
+            for case let pane as AnnoCanvasPane in view.subviews {
+                let id = ObjectIdentifier(pane)
+                guard pane.isShown else { pictures[id] = nil; continue }
+                if fresh.contains(id) {
+                    let context = bitmap(screen.width, screen.height)
+                    pane.layer!.render(in: context)
+                    pictures[id] = context.makeImage()
+                }
+                guard let picture = pictures[id] else { continue }
+                screen.draw(picture, in: view.bounds)
+            }
+            // Reading made them draw; that doesn't count.
+            drawn = []
+            return screen
+        }
+    }
+
+    static func makeCanvas(_ size: CGSize) -> (AnnoCanvasNSView, NSWindow) {
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = AnnoCanvasNSView(frame: CGRect(origin: .zero, size: size))
+        window.contentView = view
+        return (view, window)
+    }
+
+    static func checkCanvas() {
+        var random = Seeded(state: 11)
+        let image = screenshot(800, 600)
+        let size = CGSize(width: 800, height: 600)
+        let editor = makeEditor()
+        let (kept, keptWindow) = makeCanvas(size)
+        // Splits as soon as it may, to test that more than few shapes would.
+        kept.splitCost = 1
+        let keptScreen = Screen(kept)
+        var frame = CGRect(origin: .zero, size: size)
+        func configure(_ view: AnnoCanvasNSView) {
+            view.configure(editor: editor, role: .everything, sourceImage: image, imageFrame: frame, imageSize: size, spotlightClip: nil)
+        }
+        func compare(_ what: String) {
+            configure(kept)
+            let (fresh, window) = makeCanvas(size)
+            fresh.splitCost = .max
+            let freshScreen = Screen(fresh)
+            configure(fresh)
+            let shown = keptScreen.read()
+            let d = difference(shown, freshScreen.read())
+            // Laying panes over each other rounds see-through edges once more.
+            require(d.max <= 3, "after \(what) the canvas shows something stale (\(d))")
+            fresh.releaseResources()
+            window.close()
+        }
+        func point() -> Vec { Vec(.random(in: 20...780, using: &random), .random(in: 20...580, using: &random)) }
+
+        // A box with an arrow attached, which has to follow it.
+        editor.tool = .filledRectangle
+        press(editor, from: Vec(500, 200), to: Vec(700, 400))
+        editor.tool = .arrow
+        press(editor, from: Vec(100, 300), to: Vec(600, 300))
+        let box = editor.shapes[0].id
+
+        var splits = 0, steps = 0
+        let tools: [AnnotationTool] = [.filledRectangle, .arrow, .freehand, .numberedCircle, .highlight, .blur, .pixelate]
+        for round in 0..<70 {
+            let action = Int.random(in: 0..<8, using: &random)
+            switch editor.shapes.count < 6 ? 0 : action {
+            case 0, 1:
+                editor.tool = tools.randomElement(using: &random)!
+                let from = point()
+                editor.pointerDown(PointerInfo(screenPoint: editor.pageToScreen(from), pagePoint: from))
+                for _ in 0..<4 {
+                    let to = point()
+                    editor.pointerMove(PointerInfo(screenPoint: editor.pageToScreen(to), pagePoint: to))
+                    compare("drawing with \(editor.tool) (round \(round))")
+                    splits += kept.split == nil ? 0 : 1; steps += 1
+                }
+                editor.pointerUp(PointerInfo(screenPoint: editor.pageToScreen(from), pagePoint: from))
+            case 2, 3, 4:
+                editor.tool = .select
+                editor.selectedIds = action == 4 && editor.document.shape(box) != nil ? [box]
+                    : Set((0...Int.random(in: 0...1, using: &random)).map { _ in
+                        editor.shapes.randomElement(using: &random)!.id
+                    })
+                for _ in 0..<4 {
+                    editor.nudgeSelected(dx: .random(in: -30...30, using: &random), dy: .random(in: -30...30, using: &random))
+                    compare("moving shapes (round \(round))")
+                    splits += kept.split == nil ? 0 : 1; steps += 1
+                }
+            case 5: editor.undo()
+            case 6: editor.redo()
+            default: frame = frame.width == 800 ? CGRect(x: 40, y: 30, width: 640, height: 480) : CGRect(origin: .zero, size: size)
+            }
+            compare("action \(action) (round \(round))")
+        }
+        require(splits > steps / 4, "drags should get a pane of their own (\(splits) of \(steps))")
+        kept.releaseResources()
+        keptWindow.close()
+        print("PASS: the canvas redraws all that \(steps) random edits touch (\(splits) in a pane of their own)")
+    }
+
+    static func main() async {
+        _ = NSApplication.shared
         checkBoundArrow()
         checkRedactions()
         checkUndo()
+        checkSaveOver()
+        checkShadow()
+        await checkLiveScene()
+        checkCanvas()
+    }
+}
+
+/// The same sequence on every run, so a failure can be looked into.
+struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }

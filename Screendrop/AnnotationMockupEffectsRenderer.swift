@@ -27,7 +27,7 @@ nonisolated enum AnnotationMockupEffectsRenderer {
 
         let input = CIImage(cgImage: image)
         let extent = input.extent
-        let output = try progressiveBlurCIImage(input, settings: settings)
+        let output = try progressivelyBlurred(input, settings: settings)
         guard let renderedImage = context.createCGImage(
             output,
             from: extent,
@@ -54,8 +54,8 @@ nonisolated enum AnnotationMockupEffectsRenderer {
         into destinationContext: CGContext
     ) throws {
         let canvasRect = CGRect(origin: .zero, size: canvasSize)
-        let output = try projectedForegroundCIImage(
-            image,
+        let output = try projectedForeground(
+            CIImage(cgImage: image),
             sourceRect: sourceRect,
             projection: projection,
             canvasSize: canvasSize
@@ -77,7 +77,7 @@ nonisolated enum AnnotationMockupEffectsRenderer {
         into destinationContext: CGContext
     ) throws {
         let canvasRect = CGRect(origin: .zero, size: canvasSize)
-        let output = try progressiveBlurCIImage(
+        let output = try progressivelyBlurred(
             CIImage(cgImage: image),
             settings: progressiveBlurSettings
         )
@@ -182,8 +182,8 @@ nonisolated enum AnnotationMockupEffectsRenderer {
         CGPoint(x: point.x, y: canvasHeight - point.y)
     }
 
-    private static func projectedForegroundCIImage(
-        _ image: CGImage,
+    static func projectedForeground(
+        _ image: CIImage,
         sourceRect: CGRect,
         projection: AnnotationCameraProjection,
         canvasSize: CGSize
@@ -193,7 +193,7 @@ nonisolated enum AnnotationMockupEffectsRenderer {
         }
 
         let filter = CIFilter.perspectiveTransform()
-        filter.inputImage = CIImage(cgImage: image)
+        filter.inputImage = image
         // Map the padded bitmap through the original canvas homography so
         // adding shadow space never changes the card's position or perspective.
         func projectedCorner(x: CGFloat, y: CGFloat) -> CGPoint {
@@ -214,7 +214,7 @@ nonisolated enum AnnotationMockupEffectsRenderer {
         return output
     }
 
-    nonisolated private static func progressiveBlurCIImage(
+    static func progressivelyBlurred(
         _ input: CIImage,
         settings: AnnotationProgressiveBlurSettings
     ) throws -> CIImage {

@@ -10,6 +10,10 @@ nonisolated final class AnnoDocument {
     /// Changes with every edit, so a view can tell whether it has anything to redraw.
     private(set) var version = 0
 
+    /// The version in which each shape last came to look different, an arrow's
+    /// when what it is attached to moved included.
+    private var changedIn: [AnnoShapeID: Int] = [:]
+
     private var indexById: [AnnoShapeID: Int] = [:]
     private var geometryCache: [AnnoShapeID: Geometry2d] = [:]
     private var arrowInfoCache: [AnnoShapeID: ArrowInfo] = [:]
@@ -115,16 +119,11 @@ nonisolated final class AnnoDocument {
             geometryCache.removeValue(forKey: id)
             arrowInfoCache.removeValue(forKey: id)
             renderCache.removeValue(forKey: id)
+            changedIn[id] = indexById[id] == nil ? nil : version
         }
     }
 
-    /// For edits that can touch anything: undo, restoring a snapshot, loading a scratchpad.
-    private func invalidateAll() {
-        version &+= 1
-        geometryCache.removeAll(keepingCapacity: true)
-        arrowInfoCache.removeAll(keepingCapacity: true)
-        renderCache.removeAll(keepingCapacity: true)
-    }
+    func hasChanged(_ id: AnnoShapeID, since version: Int) -> Bool { changedIn[id, default: 0] > version }
 
     private func reindex() {
         indexById.removeAll(keepingCapacity: true)
@@ -181,11 +180,19 @@ nonisolated final class AnnoDocument {
         Snapshot(shapes: shapes, bindings: bindings)
     }
 
+    /// Only what differs is worked out again, so undoing a move, or cancelling one, doesn't
+    /// rebuild every other shape.
     func restore(_ snapshot: Snapshot) {
+        var stale = Set(shapes.map(\.id)).subtracting(snapshot.shapes.map(\.id))
+        for shape in snapshot.shapes where self.shape(shape.id) != shape { stale.insert(shape.id) }
+        if bindings != snapshot.bindings {
+            for binding in bindings where !snapshot.bindings.contains(binding) { stale.insert(binding.arrowId) }
+            for binding in snapshot.bindings where !bindings.contains(binding) { stale.insert(binding.arrowId) }
+        }
         shapes = snapshot.shapes
         bindings = snapshot.bindings
         reindex()
-        invalidateAll()
+        invalidate(stale)
     }
 }
 

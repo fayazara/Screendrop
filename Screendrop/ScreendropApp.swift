@@ -164,8 +164,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if RecordingInputSoundsCheck.runIfRequested() { return }
         if ViewportSteadyCheck.runIfRequested() { return }
         if StudioCameraBeautyCheck.runIfRequested() { return }
+        if EditorLifetimeCheck.runIfRequested() { return }
         #endif
         HotkeyManager.shared.registerHotkeys()
+        MemoryPressureMonitor.shared.start()
         updaterManager.start()
         AgentServer.shared.updateForPreference()
         RecordingRecoveryCoordinator.recoverInterruptedRecordings()

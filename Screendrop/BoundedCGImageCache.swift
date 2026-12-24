@@ -49,10 +49,18 @@ nonisolated final class BoundedCGImageCache: @unchecked Sendable {
 
     func removeAll() { lock.withLock { clearLocked() } }
 
+    /// Lets go of every image but not of work under way, whose result is
+    /// still wanted.
+    func evict() { lock.withLock { evictLocked() } }
+
     private func clearLocked() {
+        evictLocked()
+        epoch &+= 1
+    }
+
+    private func evictLocked() {
         entries.removeAll()
         bytes = 0
-        epoch &+= 1
     }
 
     func image(for key: String) -> CGImage? {

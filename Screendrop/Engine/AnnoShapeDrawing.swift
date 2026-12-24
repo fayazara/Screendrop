@@ -48,22 +48,42 @@ nonisolated enum AnnoShapeDrawing {
 
     nonisolated static func clearCaches() { ciContext.clearCaches() }
 
-    static func draw(
-        _ document: AnnoDocument,
-        in context: CGContext,
-        target: Target,
-        skipping skipped: Set<AnnoShapeID> = []
-    ) {
-        let shapes = document.shapes.filter { !skipped.contains($0.id) }
+    /// One step of the painting. Each only adds to what is under it, so a run of them can be
+    /// drawn apart from the rest and laid on top.
+    enum Step {
+        case redaction(AnnoShape)
+        /// All the highlights, which share one dimming layer.
+        case spotlight([AnnoShape])
+        case shape(AnnoShape)
 
-        for shape in shapes where shape.isRedaction {
-            drawRedaction(shape, document: document, in: context, target: target)
+        var shapes: [AnnoShape] {
+            switch self {
+            case let .redaction(shape), let .shape(shape): [shape]
+            case let .spotlight(shapes): shapes
+            }
         }
+    }
 
-        drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
+    /// The document as it is painted, bottom to top.
+    static func steps(_ document: AnnoDocument, skipping skipped: AnnoShapeID? = nil) -> [Step] {
+        let shapes = document.shapes.filter { $0.id != skipped }
+        let highlights = shapes.filter(\.isHighlight)
+        return shapes.filter(\.isRedaction).map(Step.redaction)
+            + (highlights.isEmpty ? [] : [.spotlight(highlights)])
+            + shapes.filter { !$0.isRedaction && !$0.isHighlight }.map(Step.shape)
+    }
 
-        for shape in shapes where !shape.isRedaction && !shape.isHighlight {
-            drawShape(shape, document: document, in: context, target: target)
+    static func draw(_ document: AnnoDocument, in context: CGContext, target: Target) {
+        draw(steps(document)[...], of: document, in: context, target: target)
+    }
+
+    static func draw(_ steps: ArraySlice<Step>, of document: AnnoDocument, in context: CGContext, target: Target) {
+        for step in steps {
+            switch step {
+            case let .redaction(shape): drawRedaction(shape, document: document, in: context, target: target)
+            case let .spotlight(shapes): drawSpotlight(shapes, in: context, target: target)
+            case let .shape(shape): drawShape(shape, document: document, in: context, target: target)
+            }
         }
     }
 
@@ -231,11 +251,15 @@ nonisolated enum AnnoShapeDrawing {
         let contextBounds = localRect.applying(full).integral.intersection(target.samplableRect)
         guard contextBounds.width >= 1, contextBounds.height >= 1 else { return }
 
+        // A blur keeps no detail, so there is no use for more pixels than it is drawn with.
+        let drawnWidth = contextBounds.width * hypot(context.ctm.a, context.ctm.b)
         let render = { () -> CGImage? in
             guard let sampled = sample(contextBounds) else { return nil }
             return autoreleasepool {
                 switch props.kind {
-                case .blur: blurred(sampled, density: props.density, scale: target.samplesPerPageUnit)
+                case .blur: blurred(
+                    sampled, density: props.density, scale: target.samplesPerPageUnit, drawnWidth: drawnWidth
+                )
                 case .pixelate: pixelated(sampled, density: props.density, scale: target.samplesPerPageUnit)
                 }
             }
@@ -263,13 +287,24 @@ nonisolated enum AnnoShapeDrawing {
         context.restoreGState()
     }
 
-    private static func blurred(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
+    private static func blurred(
+        _ image: CGImage, density: Double, scale: CGFloat, drawnWidth: CGFloat
+    ) -> CGImage? {
         let input = CIImage(cgImage: image)
         let filter = CIFilter.gaussianBlur()
         filter.inputImage = input.clampedToExtent()
         filter.radius = Float(RedactionStrength.blurRadius(for: CGFloat(density)) * scale)
-        guard let output = filter.outputImage else { return nil }
-        return ciContext.createCGImage(output, from: input.extent)
+        guard let output = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        // Scaling down here costs next to nothing; Core Graphics takes longer over it than the
+        // blur itself, for every step of a drag.
+        let reduction = drawnWidth / input.extent.width
+        guard reduction < 0.9 else { return ciContext.createCGImage(output, from: input.extent) }
+        let width = (input.extent.width * reduction).rounded(.up)
+        let height = (input.extent.height * reduction).rounded(.up)
+        let small = output.clampedToExtent().transformed(by: CGAffineTransform(
+            scaleX: width / input.extent.width, y: height / input.extent.height
+        ))
+        return ciContext.createCGImage(small, from: CGRect(x: 0, y: 0, width: width, height: height))
     }
 
     private static func pixelated(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {

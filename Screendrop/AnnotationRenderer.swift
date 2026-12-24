@@ -116,32 +116,28 @@ nonisolated enum AnnotationRenderer {
                 )
             }
 
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try FileManager.default.removeItem(at: destinationURL)
-            }
-
-            guard let destination = CGImageDestinationCreateWithURL(
-                destinationURL as CFURL,
-                contentType.identifier as CFString,
-                1,
-                nil
-            ) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-
             // Keep the capture's DPI: the background grows the canvas, not its pixel density.
             var options = ImageResolutionMetadata.properties(of: sourceURL)
             if contentType != .png {
                 options[kCGImageDestinationLossyCompressionQuality] = ScreendropPreferences.compressionQuality
             }
 
-            CGImageDestinationAddImage(destination, renderedImage, options as CFDictionary)
-
-            guard CGImageDestinationFinalize(destination) else {
-                throw CocoaError(.fileWriteUnknown)
+            // A failed save must not cost the file it was replacing.
+            try FileReplacement.write(to: destinationURL) { staging in
+                guard let destination = CGImageDestinationCreateWithURL(
+                    staging as CFURL,
+                    contentType.identifier as CFString,
+                    1,
+                    nil
+                ) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                CGImageDestinationAddImage(destination, renderedImage, options as CFDictionary)
+                guard CGImageDestinationFinalize(destination) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
             }
         }
-
     }
 
     nonisolated private static func loadSourceImage(sourceURL: URL) throws -> CGImage {
@@ -160,7 +156,7 @@ nonisolated enum AnnotationRenderer {
         return cgImage
     }
 
-    nonisolated private static func exportColorSpace(for image: CGImage) -> CGColorSpace {
+    nonisolated static func exportColorSpace(for image: CGImage) -> CGColorSpace {
         // Fall back to device RGB unless the source space can actually back
         // the 8-bit premultiplied contexts the render pipeline creates -
         // otherwise an exotic embedded profile would fail the whole export.
@@ -237,10 +233,22 @@ nonisolated enum AnnotationRenderer {
 
         let document = AnnoDocument()
         document.restore(AnnoDocument.Snapshot(shapes: shapes, bindings: bindings))
+        drawAnnotations(
+            document, in: imageRect, pageSize: pageSize,
+            context: context, highlightClipPath: highlightClipPath
+        )
+    }
 
+    nonisolated static func drawAnnotations(
+        _ document: AnnoDocument,
+        in imageRect: CGRect,
+        pageSize: CGSize,
+        context: CGContext,
+        highlightClipPath: CGPath?
+    ) {
         // Page space is the screenshot's own pixels; `imageRect` is where those pixels ended up in
         // this context, which is smaller than page space whenever the render is downscaled (the
-        // settled scene preview does exactly that).
+        // editor's live scene does exactly that).
         guard pageSize.width > 0, pageSize.height > 0 else { return }
         let scale = imageRect.width / pageSize.width
 

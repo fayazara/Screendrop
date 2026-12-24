@@ -14,6 +14,14 @@ Closing an editor explicitly releases its working image data, rather than relyin
 
 Redaction preview keys include the sampled bounds, density, and blur/pixelation kind. Source-image identity and display geometry invalidate the cache. Selecting a shape or repainting unrelated UI reuses the exact processed image. Export still samples the composed context and processes every redaction, preserving overlapping-redaction behavior.
 
+When the system reports memory pressure, `MemoryPressureMonitor` empties the wallpaper and Library thumbnail caches and Core Image's own. Everything in them can be made again; images on screen and work under way are kept.
+
+## Drawing the screenshot canvas
+
+- **Shapes.** `AnnoCanvasNSView` draws in panes. When the same shapes change twice in a row and what stays put is costly to draw, the changing ones get a pane of their own and a drag step redraws only that. On a 5K screenshot with 30 pen strokes and a large blur, a step went from about 6 ms to 0.3 ms (M4 Pro, 1400 pt wide at 2x). A drawing is painted after `draw(_:)` returns, so timing `draw(_:)` says nothing about its cost.
+- **Blurred scene.** `AnnotationLiveScene` renders the scene with the exporter's own parts and filters and shows it as an `IOSurface`. It keeps the backdrop, the card and the shapes, and redoes only what changed. At 2600 px wide a frame takes about 10 ms while dragging a shape, 4 ms for the blur and camera sliders and 35 ms for padding.
+- **Shadow.** `SoftShadow` blurs a small copy and scales it up. Composing a 5K screenshot went from 830-2000 ms to about 22 ms, within 4 of 255 levels of the full-size blur.
+
 ## Cancellation and close behavior
 
 - Screenshot editor closure cancels its tracked Smart Redact task and Vision request. Results from a replaced or closed document are ignored, and the task does not hold the editor alive while awaiting recognition.
@@ -52,6 +60,8 @@ This checks that normal OCR still recognizes an email, cancellation returns no r
 
 ## Annotation engine and recording writer checks
 
-`scripts/check-annotation-engine.sh` (run from the repo root) builds the real engine and renderer, and checks that an export equals the canvas, that redactions sample the right pixels when the image is offset or scaled, and that an edit makes one undo step.
+`scripts/check-annotation-engine.sh` (run from the repo root) builds the real engine and renderer, and checks that an export equals the canvas, that redactions sample the right pixels when the image is offset or scaled, that an edit makes one undo step, that a failed save keeps the file it was replacing, that the quick shadow matches the full one, that the live blurred scene matches an export through hundreds of changes, and that the canvas repaints everything random edits touch.
+
+`Screendrop Dev -editorLifetimeCheck <image> [-editorLifetimeCheckProject <copy of a .screendroprec>]` (Debug) opens and closes both editors' canvases out of sight and fails if a model or view outlives its window.
 
 `scripts/check-recording-writer.swift` drives `RecordingMovieWriter` with made-up frames and checks its timing: steady motion, a still screen, changes and pauses on a still screen, and stopping while paused. The compile command is at the top of the file.
