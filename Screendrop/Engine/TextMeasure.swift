@@ -6,7 +6,7 @@ import Foundation
 /// The three system faces annotations can be set in. Screendrop used to expose every installed
 /// family; the SF faces are the only ones that look right over a macOS screenshot and the only ones
 /// guaranteed to be present, so the picker is limited to them.
-enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
+nonisolated enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
     case pro
     case compact
     case rounded
@@ -32,7 +32,7 @@ enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
 ///    outlines once; the canvas draws that path through the camera transform and the exporter draws
 ///    it at 1:1. Preview and export are then identical by construction, and typing costs one cached
 ///    layout rather than a re-measure per frame.
-enum TextMeasure {
+nonisolated enum TextMeasure {
     /// Layout runs on the main actor for the canvas and on a detached task for exports, so both the
     /// caches and the TextKit objects they hold are serialized behind this.
     private static let lock = NSLock()

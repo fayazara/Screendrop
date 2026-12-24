@@ -8,7 +8,7 @@
 import AppKit
 import ImageIO
 
-enum ScreenshotImageLoader {
+nonisolated enum ScreenshotImageLoader {
     static func imageSize(at url: URL) -> CGSize? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, sourceOptions) as? [CFString: Any],
@@ -37,6 +37,13 @@ enum ScreenshotImageLoader {
         }
         
         return NSImage(cgImage: cgImage, size: CGSize(width: cgImage.width, height: cgImage.height))
+    }
+
+    /// `downsampledImage` off the caller's actor. Making even a small thumbnail
+    /// decodes the whole screenshot first.
+    @concurrent
+    static func thumbnail(at url: URL, maxPixelSize: CGFloat) async -> NSImage? {
+        downsampledImage(at: url, maxPixelSize: maxPixelSize)
     }
 
     /// Decodes the image at its native pixel resolution. Used when the

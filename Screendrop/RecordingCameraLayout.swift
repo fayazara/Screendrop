@@ -193,7 +193,7 @@ nonisolated struct RecordingCameraLayout: Codable, Hashable, Sendable {
     }
 }
 
-extension RecordingCameraLayout {
+nonisolated extension RecordingCameraLayout {
     /// The layout grid, in reading order. A portrait camera is a bubble's
     /// shape rather than a layout of its own.
     static let presets: [RecordingCameraLayout] = [
@@ -637,7 +637,7 @@ nonisolated struct RecordingCameraLayoutResolver: Sendable {
     }
 }
 
-extension RecordingStudioLayout {
+nonisolated extension RecordingStudioLayout {
     /// This layout with its card and camera moved into `frame`. The content
     /// scales uniformly to cover the new card - exactly when the card keeps
     /// its shape, cropping the overflow when a fill split reshapes it - so

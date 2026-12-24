@@ -156,16 +156,18 @@ nonisolated struct PointerTimeline: Sendable {
         let sourceSamples = stream.samples.filter {
             $0.time.isFinite && $0.x.isFinite && $0.y.isFinite
         }
+        let clips = clipTimeline.map(RecordingClipLookup.init)
         let samples = timelineSamples(
             from: sourceSamples,
-            clipTimeline: clipTimeline
+            clipTimeline: clipTimeline,
+            clips: clips
         )
         guard let firstSample = samples.first else { return .empty }
 
         let pressSamples = samples.filter { $0.kind == .press }
         let activitySamples = Self.activitySamples(in: samples)
         let typingTimes = hidesWhileTyping
-            ? Self.typingTimes(in: capture, clipTimeline: clipTimeline)
+            ? Self.typingTimes(in: capture, clips: clips)
             : []
         let intervals = pressIntervals(
             from: samples,
@@ -373,7 +375,7 @@ nonisolated struct PointerTimeline: Sendable {
     /// the pointer; shortcuts never count.
     private static func typingTimes(
         in capture: PointerCaptureFile,
-        clipTimeline: RecordingClipTimeline?
+        clips: RecordingClipLookup?
     ) -> [TimeInterval] {
         let chordTimes = capture.keystrokes
             .filter { !$0.modifiers.isEmpty }
@@ -398,13 +400,7 @@ nonisolated struct PointerTimeline: Sendable {
             let previousIsClose = index > 0 && time - keys[index - 1] <= typingRunGap
             let nextIsClose = index + 1 < keys.count && keys[index + 1] - time <= typingRunGap
             guard previousIsClose || nextIsClose else { continue }
-            let mapped: TimeInterval?
-            if let clipTimeline {
-                mapped = editorTime(forSourceEventTime: time, in: clipTimeline)
-            } else {
-                mapped = time
-            }
-            if let mapped { result.append(max(0, mapped - typingHideLead)) }
+            if let mapped = clips.map({ $0.editorTime(forSourceEvent: time) }) ?? time { result.append(max(0, mapped - typingHideLead)) }
         }
         return result.sorted()
     }
@@ -561,18 +557,16 @@ nonisolated struct PointerTimeline: Sendable {
     /// a seed at every clip boundary lets the spring bridge cuts smoothly.
     private static func timelineSamples(
         from sourceSamples: [PointerStreamEvent],
-        clipTimeline: RecordingClipTimeline?
+        clipTimeline: RecordingClipTimeline?,
+        clips: RecordingClipLookup?
     ) -> [PointerStreamEvent] {
-        guard let clipTimeline else { return sourceSamples }
+        guard let clipTimeline, let clips else { return sourceSamples }
         guard !sourceSamples.isEmpty, !clipTimeline.segments.isEmpty else { return [] }
 
         var ranked: [EditedPointerEvent] = []
         ranked.reserveCapacity(sourceSamples.count + clipTimeline.segments.count)
         for (index, sample) in sourceSamples.enumerated() {
-            guard let editorTime = editorTime(
-                forSourceEventTime: sample.time,
-                in: clipTimeline
-            ) else {
+            guard let editorTime = clips.editorTime(forSourceEvent: sample.time) else {
                 continue
             }
             var mapped = sample
@@ -605,26 +599,6 @@ nonisolated struct PointerTimeline: Sendable {
             return lhs.order < rhs.order
         }
         return ranked.map(\.event)
-    }
-
-    /// Events use half-open source ranges so an event at an outgoing clip's
-    /// exact end cannot leak onto the first frame of the next clip. The public
-    /// clip lookup is inclusive because it also serves playhead placement,
-    /// which is a different boundary contract.
-    private static func editorTime(
-        forSourceEventTime sourceTime: TimeInterval,
-        in clipTimeline: RecordingClipTimeline
-    ) -> TimeInterval? {
-        var editorStart: TimeInterval = 0
-        for segment in clipTimeline.segments {
-            if sourceTime >= segment.sourceStart,
-               sourceTime < segment.sourceEnd {
-                return editorStart
-                    + (sourceTime - segment.sourceStart) / max(segment.speed, 1)
-            }
-            editorStart += segment.editorDuration
-        }
-        return nil
     }
 
     private static func sourceSample(
@@ -694,7 +668,7 @@ nonisolated struct PointerTimeline: Sendable {
 
 // MARK: - Pointer artwork metrics
 
-extension PointerArtwork {
+nonisolated extension PointerArtwork {
     var normalizedAnchor: CGPoint {
         let width = max(referenceSize.width, 1)
         let height = max(referenceSize.height, 1)

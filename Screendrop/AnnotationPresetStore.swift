@@ -8,7 +8,7 @@
 import AppKit
 import Foundation
 
-enum AnnotationPresetStore {
+nonisolated enum AnnotationPresetStore {
     private static let key = "annotationStylePreset"
 
     static func load() -> AnnotationStylePreset {
@@ -30,7 +30,7 @@ enum AnnotationPresetStore {
     }
 }
 
-struct AnnotationStylePreset: Codable, Equatable {
+nonisolated struct AnnotationStylePreset: Codable, Equatable {
     var selectedToolRawValue = AnnotationTool.rectangle.rawValue
     var swatchID = AnnotationSwatch.red.id
     var customSwatch: CodableSwatch?
@@ -60,7 +60,7 @@ struct AnnotationStylePreset: Codable, Equatable {
     }
 }
 
-struct CodableSwatch: Codable, Equatable {
+nonisolated struct CodableSwatch: Codable, Equatable {
     var id: String
     var title: String
     var red: Double

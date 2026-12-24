@@ -46,7 +46,9 @@ struct StudioTimelineDock: View {
     /// kept across projects and launches; 0 shows every track.
     @AppStorage("StudioTimelineTracksHeight") private var storedTracksHeight: Double = 0
     /// The tracks' height when a resize drag began.
-    @State private var resizeBase: CGFloat?
+    /// The tracks' height as the drag began. Falls back by itself when the
+    /// system cancels the drag.
+    @GestureState private var resizeBase: CGFloat?
     /// How far the tracks are scrolled down, which the gutter follows.
     @State private var scrollY: CGFloat = 0
     @State private var verticalScrollPosition = ScrollPosition(edge: .top)
@@ -252,9 +254,11 @@ struct StudioTimelineDock: View {
             .pointerStyle(.frameResize(position: .top))
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($resizeBase) { _, base, _ in
+                        if base == nil { base = visibleTracksHeight }
+                    }
                     .onChanged { value in
                         let base = resizeBase ?? visibleTracksHeight
-                        if resizeBase == nil { resizeBase = base }
                         let full = fullTracksHeight
                         let height = min(full, max(StudioTimelineMetrics.minimumTracksHeight, base - value.translation.height))
                         // Dragged all the way open means "every track", so a
@@ -262,7 +266,6 @@ struct StudioTimelineDock: View {
                         storedTracksHeight = height >= full - 0.5 ? 0 : Double(height)
                         keepClipsInView(height: height)
                     }
-                    .onEnded { _ in resizeBase = nil }
             )
             .onTapGesture(count: 2) {
                 withAnimation(.foldIfAllowed) { storedTracksHeight = 0 }
@@ -990,7 +993,8 @@ struct StudioTimelineDock: View {
             last: presses.last
         )
         if pressCache.key == key { return pressCache.times }
-        let times = presses.compactMap { timeline.editorTime(forSourceTime: $0) }
+        let clips = RecordingClipLookup(timeline)
+        let times = presses.compactMap { clips.editorTime(forSourceTime: $0) }
         pressCache.key = key
         pressCache.times = times
         return times
@@ -2479,6 +2483,9 @@ struct StudioAudioLane: View {
     /// starts: nothing they come from changes while a clip is dragged, and a
     /// drag asks for them on every tick.
     @State private var snapCache = StudioSnapPointCache()
+    /// The clip whose fade is being dragged, as it was at the press: every
+    /// step is measured from there, not from the last one.
+    @GestureState private var fadeBase: RecordingAudioClip?
 
     /// How near, in points, an edge has to come to a snap point to catch.
     private static let snapDistance: CGFloat = 7
@@ -2662,13 +2669,18 @@ struct StudioAudioLane: View {
         limit: TimeInterval
     ) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($fadeBase) { _, base, _ in
+                if base == nil { base = clip }
+            }
             .onChanged { value in
+                guard value.translation != .zero, pointsPerSecond > 0 else { return }
                 let seconds = Double(value.translation.width / pointsPerSecond)
+                let base = fadeBase ?? clip
                 var edited = clip
                 if fadesIn {
-                    edited.fadeIn = min(max(clip.fadeIn + seconds, 0), limit)
+                    edited.fadeIn = min(max(base.fadeIn + seconds, 0), limit)
                 } else {
-                    edited.fadeOut = min(max(clip.fadeOut - seconds, 0), limit)
+                    edited.fadeOut = min(max(base.fadeOut - seconds, 0), limit)
                 }
                 model.editAudioClip(edited, actionName: "Change Audio Fade")
             }

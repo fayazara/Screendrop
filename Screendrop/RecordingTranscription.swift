@@ -338,6 +338,7 @@ nonisolated enum RecordingTranscriptionService {
 
     /// `vocabulary` is words to expect, like product names; the analyzer
     /// leans toward them where the audio is ambiguous.
+    @concurrent
     static func transcribe(screenMovieURL: URL, vocabulary: [String] = []) async throws -> RecordingTranscript {
         let narrationURL = try await extractNarrationAudio(from: screenMovieURL)
         defer { try? FileManager.default.removeItem(at: narrationURL) }
@@ -442,7 +443,12 @@ nonisolated enum RecordingTranscriptionService {
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("screendrop-narration-\(UUID().uuidString)")
             .appendingPathExtension("m4a")
-        try await exportSession.export(to: outputURL, as: .m4a)
+        do {
+            try await exportSession.export(to: outputURL, as: .m4a)
+        } catch {
+            try? FileManager.default.removeItem(at: outputURL)
+            throw error
+        }
         return outputURL
     }
 

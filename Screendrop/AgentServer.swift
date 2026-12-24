@@ -111,10 +111,12 @@ final class AgentServer {
             let key = ObjectIdentifier(connection)
             let session = AgentSession(connection: connection)
             connection.onMessage = { message in
-                Task { @MainActor in session.handle(message) }
+                // The main queue, not a task each: messages must be handled
+                // in the order they were sent.
+                DispatchQueue.main.async { session.handle(message) }
             }
             connection.onClose = {
-                Task { @MainActor in
+                DispatchQueue.main.async {
                     session.cancelAll()
                     AgentServer.shared.connections.removeValue(forKey: key)
                 }
@@ -192,6 +194,7 @@ nonisolated final class AgentConnection: @unchecked Sendable {
             let line = buffer[buffer.startIndex..<newline]
             buffer.removeSubrange(buffer.startIndex...newline)
             guard !line.isEmpty else { continue }
+            guard !isClosed else { return }
             if let message = try? JSONValue.decoder.decode(JSONValue.self, from: Data(line)) {
                 onMessage?(message)
             } else {
@@ -206,6 +209,10 @@ nonisolated final class AgentConnection: @unchecked Sendable {
         readSource?.cancel()
         readSource = nil
         onClose?()
+        // The session behind these holds this connection.
+        onMessage = nil
+        onClose = nil
+        buffer = Data()
     }
 }
 

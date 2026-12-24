@@ -315,6 +315,9 @@ nonisolated final class StudioCameraMatteTrack: @unchecked Sendable {
     private var completedThrough = -TimeInterval.infinity
     private var isFinished = false
     private var isCancelled = false
+    /// The cache's movie may round a frame's time to its own timescale. Far
+    /// less than the gap between two frames.
+    private static let timeTolerance: TimeInterval = 0.002
     /// About three seconds of a 30 fps camera, at a few hundred kilobytes each.
     private static let capacity = 96
 
@@ -373,16 +376,16 @@ nonisolated final class StudioCameraMatteTrack: @unchecked Sendable {
         defer { condition.unlock() }
         // Before waiting too: the track may be waiting for room.
         releaseMattes(before: time)
-        while completedThrough < time, !isFinished, !isCancelled {
+        while completedThrough < time - Self.timeTolerance, !isFinished, !isCancelled {
             condition.wait()
         }
         releaseMattes(before: time)
-        return mattes.first.flatMap { $0.time == time ? $0.matte : nil }
+        return mattes.first.flatMap { abs($0.time - time) <= Self.timeTolerance ? $0.matte : nil }
     }
 
     /// Call holding `condition`.
     private func releaseMattes(before time: TimeInterval) {
-        let count = mattes.prefix { $0.time < time }.count
+        let count = mattes.prefix { $0.time < time - Self.timeTolerance }.count
         guard count > 0 else { return }
         mattes.removeFirst(count)
         condition.broadcast()

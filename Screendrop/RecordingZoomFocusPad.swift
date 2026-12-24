@@ -13,7 +13,8 @@ struct RecordingZoomFocusPad: View {
     let magnification: Double
 
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-    @State private var isDragging = false
+    /// Lets go by itself when the system cancels the drag.
+    @GestureState private var isDragging = false
     @State private var isHovering = false
 
     var body: some View {
@@ -76,15 +77,12 @@ struct RecordingZoomFocusPad: View {
             .contentShape(RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isDragging) { _, isDragging, _ in isDragging = true }
                     .onChanged { value in
-                        isDragging = true
                         position = CGPoint(
                             x: normalized(value.location.x / max(sourceSize.width, 1)),
                             y: normalized(value.location.y / max(sourceSize.height, 1))
                         )
-                    }
-                    .onEnded { _ in
-                        isDragging = false
                     }
             )
             .simultaneousGesture(

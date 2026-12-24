@@ -16,7 +16,7 @@ import SwiftUI
 /// Version 2 stores engine shapes. Version 1 stored the old normalized-rect annotation items,
 /// which had no rotation and no shared geometry; there is no faithful conversion, so a v1 sidecar
 /// is ignored and its screenshot opens as a flat image.
-struct AnnotationDocument: Codable, Equatable {
+nonisolated struct AnnotationDocument: Codable, Equatable {
     static let currentVersion = 2
 
     /// Schema version, for forward-compatible migrations.
@@ -59,7 +59,7 @@ struct AnnotationDocument: Codable, Equatable {
 
 // MARK: - Background
 
-struct StoredBackground: Codable, Equatable {
+nonisolated struct StoredBackground: Codable, Equatable {
     var style: StoredBackgroundStyle
     var padding: Double
     var cornerRadius: Double
@@ -136,7 +136,7 @@ struct StoredBackground: Codable, Equatable {
     }
 }
 
-struct StoredScreenshotBorder: Codable, Equatable {
+nonisolated struct StoredScreenshotBorder: Codable, Equatable {
     var style: AnnotationScreenshotBorderSettings.Style?
     var tint: AnnotationScreenshotBorderSettings.Tint?
     var blur: Double?
@@ -168,7 +168,7 @@ struct StoredScreenshotBorder: Codable, Equatable {
     }
 }
 
-struct StoredCameraSettings: Codable, Equatable {
+nonisolated struct StoredCameraSettings: Codable, Equatable {
     var projectionVersion: Int?
     var panX: Double
     var panY: Double
@@ -209,7 +209,7 @@ struct StoredCameraSettings: Codable, Equatable {
     }
 }
 
-struct StoredProgressiveBlurSettings: Codable, Equatable {
+nonisolated struct StoredProgressiveBlurSettings: Codable, Equatable {
     var isEnabled: Bool
     var edgeMode: String?
     var mode: String
@@ -251,14 +251,14 @@ struct StoredProgressiveBlurSettings: Codable, Equatable {
     }
 }
 
-enum StoredBackgroundStyle: Codable, Equatable {
+nonisolated enum StoredBackgroundStyle: Codable, Equatable {
     case none
     case solid(StoredColor)
     case gradient(StoredGradient)
     case customWallpaper(path: String)
 }
 
-struct StoredColor: Codable, Equatable {
+nonisolated struct StoredColor: Codable, Equatable {
     var id: String
     var title: String
     var red: Double
@@ -287,7 +287,7 @@ struct StoredColor: Codable, Equatable {
     }
 }
 
-struct StoredGradient: Codable, Equatable {
+nonisolated struct StoredGradient: Codable, Equatable {
     var id: String
     var title: String
     var colors: [StoredColor]
@@ -317,7 +317,7 @@ struct StoredGradient: Codable, Equatable {
     }
 }
 
-struct StoredWatermark: Codable, Equatable {
+nonisolated struct StoredWatermark: Codable, Equatable {
     var isEnabled: Bool
     var text: String
     var density: Double
@@ -349,7 +349,7 @@ struct StoredWatermark: Codable, Equatable {
     }
 }
 
-struct StoredWatermarkColor: Codable, Equatable {
+nonisolated struct StoredWatermarkColor: Codable, Equatable {
     var red: Double
     var green: Double
     var blue: Double

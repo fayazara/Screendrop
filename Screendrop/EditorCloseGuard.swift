@@ -129,7 +129,7 @@ final class EditorCloseGuard: NSObject, NSWindowDelegate {
 
             guard decision != .cancel else { return }
 
-            self.onDecision(decision) { [weak self, weak window] in
+            self.onDecision(decision) { [weak self, weak window = window] in
                 guard let self, let window else { return }
                 // Deleting already tore the project down; either way the
                 // window is now free to go.

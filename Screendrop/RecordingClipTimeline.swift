@@ -202,12 +202,12 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
         // Clips can play in any order, but no moment of the recording
         // plays twice: a clip that overlaps one before it in the list keeps
         // the part that doesn't (its leading part, if the overlap is in
-        // its middle), and keeps its identity.
+        // its middle), and keeps its identity. `taken` stays in recording
+        // order.
         var taken: [ClosedRange<TimeInterval>] = []
         normalized = normalized.compactMap { segment in
             var segment = segment
-            for range in taken.sorted(by: { $0.lowerBound < $1.lowerBound })
-            where range.upperBound > segment.sourceStart && range.lowerBound < segment.sourceEnd {
+            for range in taken where range.upperBound > segment.sourceStart && range.lowerBound < segment.sourceEnd {
                 if range.lowerBound <= segment.sourceStart {
                     segment.sourceStart = range.upperBound
                 } else {
@@ -215,7 +215,8 @@ nonisolated struct RecordingClipTimeline: Codable, Equatable, Sendable {
                 }
             }
             guard segment.duration >= RecordingClipSegment.minimumDuration else { return nil }
-            taken.append(segment.sourceStart...segment.sourceEnd)
+            let position = taken.lastIndex { $0.lowerBound <= segment.sourceStart }.map { $0 + 1 } ?? 0
+            taken.insert(segment.sourceStart...segment.sourceEnd, at: position)
             return segment
         }
 
@@ -631,4 +632,114 @@ nonisolated struct RecordingCutSeam: Identifiable, Equatable, Sendable {
 
     var id: Int { Int((source.lowerBound * 1000).rounded()) }
     var length: TimeInterval { source.upperBound - source.lowerBound }
+}
+
+// MARK: - Bulk lookups
+
+/// The same time mapping as `RecordingClipTimeline`, prepared once so each
+/// lookup is a binary search. For work that maps thousands of times over a
+/// cut with hundreds of clips: motion timelines, transcripts, clicks.
+nonisolated struct RecordingClipLookup: Sendable {
+    let duration: TimeInterval
+    private let segments: [RecordingClipSegment]
+    private let editorStarts: [TimeInterval]
+    private let editorEnds: [TimeInterval]
+    /// Clip indices in recording order. Nil when clips overlap in the
+    /// recording (never after `normalized`), where only a scan in list order
+    /// gives the first match.
+    private let recordingOrder: [Int]?
+
+    private static let tolerance = 0.000_001
+
+    init(_ timeline: RecordingClipTimeline) {
+        segments = timeline.segments
+        var starts: [TimeInterval] = []
+        var ends: [TimeInterval] = []
+        starts.reserveCapacity(segments.count)
+        ends.reserveCapacity(segments.count)
+        var cursor: TimeInterval = 0
+        for segment in segments {
+            starts.append(cursor)
+            cursor += segment.editorDuration
+            ends.append(cursor)
+        }
+        editorStarts = starts
+        editorEnds = ends
+        duration = cursor
+
+        let clips = timeline.segments
+        let order = clips.indices.sorted { clips[$0].sourceStart < clips[$1].sourceStart }
+        let isDisjoint = zip(order, order.dropFirst()).allSatisfy { a, b in
+            clips[a].duration > 3 * Self.tolerance && clips[a].sourceEnd <= clips[b].sourceStart
+        }
+        recordingOrder = isDisjoint ? order : nil
+    }
+
+    func sourceTime(at editorTime: TimeInterval) -> TimeInterval {
+        guard !segments.isEmpty, duration > 0 else { return 0 }
+        let clamped = min(max(editorTime, 0), duration)
+        var low = 0
+        var high = segments.count - 1
+        while low < high {
+            let middle = (low + high) / 2
+            if clamped < editorEnds[middle] { high = middle } else { low = middle + 1 }
+        }
+        let segment = segments[low]
+        let offset = min(max(clamped - editorStarts[low], 0), segment.editorDuration)
+        return segment.sourceStart + min(offset * segment.rate, segment.duration)
+    }
+
+    /// Where a moment of the recording plays, or nil when it was cut. A
+    /// moment on the seam between two clips belongs to both ends, so a
+    /// playhead placed there never falls in a gap.
+    func editorTime(forSourceTime time: TimeInterval) -> TimeInterval? {
+        guard let index = firstClip(near: time, where: {
+            time >= $0.sourceStart - Self.tolerance && time <= $0.sourceEnd + Self.tolerance
+        }) else { return nil }
+        let segment = segments[index]
+        return editorStarts[index]
+            + min(max(time - segment.sourceStart, 0), segment.duration) / segment.rate
+    }
+
+    /// Where a recorded event plays, or nil when it was cut. Half-open: an
+    /// event exactly on a clip's end doesn't leak into the cut's far side.
+    func editorTime(forSourceEvent time: TimeInterval) -> TimeInterval? {
+        guard let index = clipIndex(forSourceEvent: time) else { return nil }
+        let segment = segments[index]
+        return editorStarts[index] + (time - segment.sourceStart) / segment.rate
+    }
+
+    func keepsSourceEvent(at time: TimeInterval) -> Bool {
+        clipIndex(forSourceEvent: time) != nil
+    }
+
+    private func clipIndex(forSourceEvent time: TimeInterval) -> Int? {
+        firstClip(near: time) { time >= $0.sourceStart && time < $0.sourceEnd }
+    }
+
+    /// The first clip, in playing order, that `matches`.
+    private func firstClip(
+        near time: TimeInterval,
+        where matches: (RecordingClipSegment) -> Bool
+    ) -> Int? {
+        guard let recordingOrder else { return segments.firstIndex(where: matches) }
+        var low = 0
+        var high = recordingOrder.count
+        while low < high {
+            let middle = (low + high) / 2
+            if segments[recordingOrder[middle]].sourceStart - Self.tolerance <= time {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        // Clips don't overlap, so only the last one starting before `time`
+        // and its neighbor across a seam can hold it.
+        var best: Int?
+        for position in max(0, low - 2)..<low {
+            let index = recordingOrder[position]
+            if matches(segments[index]) { best = min(best ?? index, index) }
+        }
+        return best
+    }
 }

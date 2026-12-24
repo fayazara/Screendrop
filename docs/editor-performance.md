@@ -49,3 +49,9 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc \
 ```
 
 This checks that normal OCR still recognizes an email, cancellation returns no regions, and thumbnails disappear on release without returning after late completions. Full app validation still needs repeated editor open/close cycles and representative exports under Instruments, including closing during OCR or media loading and keeping two editors open together.
+
+## Annotation engine and recording writer checks
+
+`scripts/check-annotation-engine.sh` (run from the repo root) builds the real engine and renderer, and checks that an export equals the canvas, that redactions sample the right pixels when the image is offset or scaled, and that an edit makes one undo step.
+
+`scripts/check-recording-writer.swift` drives `RecordingMovieWriter` with made-up frames and checks its timing: steady motion, a still screen, changes and pauses on a still screen, and stopping while paused. The compile command is at the top of the file.

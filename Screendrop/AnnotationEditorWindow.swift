@@ -459,6 +459,7 @@ struct AnnotationEditorWindow: View {
                     try await AnnotationRenderer.renderInBackground(
                         sourceURL: baseURL,
                         shapes: model.shapes,
+                        bindings: model.bindings,
                         backgroundSettings: model.backgroundSettings,
                         destinationURL: destinationURL,
                         contentType: ScreenshotFileActions.exportContentType
@@ -502,7 +503,7 @@ struct AnnotationEditorWindow: View {
                 guard let sourceURL = model.sourceURL else { return }
                 let resultURL = try await model.commitEdits() ?? sourceURL
 
-                _ = CaptureShelf.shared.applyAnnotation(
+                _ = await CaptureShelf.shared.applyAnnotation(
                     originalURL: sourceURL,
                     historyURL: resultURL
                 )
@@ -537,7 +538,7 @@ struct AnnotationEditorWindow: View {
             do {
                 guard let sourceURL = model.sourceURL,
                       let resultURL = try await model.commitEdits() else { return }
-                _ = CaptureShelf.shared.applyAnnotation(
+                _ = await CaptureShelf.shared.applyAnnotation(
                     originalURL: sourceURL,
                     historyURL: resultURL
                 )
@@ -564,7 +565,7 @@ struct AnnotationEditorWindow: View {
         Task {
             do {
                 if let resultURL = try await model.commitEdits() {
-                    let updatedExistingPreview = CaptureShelf.shared.applyAnnotation(
+                    let updatedExistingPreview = await CaptureShelf.shared.applyAnnotation(
                         originalURL: sourceURL,
                         historyURL: resultURL,
                         addsIfMissing: true
@@ -602,7 +603,7 @@ struct AnnotationEditorWindow: View {
                     do {
                         if let sourceURL = model.sourceURL,
                            let resultURL = try await model.commitEdits() {
-                            _ = CaptureShelf.shared.applyAnnotation(
+                            _ = await CaptureShelf.shared.applyAnnotation(
                                 originalURL: sourceURL,
                                 historyURL: resultURL
                             )

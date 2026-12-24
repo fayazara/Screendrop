@@ -26,14 +26,14 @@ nonisolated struct RecordingInputMapping: Sendable {
 }
 
 nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
-    private struct CapturedPointerSample {
+    fileprivate struct CapturedPointerSample {
         let uptime: TimeInterval
         let point: CGPoint
         let travelKind: PointerTravelSample.PointerTravelKind
         let artworkID: String?
     }
 
-    private struct CapturedPressEvent {
+    fileprivate struct CapturedPressEvent {
         let uptime: TimeInterval
         let point: CGPoint
         let button: Int
@@ -41,16 +41,127 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         let artworkID: String?
     }
 
-    private struct CapturedFrameGeometry {
+    fileprivate struct CapturedFrameGeometry {
         let uptime: TimeInterval
         let screenRect: CGRect
         let contentRect: CGRect
         let scaleFactor: Double
     }
 
-    private struct PauseInterval {
-        let start: TimeInterval
-        let end: TimeInterval
+    /// What was captured, on the host clock and in screen coordinates.
+    struct RawActivity: Sendable {
+        fileprivate let mapping: RecordingInputMapping?
+        fileprivate let tracksDynamicGeometry: Bool
+        fileprivate let samples: [CapturedPointerSample]
+        fileprivate let presses: [CapturedPressEvent]
+        fileprivate let frameGeometries: [CapturedFrameGeometry]
+        fileprivate let artwork: [PointerArtwork]
+        fileprivate let ledger: RecordingPauseLedger
+
+        /// The activity on the written movie's timeline, in recording
+        /// coordinates. Pause adjustment is calculated per sample so activity
+        /// before a pause never moves backwards when later pauses are present.
+        func capture(sessionStartUptime: TimeInterval, duration: TimeInterval) -> PointerCaptureFile {
+            guard let mapping else { return PointerCaptureFile() }
+            var capture = PointerCaptureFile()
+            capture.travel = samples.compactMap { sample in
+                guard let time = videoTime(
+                    for: sample.uptime, sessionStartUptime: sessionStartUptime, duration: duration
+                ), let point = normalizedPoint(for: sample.point, at: sample.uptime, mapping: mapping) else {
+                    return nil
+                }
+                return PointerTravelSample(
+                    time: time,
+                    x: point.x,
+                    y: point.y,
+                    kind: sample.travelKind,
+                    artworkID: sample.artworkID
+                )
+            }
+            capture.presses = presses.compactMap { press in
+                guard let time = videoTime(
+                    for: press.uptime, sessionStartUptime: sessionStartUptime, duration: duration
+                ), let point = normalizedPoint(for: press.point, at: press.uptime, mapping: mapping) else {
+                    return nil
+                }
+                return PointerPressEvent(
+                    time: time,
+                    x: point.x,
+                    y: point.y,
+                    button: press.button,
+                    phase: press.phase,
+                    artworkID: press.artworkID
+                )
+            }
+            capture.artwork = artwork
+
+            return PointerStreamSanitizer.sanitize(
+                capture,
+                options: PointerSanitizeOptions(recordingSizeInPoints: mapping.captureRect.size)
+            ).sanitizedCapture
+        }
+
+        private func videoTime(
+            for uptime: TimeInterval,
+            sessionStartUptime: TimeInterval,
+            duration: TimeInterval
+        ) -> TimeInterval? {
+            let time = ledger.movieTime(for: uptime, sessionStart: sessionStartUptime)
+            guard time >= 0, time <= duration + 0.5 else { return nil }
+            return min(time, duration)
+        }
+
+        private func normalizedPoint(
+            for screenPoint: CGPoint,
+            at uptime: TimeInterval,
+            mapping: RecordingInputMapping
+        ) -> (x: Double, y: Double)? {
+            // Two hops, both top-left: screen point to a fraction of the source's
+            // onscreen rectangle, then that fraction into the frame the source
+            // occupies inside the fixed output surface. The second hop is what
+            // keeps a window correct once it is resized, because ScreenCaptureKit
+            // then scales the content down and pins it to the surface's top-left
+            // corner instead of refitting the surface to the window.
+            if tracksDynamicGeometry,
+               let geometry = geometry(at: uptime),
+               geometry.screenRect.width > 0,
+               geometry.screenRect.height > 0,
+               geometry.contentRect.width > 0,
+               geometry.contentRect.height > 0 {
+                let sourceX = (screenPoint.x - geometry.screenRect.minX) / geometry.screenRect.width
+                let sourceY = (screenPoint.y - geometry.screenRect.minY) / geometry.screenRect.height
+                let surfaceWidth = Double(mapping.pixelWidth) / geometry.scaleFactor
+                let surfaceHeight = Double(mapping.pixelHeight) / geometry.scaleFactor
+                guard surfaceWidth > 0, surfaceHeight > 0 else { return nil }
+                return (
+                    x: (geometry.contentRect.minX + sourceX * geometry.contentRect.width) / surfaceWidth,
+                    y: (geometry.contentRect.minY + sourceY * geometry.contentRect.height) / surfaceHeight
+                )
+            }
+
+            let captureRect = mapping.captureRect
+            guard captureRect.width > 0, captureRect.height > 0 else { return nil }
+            return (
+                x: (screenPoint.x - captureRect.minX) / captureRect.width,
+                y: (screenPoint.y - captureRect.minY) / captureRect.height
+            )
+        }
+
+        private func geometry(at uptime: TimeInterval) -> CapturedFrameGeometry? {
+            guard let first = frameGeometries.first else { return nil }
+            guard uptime >= first.uptime else { return first }
+            var low = 0
+            var high = frameGeometries.count
+            while low < high {
+                let middle = (low + high) / 2
+                if frameGeometries[middle].uptime <= uptime {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            return frameGeometries[max(0, low - 1)]
+        }
     }
 
     /// Mirrors RecordingKeystrokeRecorder.duplicateEventWindow: the same
@@ -58,7 +169,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
     private static let duplicatePressWindow: TimeInterval = 0.05
     /// Cursor identities can change briefly over links, resize handles, and
     /// text. Sample near display cadence; artwork encoding still runs only when
-    /// the NSCursor identity actually changes.
+    /// the cursor's picture actually changes.
     private static let appearanceSampleInterval: TimeInterval = 1.0 / 30.0
 
     private let lock = NSLock()
@@ -69,11 +180,10 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
     private var frameGeometries: [CapturedFrameGeometry] = []
     private var capturedArtwork: [PointerArtwork] = []
     private var activeArtworkID: String?
-    private var lastCursorIdentity: ObjectIdentifier?
+    private var lastCursorFingerprint: PointerArtworkCapture.Fingerprint?
     private var hasFrameAlignedSample = false
     private var pressedButtons = Set<Int>()
-    private var pauseStartedUptime: TimeInterval?
-    private var pauseIntervals: [PauseInterval] = []
+    private var ledger = RecordingPauseLedger()
 
     private var eventTap: CFMachPort?
     private var eventTapRunLoopSource: CFRunLoopSource?
@@ -97,11 +207,10 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
             frameGeometries = []
             capturedArtwork = []
             activeArtworkID = nil
-            lastCursorIdentity = nil
+            lastCursorFingerprint = nil
             hasFrameAlignedSample = false
             pressedButtons = []
-            pauseStartedUptime = nil
-            pauseIntervals = []
+            ledger = RecordingPauseLedger()
         }
 
         captureActiveArtwork()
@@ -160,21 +269,15 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         eventTap = nil
     }
 
-    func pause() {
+    func pause(at uptime: TimeInterval) {
         lock.withLock {
-            guard pauseStartedUptime == nil else { return }
-            pauseStartedUptime = ProcessInfo.processInfo.systemUptime
+            ledger.pause(at: uptime)
             pressedButtons = []
         }
     }
 
-    func resume() {
-        lock.withLock {
-            guard let pauseStartedUptime else { return }
-            let resumedAt = ProcessInfo.processInfo.systemUptime
-            pauseIntervals.append(PauseInterval(start: pauseStartedUptime, end: resumedAt))
-            self.pauseStartedUptime = nil
-        }
+    func resume(at uptime: TimeInterval) {
+        lock.withLock { ledger.resume(at: uptime) }
     }
 
     /// ScreenCaptureKit attaches the source's onscreen bounds and the content
@@ -199,7 +302,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
             // The event tap emits only when input changes. A source-frame
             // heartbeat guarantees a time-zero pointer sample and keeps long
             // idle stretches represented without reverting to 60 Hz polling.
-            if pauseStartedUptime == nil,
+            if !ledger.isPaused,
                let cursorPoint,
                (!hasFrameAlignedSample
                     || samples.last.map({ uptime - $0.uptime >= 1 }) ?? true) {
@@ -243,85 +346,39 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Converts raw host-clock samples onto the written movie timeline. Pause
-    /// adjustment is calculated per sample so activity before a pause never
-    /// moves backwards when later pauses are present.
+    /// Converts raw host-clock samples onto the written movie timeline and
+    /// lets go of them.
     func finish(sessionStartUptime: TimeInterval, duration: TimeInterval) -> PointerCaptureFile {
-        lock.withLock {
-            guard let mapping else { return PointerCaptureFile() }
-            var completedPauses = pauseIntervals
-            if let pauseStartedUptime {
-                completedPauses.append(PauseInterval(
-                    start: pauseStartedUptime,
-                    end: ProcessInfo.processInfo.systemUptime
-                ))
-            }
-
-            var capture = PointerCaptureFile()
-            capture.travel = samples.compactMap { sample in
-                guard let time = videoTime(
-                    for: sample.uptime,
-                    sessionStartUptime: sessionStartUptime,
-                    duration: duration,
-                    pauseIntervals: completedPauses
-                ),
-                let point = normalizedPoint(
-                    for: sample.point,
-                    at: sample.uptime,
-                    mapping: mapping
-                ) else {
-                    return nil
-                }
-                return PointerTravelSample(
-                    time: time,
-                    x: point.x,
-                    y: point.y,
-                    kind: sample.travelKind,
-                    artworkID: sample.artworkID
-                )
-            }
-            capture.presses = presses.compactMap { press in
-                guard let time = videoTime(
-                    for: press.uptime,
-                    sessionStartUptime: sessionStartUptime,
-                    duration: duration,
-                    pauseIntervals: completedPauses
-                ),
-                let point = normalizedPoint(
-                    for: press.point,
-                    at: press.uptime,
-                    mapping: mapping
-                ) else {
-                    return nil
-                }
-                return PointerPressEvent(
-                    time: time,
-                    x: point.x,
-                    y: point.y,
-                    button: press.button,
-                    phase: press.phase,
-                    artworkID: press.artworkID
-                )
-            }
-            capture.artwork = capturedArtwork
-
-            let sanitized = PointerStreamSanitizer.sanitize(
-                capture,
-                options: PointerSanitizeOptions(
-                    recordingSizeInPoints: mapping.captureRect.size
-                )
-            ).sanitizedCapture
-
+        let activity = lock.withLock {
+            let activity = currentActivity()
             samples = []
             presses = []
             frameGeometries = []
             capturedArtwork = []
             hasFrameAlignedSample = false
-            pauseIntervals = []
-            self.pauseStartedUptime = nil
+            ledger = RecordingPauseLedger()
             pressedButtons = []
-            return sanitized
+            return activity
         }
+        return activity.capture(sessionStartUptime: sessionStartUptime, duration: duration)
+    }
+
+    /// Everything captured so far, for a checkpoint. Mapping it onto the
+    /// movie is left to the caller, off the lock the event tap needs.
+    func snapshot() -> RawActivity {
+        lock.withLock { currentActivity() }
+    }
+
+    private func currentActivity() -> RawActivity {
+        RawActivity(
+            mapping: mapping,
+            tracksDynamicGeometry: tracksDynamicGeometry,
+            samples: samples,
+            presses: presses,
+            frameGeometries: frameGeometries,
+            artwork: capturedArtwork,
+            ledger: ledger
+        )
     }
 
     // MARK: - Primary event tap
@@ -389,7 +446,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         let point = event.location
 
         lock.withLock {
-            guard pauseStartedUptime == nil else { return }
+            guard !ledger.isPaused else { return }
             let artworkID = activeArtworkID
             switch type {
             case .mouseMoved:
@@ -477,7 +534,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         let uptime = ProcessInfo.processInfo.systemUptime
 
         lock.withLock {
-            guard pauseStartedUptime == nil else { return }
+            guard !ledger.isPaused else { return }
             appendSample(CapturedPointerSample(
                 uptime: uptime,
                 point: point,
@@ -518,7 +575,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         }
 
         lock.withLock {
-            guard pauseStartedUptime == nil else { return }
+            guard !ledger.isPaused else { return }
             if phase == .down {
                 pressedButtons.insert(button)
             } else {
@@ -594,8 +651,10 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
 
     @MainActor
     private func captureArtwork(from cursor: NSCursor) -> Bool {
-        let identity = ObjectIdentifier(cursor)
-        let shouldCapture = lock.withLock { lastCursorIdentity != identity }
+        // AppKit hands out a new NSCursor object on every call, so whether
+        // the cursor changed can only be told from what it looks like.
+        let fingerprint = PointerArtworkCapture.Fingerprint(cursor)
+        let shouldCapture = lock.withLock { fingerprint == nil || lastCursorFingerprint != fingerprint }
         guard shouldCapture else { return true }
 
         guard let artwork = PointerArtworkCapture.capture(
@@ -611,7 +670,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         let cursorPoint = CGEvent(source: nil)?.location
         let uptime = ProcessInfo.processInfo.systemUptime
         lock.withLock {
-            lastCursorIdentity = identity
+            lastCursorFingerprint = fingerprint
             let artworkID: String
             if let existing = capturedArtwork.first(where: {
                 $0.imageData == imageData
@@ -634,7 +693,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
             let appearanceChanged = activeArtworkID != artworkID
             activeArtworkID = artworkID
             if appearanceChanged,
-               pauseStartedUptime == nil,
+               !ledger.isPaused,
                let cursorPoint {
                 appendSample(CapturedPointerSample(
                     uptime: uptime,
@@ -652,10 +711,10 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         let cursorPoint = CGEvent(source: nil)?.location
         let uptime = ProcessInfo.processInfo.systemUptime
         lock.withLock {
-            lastCursorIdentity = nil
+            lastCursorFingerprint = nil
             guard activeArtworkID != nil else { return }
             activeArtworkID = nil
-            guard pauseStartedUptime == nil, let cursorPoint else { return }
+            guard !ledger.isPaused, let cursorPoint else { return }
             appendSample(CapturedPointerSample(
                 uptime: uptime,
                 point: cursorPoint,
@@ -663,75 +722,6 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
                 artworkID: nil
             ))
         }
-    }
-
-    // MARK: - Coordinate and time mapping
-
-    private func videoTime(
-        for uptime: TimeInterval,
-        sessionStartUptime: TimeInterval,
-        duration: TimeInterval,
-        pauseIntervals: [PauseInterval]
-    ) -> TimeInterval? {
-        let precedingPauseDuration = pauseIntervals.reduce(0) { total, interval in
-            guard uptime > interval.start else { return total }
-            return total + max(0, min(uptime, interval.end) - interval.start)
-        }
-        let time = uptime - sessionStartUptime - precedingPauseDuration
-        guard time >= 0, time <= duration + 0.5 else { return nil }
-        return min(time, duration)
-    }
-
-    private func normalizedPoint(
-        for screenPoint: CGPoint,
-        at uptime: TimeInterval,
-        mapping: RecordingInputMapping
-    ) -> (x: Double, y: Double)? {
-        // Two hops, both top-left: screen point to a fraction of the source's
-        // onscreen rectangle, then that fraction into the frame the source
-        // occupies inside the fixed output surface. The second hop is what
-        // keeps a window correct once it is resized, because ScreenCaptureKit
-        // then scales the content down and pins it to the surface's top-left
-        // corner instead of refitting the surface to the window.
-        if tracksDynamicGeometry,
-           let geometry = geometry(at: uptime),
-           geometry.screenRect.width > 0,
-           geometry.screenRect.height > 0,
-           geometry.contentRect.width > 0,
-           geometry.contentRect.height > 0 {
-            let sourceX = (screenPoint.x - geometry.screenRect.minX) / geometry.screenRect.width
-            let sourceY = (screenPoint.y - geometry.screenRect.minY) / geometry.screenRect.height
-            let surfaceWidth = Double(mapping.pixelWidth) / geometry.scaleFactor
-            let surfaceHeight = Double(mapping.pixelHeight) / geometry.scaleFactor
-            guard surfaceWidth > 0, surfaceHeight > 0 else { return nil }
-            return (
-                x: (geometry.contentRect.minX + sourceX * geometry.contentRect.width) / surfaceWidth,
-                y: (geometry.contentRect.minY + sourceY * geometry.contentRect.height) / surfaceHeight
-            )
-        }
-
-        let captureRect = mapping.captureRect
-        guard captureRect.width > 0, captureRect.height > 0 else { return nil }
-        return (
-            x: (screenPoint.x - captureRect.minX) / captureRect.width,
-            y: (screenPoint.y - captureRect.minY) / captureRect.height
-        )
-    }
-
-    private func geometry(at uptime: TimeInterval) -> CapturedFrameGeometry? {
-        guard let first = frameGeometries.first else { return nil }
-        guard uptime >= first.uptime else { return first }
-        var low = 0
-        var high = frameGeometries.count
-        while low < high {
-            let middle = (low + high) / 2
-            if frameGeometries[middle].uptime <= uptime {
-                low = middle + 1
-            } else {
-                high = middle
-            }
-        }
-        return frameGeometries[max(0, low - 1)]
     }
 
     private static func buttonNumber(for type: CGEventType, event: CGEvent) -> Int {

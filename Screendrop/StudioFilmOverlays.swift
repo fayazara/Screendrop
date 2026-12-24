@@ -221,6 +221,7 @@ struct StudioWordLane: View {
             }
 
             let phrases = Self.phrases(in: visible)
+            var pauseIndex = 0
             for (index, phrase) in phrases.enumerated() {
                 let starts = phrase.map { scale.x(for: $0.editorStart) - left }
                 let phraseEnd = phrase.last?.editorEnd ?? 0
@@ -228,10 +229,16 @@ struct StudioWordLane: View {
                 var limit = index + 1 < phrases.count
                     ? scale.x(for: phrases[index + 1][0].editorStart) - left
                     : size.width
-                if let pause = pauses.first(where: { $0.lowerBound >= phraseEnd - 0.05 }) {
-                    limit = min(limit, scale.x(for: pause.lowerBound) - left)
+                // Phrases and pauses both run forward, so the search does too.
+                while pauseIndex < pauses.count, pauses[pauseIndex].lowerBound < phraseEnd - 0.05 { pauseIndex += 1 }
+                if pauseIndex < pauses.count {
+                    limit = min(limit, scale.x(for: pauses[pauseIndex].lowerBound) - left)
                 }
                 limit -= 5
+                // Zoomed out, most phrases have no room for any of their
+                // text; laying out thousands to find that out is what costs.
+                let room = limit - starts[0]
+                if room < 22, CGFloat(phrase.reduce(0) { $0 + $1.text.count }) * 2 > room { continue }
 
                 let labels = phrase.map { context.resolve(Self.label($0.text)) }
                 let fits = labels.indices.allSatisfy { i in

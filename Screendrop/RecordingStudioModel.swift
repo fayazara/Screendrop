@@ -158,6 +158,8 @@ final class RecordingStudioModel {
     /// picture can be held through the swap.
     @ObservationIgnored weak var screenPlayerView: StudioPlayerContainerView?
     let cameraPlayer = AVPlayer()
+    @ObservationIgnored private lazy var screenSeeker = StudioPlayerSeeker(player: screenPlayer)
+    @ObservationIgnored private lazy var cameraSeeker = StudioPlayerSeeker(player: cameraPlayer)
 
     var style = RecordingStudioDefaults.style {
         didSet {
@@ -213,7 +215,7 @@ final class RecordingStudioModel {
                 RecordingStudioDefaults.zoomEnabled = zoomEnabled
             }
             scheduleProjectSave()
-            rebuildPreviewReframe()
+            if oldValue != zoomEnabled { rebuildMotion() }
         }
     }
     var exportSettings = VideoCompressionSettings() {
@@ -288,7 +290,7 @@ final class RecordingStudioModel {
     var exportAspect: ExportAspectPreset = .original {
         didSet {
             scheduleProjectSave()
-            rebuildPreviewReframe()
+            if oldValue != exportAspect { rebuildMotion() }
         }
     }
     /// Fill crops with the follow camera; Fit shows the whole recording
@@ -296,7 +298,7 @@ final class RecordingStudioModel {
     var exportAspectMode: ExportAspectContentMode = .fill {
         didSet {
             scheduleProjectSave()
-            rebuildPreviewReframe()
+            if oldValue != exportAspectMode { rebuildMotion() }
         }
     }
     /// Non-destructive crop of the screen-video source. The Studio background,
@@ -305,7 +307,7 @@ final class RecordingStudioModel {
     var videoCropRect = CropGeometry.unit {
         didSet {
             scheduleProjectSave()
-            if oldValue != videoCropRect { rebuildMotionTimeline() }
+            if oldValue != videoCropRect { rebuildMotion() }
         }
     }
     private(set) var isCroppingVideo = false
@@ -354,7 +356,23 @@ final class RecordingStudioModel {
     private(set) var zoomCues: [ZoomCue] = [] {
         didSet { memo.zoomTimelineBlocks = nil }
     }
-    private(set) var viewportTimeline = ViewportTimeline.identity
+    /// The zooms' own camera path, apart from any layout. The preview draws
+    /// `motionTimeline`; only a reframed aspect and renders that have none
+    /// need this, so it is built when first asked for.
+    private var viewportTimeline: ViewportTimeline {
+        _ = viewportRevision
+        if let cachedViewportTimeline { return cachedViewportTimeline }
+        guard sourceDuration > 0 else { return .identity }
+        let timeline = ViewportTimeline.build(
+            cues: zoomCues,
+            capture: pointerCapture,
+            clipTimeline: clipTimeline
+        )
+        cachedViewportTimeline = timeline
+        return timeline
+    }
+    @ObservationIgnored private var cachedViewportTimeline: ViewportTimeline?
+    private var viewportRevision = 0
     private(set) var pointerTimeline = PointerTimeline.empty
     private(set) var keystrokeTimeline = KeystrokeCaptionTimeline.empty
     var selectedCueID: UUID?
@@ -693,6 +711,8 @@ final class RecordingStudioModel {
     /// Set while a stored document is being applied to the model, so the
     /// resulting property writes don't register as user edits.
     private var isApplyingDocument = false
+    @ObservationIgnored private var draftWriter: StudioDraftWriter?
+    @ObservationIgnored private var draftWritesAreFailing = false
     /// Loaded by the agent server with no window behind it. Such a model
     /// edits and exports like any other but doesn't count as an open editor.
     var isAgentSession = false
@@ -735,8 +755,16 @@ final class RecordingStudioModel {
         wallpaperCacheLease = AnnotationBackgroundRenderer.beginWallpaperUse()
 
         if let session {
-            manifest = session.loadCaptureManifest()
-            pointerCapture = session.loadPointerCapture() ?? PointerCaptureFile()
+            draftWriter = StudioDraftWriter(session: session) { [weak self] error in
+                self?.draftWriteFinished(error)
+            }
+            // A long take's input log is megabytes of JSON.
+            let (storedManifest, storedCapture) = await Task.detached(priority: .userInitiated) {
+                (session.loadCaptureManifest(), session.loadPointerCapture())
+            }.value
+            guard !isTornDown, !Task.isCancelled else { return }
+            manifest = storedManifest
+            pointerCapture = storedCapture ?? PointerCaptureFile()
         }
 
         let asset = AVURLAsset(url: screenURL)
@@ -768,16 +796,18 @@ final class RecordingStudioModel {
 
         if session != nil {
             let pointScale = max(manifest?.pixelScale ?? 1, 1)
-            let stream = PointerStreamSanitizer.sanitize(
-                pointerCapture,
-                options: PointerSanitizeOptions(
-                    recordingSizeInPoints: CGSize(
-                        width: videoSize.width / CGFloat(pointScale),
-                        height: videoSize.height / CGFloat(pointScale)
-                    )
+            let options = PointerSanitizeOptions(
+                recordingSizeInPoints: CGSize(
+                    width: videoSize.width / CGFloat(pointScale),
+                    height: videoSize.height / CGFloat(pointScale)
                 )
             )
-            pointerCapture = stream.sanitizedCapture
+            let recorded = pointerCapture
+            let sanitized = await Task.detached(priority: .userInitiated) {
+                PointerStreamSanitizer.sanitize(recorded, options: options).sanitizedCapture
+            }.value
+            guard !isTornDown, !Task.isCancelled else { return }
+            pointerCapture = sanitized
             recordedPressTimes = pointerCapture.presses
                 .filter { $0.phase == .down }
                 .map(\.time)
@@ -879,12 +909,11 @@ final class RecordingStudioModel {
             loadError = "Could not prepare the recording timeline: \(error.localizedDescription)"
             return
         }
-        rebuildPointerTimeline()
-        rebuildViewportTimeline()
         installObservers()
         isLoaded = true
+        rebuildPointerTimeline()
+        rebuildViewportTimeline()
         updateCameraMatteCache()
-        rebuildPreviewReframe()
         loadTimelineThumbnails()
 
         if let session {
@@ -959,7 +988,7 @@ final class RecordingStudioModel {
         guard !isTornDown else { return }
         isTornDown = true
         // Persist only a fully loaded document, before releasing its data.
-        if isLoaded { writeDraftNow() }
+        if isLoaded { flushDraft() }
         isLoaded = false
         StudioProjectRegistry.shared.unregister(self)
         exportTask?.cancel()
@@ -1027,7 +1056,7 @@ final class RecordingStudioModel {
         pointerTimeline = .empty
         keystrokeTimeline = .empty
         hasPlainKeys = false
-        viewportTimeline = .identity
+        cachedViewportTimeline = nil
         previewReframe = nil
         reframeFocusTimeline = nil
         recordedPressTimes.removeAll()
@@ -1084,6 +1113,7 @@ final class RecordingStudioModel {
         } else if shuttleRate < 0, currentTime <= 0.05 {
             seek(to: duration)
         }
+        screenSeeker.settle()
         isPlaying = true
         screenPlayer.rate = shuttleRate
         syncCameraPlayback()
@@ -1265,8 +1295,9 @@ final class RecordingStudioModel {
         let current = markers
         let timeline = clipTimeline
         if let cached = memo.markerEditorTimes { return cached }
+        let clips = RecordingClipLookup(timeline)
         let times: [(marker: RecordingMarker, time: TimeInterval)] = current.compactMap { marker in
-            timeline.editorTime(forSourceTime: marker.sourceTime).map { (marker, $0) }
+            clips.editorTime(forSourceTime: marker.sourceTime).map { (marker, $0) }
         }
         memo.markerEditorTimes = times
         return times
@@ -1323,24 +1354,22 @@ final class RecordingStudioModel {
     /// real playhead position afterward.
     private func movePlayers(to time: TimeInterval) {
         let editorTime = min(max(time, 0), max(duration, 0))
-        let sourceTime = clipTimeline.sourceTime(at: editorTime)
         let target = CMTime(seconds: editorTime, preferredTimescale: 600)
-        screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        if hasCameraVideo {
-            if sourceTime >= cameraOffset {
-                let cameraTime = CMTime(seconds: max(0, sourceTime - cameraOffset), preferredTimescale: 600)
-                cameraPlayer.seek(to: cameraTime, toleranceBefore: .zero, toleranceAfter: .zero)
-            } else {
-                cameraPlayer.pause()
-                cameraPlayer.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-            }
+        guard !isPlaying else {
+            // The camera follows in `syncCameraPlayback`.
+            screenSeeker.jump(to: target)
+            return
         }
+        screenSeeker.scrub(to: target)
+        guard hasCameraVideo else { return }
+        let cameraTime = max(0, clipTimeline.sourceTime(at: editorTime) - cameraOffset)
+        cameraSeeker.scrub(to: CMTime(seconds: cameraTime, preferredTimescale: 600))
     }
 
     /// Time the preview canvas should render right now.
     var displayTime: TimeInterval {
         if isPlaying {
-            guard playerClockIsLive else { return currentTime }
+            guard playerClockIsLive, !screenSeeker.isSeeking else { return currentTime }
             let time = screenPlayer.currentTime().seconds
             return time.isFinite ? time : currentTime
         }
@@ -1360,7 +1389,7 @@ final class RecordingStudioModel {
         ) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.isPlaying, self.playerClockIsLive {
+                if self.isPlaying, self.playerClockIsLive, !self.screenSeeker.isSeeking {
                     let seconds = time.seconds
                     if self.shuttleRate < 0, seconds <= 0.001 {
                         self.pause()
@@ -1370,11 +1399,7 @@ final class RecordingStudioModel {
                     if self.shuttleRate > 0, seconds >= self.duration - 0.001 {
                         self.pause()
                         self.currentTime = self.duration
-                        self.screenPlayer.seek(
-                            to: CMTime(seconds: self.duration, preferredTimescale: 600),
-                            toleranceBefore: .zero,
-                            toleranceAfter: .zero
-                        )
+                        self.screenSeeker.jump(to: CMTime(seconds: self.duration, preferredTimescale: 600))
                         return
                     }
                     self.currentTime = seconds
@@ -1982,53 +2007,58 @@ final class RecordingStudioModel {
         return clipTimeline.segments[location.segmentIndex].speed
     }
 
+    /// Where the camera's own movie should be, and how fast it should run,
+    /// for the picture at the playhead. The camera master is a separate,
+    /// unedited recording with no composition to bake speed into, so a
+    /// sped-up clip must also play the camera at that rate. Nil where the
+    /// camera has no footage: before it started, or after it stopped.
+    private var cameraPlaybackTarget: (time: TimeInterval, rate: Float)? {
+        let time = clipTimeline.sourceTime(at: currentTime) - cameraOffset
+        guard time.isFinite, time >= 0 else { return nil }
+        if let end = cameraPlayer.currentItem?.duration.seconds, end.isFinite, time >= end - 0.02 { return nil }
+        return (time, Float(speed(atEditorTime: currentTime)) * shuttleRate)
+    }
+
     private func syncCameraPlayback() {
         guard hasCameraVideo else { return }
-        let sourceTime = clipTimeline.sourceTime(at: currentTime)
-        guard sourceTime >= cameraOffset else {
+        guard let target = cameraPlaybackTarget else {
+            // Rest on the nearest frame there is.
             cameraPlayer.pause()
-            cameraPlayer.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            let time = clipTimeline.sourceTime(at: currentTime) - cameraOffset
+            cameraSeeker.scrub(to: CMTime(seconds: max(0, time), preferredTimescale: 600))
             return
         }
-        // The camera master is a separate, unedited recording - it has no
-        // composition to bake speed into, so a sped-up clip must also play
-        // the camera bubble at that rate or the two drift apart immediately.
-        let rate = Float(speed(atEditorTime: currentTime)) * shuttleRate
-        let cameraTime = CMTime(seconds: max(0, sourceTime - cameraOffset), preferredTimescale: 600)
-        cameraPlayer.seek(to: cameraTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.isPlaying else { return }
-                self.cameraPlayer.rate = rate
-            }
+        // The screen keeps playing while this seek lands, so aim for where
+        // it will be by then.
+        let lead = isPlaying ? cameraSeeker.typicalLatency * Double(target.rate) : 0
+        cameraSeeker.jump(to: CMTime(seconds: max(0, target.time + lead), preferredTimescale: 600)) { [weak self] in
+            guard let self, self.isPlaying, let rate = self.cameraPlaybackTarget?.rate else { return }
+            self.cameraPlayer.rate = rate
         }
     }
 
     private func correctCameraDriftIfNeeded() {
-        guard hasCameraVideo, isPlaying else { return }
-        let sourceTime = clipTimeline.sourceTime(at: currentTime)
-        guard sourceTime >= cameraOffset else {
-            cameraPlayer.pause()
+        // A seek in flight reports the old position; correcting on that
+        // would restart the seek forever and freeze the camera.
+        guard hasCameraVideo, isPlaying, !cameraSeeker.isSeeking else { return }
+        guard let target = cameraPlaybackTarget else {
+            if cameraPlayer.rate != 0 { cameraPlayer.pause() }
             return
         }
-        if cameraPlayer.rate == 0 {
+        guard cameraPlayer.rate != 0 else {
             syncCameraPlayback()
             return
         }
-        let targetRate = Float(speed(atEditorTime: currentTime)) * shuttleRate
-        if abs(cameraPlayer.rate - targetRate) > 0.01 {
-            cameraPlayer.rate = targetRate
+        if abs(cameraPlayer.rate - target.rate) > 0.01 {
+            cameraPlayer.rate = target.rate
         }
-        let expected = sourceTime - cameraOffset
         let actual = cameraPlayer.currentTime().seconds
-        guard expected.isFinite, actual.isFinite else { return }
-        if abs(expected - actual) > 0.12 * Double(max(1, abs(shuttleRate))) {
-            cameraPlayer.seek(
-                to: CMTime(seconds: max(0, expected), preferredTimescale: 600),
-                toleranceBefore: .zero,
-                toleranceAfter: .zero
-            )
+        guard actual.isFinite else { return }
+        if abs(target.time - actual) > 0.12 * Double(max(1, abs(shuttleRate))) {
+            syncCameraPlayback()
         }
     }
+
 
     // MARK: - Zoom cues
 
@@ -2285,17 +2315,21 @@ final class RecordingStudioModel {
         }
     }
 
-    private func rebuildCameraLayoutTimeline(rebuildsZoom: Bool = true) {
+    private func rebuildCameraLayoutTimeline() {
+        guard !isApplyingDocument else { return }
+        updateCameraLayoutTimeline()
+        rebuildMotion()
+    }
+
+    private func updateCameraLayoutTimeline() {
         let next = RecordingCameraLayoutTimeline.build(
             defaultLayout: style.camera.layout,
             cues: cameraLayoutCues,
             clipTimeline: clipTimeline
         )
-        if next != cameraLayoutTimeline {
-            cameraLayoutTimeline = next
-            updateCameraMatteCache()
-        }
-        if rebuildsZoom { rebuildMotionTimeline() }
+        guard next != cameraLayoutTimeline else { return }
+        cameraLayoutTimeline = next
+        updateCameraMatteCache()
     }
 
     /// Once a cutout appears anywhere on the timeline, the whole camera is
@@ -2772,22 +2806,20 @@ final class RecordingStudioModel {
         return false
     }
 
-    private func copyIntoProject(_ url: URL, directory: URL) -> String? {
-        let fileName = UUID().uuidString + (url.pathExtension.isEmpty ? "" : ".\(url.pathExtension.lowercased())")
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            try FileManager.default.copyItem(at: url, to: directory.appendingPathComponent(fileName))
-            return fileName
-        } catch {
-            return nil
-        }
+    @concurrent
+    nonisolated private static func copyIntoProject(_ url: URL, directory: URL, named fileName: String? = nil) async throws -> String {
+        let fileName = fileName
+            ?? UUID().uuidString + (url.pathExtension.isEmpty ? "" : ".\(url.pathExtension.lowercased())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        try FileManager.default.copyItem(at: url, to: directory.appendingPathComponent(fileName))
+        return fileName
     }
 
     /// Adds one image at an editor time. Returns where the next one goes.
     private func importImage(_ url: URL, into directory: URL, atEditorTime time: TimeInterval) async -> TimeInterval? {
-        guard let fileName = copyIntoProject(url, directory: directory) else { return nil }
+        guard let fileName = try? await Self.copyIntoProject(url, directory: directory) else { return nil }
         let storedURL = directory.appendingPathComponent(fileName)
         let store = overlayImages
         let decoded = await Task.detached(priority: .userInitiated) { store.image(at: storedURL) }.value
@@ -2817,7 +2849,7 @@ final class RecordingStudioModel {
 
     /// Adds one audio file at an editor time. Returns where the next one goes.
     private func importAudio(_ url: URL, into directory: URL, atEditorTime time: TimeInterval) async -> TimeInterval? {
-        guard let fileName = copyIntoProject(url, directory: directory) else { return nil }
+        guard let fileName = try? await Self.copyIntoProject(url, directory: directory) else { return nil }
         let storedURL = directory.appendingPathComponent(fileName)
         let asset = AVURLAsset(url: storedURL)
         let tracks = Array(await StudioAudioSources.Track.loadAll(of: asset).prefix(1))
@@ -3359,7 +3391,8 @@ final class RecordingStudioModel {
         let presses = recordedPressTimes
         let timeline = clipTimeline
         if let cached = memo.visibleRecordedPressTimes { return cached }
-        let times = presses.compactMap { timeline.editorTime(forSourceTime: $0) }
+        let clips = RecordingClipLookup(timeline)
+        let times = presses.compactMap { clips.editorTime(forSourceTime: $0) }
         memo.visibleRecordedPressTimes = times
         return times
     }
@@ -3395,6 +3428,7 @@ final class RecordingStudioModel {
     }
 
     private func rebuildPointerTimeline() {
+        guard !isApplyingDocument else { return }
         reframeFocusTimeline = nil
         reframeFocusResolved = false
         guard pointerIsSynthesized, sourceDuration > 0 else {
@@ -3424,22 +3458,14 @@ final class RecordingStudioModel {
         }
     }
 
+    /// Replans the camera after a change to the zooms or the cut.
     private func rebuildViewportTimeline() {
-        // Layout cues live on the edited timeline. Rebuild their shared
-        // motion with every cut, trim, speed change, or zoom edit.
-        rebuildCameraLayoutTimeline(rebuildsZoom: false)
-        guard sourceDuration > 0 else {
-            viewportTimeline = .identity
-            return
-        }
-        viewportTimeline = ViewportTimeline.build(
-            cues: zoomCues,
-            capture: pointerCapture,
-            clipTimeline: clipTimeline
-        )
-        // The reframe camera derives from the viewport, so it follows
-        // every rebuild (zoom edits, cuts, speed changes).
-        rebuildPreviewReframe()
+        guard !isApplyingDocument else { return }
+        cachedViewportTimeline = nil
+        viewportRevision &+= 1
+        // Layout cues live on the edited timeline too.
+        updateCameraLayoutTimeline()
+        rebuildMotion()
     }
 
     private func scheduleProjectSave() {
@@ -3500,30 +3526,39 @@ final class RecordingStudioModel {
         return !session.hasSavedProject
     }
 
-    /// Persists the working copy. Cheap, debounced, and never touches the
-    /// committed `edit.json`, so a crash costs nothing and Save still means
-    /// something.
+    /// Persists the working copy in the background. Debounced, and never
+    /// touches the committed `edit.json`, so a crash costs nothing and Save
+    /// still means something.
     private func writeDraftNow() {
-        guard isLoaded, let session else { return }
+        guard isLoaded, let draftWriter else { return }
         let document = currentDocument()
         if document == lastSavedDocument {
             // Edited back to the saved state (undo, or a discard landing):
             // the draft is now noise and would reopen the project dirty.
-            session.removeDraftDocument()
+            draftWriter.submit(.remove(saved: document))
             hasUnsavedChanges = false
         } else {
-            try? session.writeDraftDocument(document)
+            draftWriter.submit(.write(document))
             hasUnsavedChanges = true
         }
-        dropStaleRender(for: document, in: session)
     }
 
-    /// A cached flatten that no longer matches the edits is worse than no
-    /// cache: History previews it and Share would upload it.
-    private func dropStaleRender(for document: RecordingEditDocument, in session: RecordingSession) {
-        guard session.existingFinalURL != nil else { return }
-        guard session.freshFinalURL(matching: document) == nil else { return }
-        session.removeFinalVideos()
+    /// Says so once when autosaving stops working (a full disk, usually),
+    /// not after every edit.
+    private func draftWriteFinished(_ error: Error?) {
+        guard let error else {
+            draftWritesAreFailing = false
+            return
+        }
+        guard !draftWritesAreFailing else { return }
+        draftWritesAreFailing = true
+        // An agent's edit has no window to explain itself in.
+        guard !isAgentSession else { return }
+        FailureAlert.present(
+            message: "Your edits can't be autosaved",
+            error: error,
+            detail: "They are safe while this window stays open. Free up some space, then press ⌘S."
+        )
     }
 
     /// Writes the working copy immediately, bypassing the debounce. Used on
@@ -3531,6 +3566,7 @@ final class RecordingStudioModel {
     func flushDraft() {
         projectSaveTask?.cancel()
         writeDraftNow()
+        draftWriter?.flush()
     }
 
     // MARK: - Agent edits
@@ -3613,10 +3649,8 @@ final class RecordingStudioModel {
         isApplyingDocument = false
 
         try? rebuildScreenPlayerItem(preserving: min(currentTime, duration))
-        rebuildCameraLayoutTimeline()
         rebuildPointerTimeline()
         rebuildViewportTimeline()
-        rebuildPreviewReframe()
         updateActiveTranscriptWord()
         scheduleProjectSave()
     }
@@ -3627,6 +3661,8 @@ final class RecordingStudioModel {
         guard isLoaded, let session else { return false }
         flushPendingEdits()
         projectSaveTask?.cancel()
+        // A draft still on its way to disk must not land after the save.
+        draftWriter?.flush()
         let document = currentDocument()
         do {
             try session.writeEditDocument(document)
@@ -3635,7 +3671,7 @@ final class RecordingStudioModel {
             lastSavedDocument = document
             hasUnsavedChanges = false
             session.updateProjectMetadata { $0.savedAt = Date() }
-            dropStaleRender(for: document, in: session)
+            session.dropStaleFinalVideo(for: document)
             RecordingProjectStore.shared.reload()
             flashSaveConfirmation()
             return true
@@ -3651,6 +3687,7 @@ final class RecordingStudioModel {
     func discardChanges() async {
         guard isLoaded, let session else { return }
         projectSaveTask?.cancel()
+        draftWriter?.flush()
         session.removeDraftDocument()
         guard let document = lastSavedDocument else { return }
         applyDocumentSettings(document)
@@ -3720,7 +3757,6 @@ final class RecordingStudioModel {
         try? rebuildScreenPlayerItem(preserving: currentTime)
         rebuildPointerTimeline()
         rebuildViewportTimeline()
-        rebuildPreviewReframe()
         editUndoManager.removeAllActions()
         undoRevision += 1
     }
@@ -3884,27 +3920,6 @@ final class RecordingStudioModel {
         scheduleProjectSave()
     }
 
-    func updateSubtitleText(id: UUID, text: String) {
-        guard let index = subtitleCues.firstIndex(where: { $0.id == id }),
-              subtitleCues[index].text != text else {
-            return
-        }
-        subtitleCues[index].text = text
-        subtitleTimeline = SubtitleTimeline(cues: subtitleCues)
-        karaokeTimeline = KaraokeTimeline(cues: subtitleCues, words: transcriptWords)
-        scheduleProjectSave()
-    }
-
-    /// Moves the paused playhead to a cue's first surviving frame; a cue
-    /// whose audio was cut out entirely has no home on the edited timeline.
-    func seekToSubtitle(_ cue: RecordingSubtitleCue) {
-        let target = clipTimeline.editorTime(forSourceTime: cue.start)
-            ?? clipTimeline.editorTime(forSourceTime: (cue.start + cue.end) / 2)
-        guard let target else { return }
-        pause()
-        seek(to: target)
-    }
-
     // MARK: - Transcript editing
 
     /// Cues-only projects (transcribed before words were stored) can still
@@ -3919,18 +3934,14 @@ final class RecordingStudioModel {
         return clipTimeline.editorTime(forSourceTime: transcriptWords[index].midpoint) != nil
     }
 
-    func isFillerWord(_ index: Int) -> Bool {
-        guard transcriptWords.indices.contains(index) else { return false }
-        return TranscriptEditPlanner.isFiller(transcriptWords[index])
-    }
-
     /// Fillers that would actually be cut - ones already removed don't count.
     var removableFillerWordCount: Int {
         let words = transcriptWords
         let timeline = clipTimeline
         if let cached = memo.removableFillerWordCount { return cached }
+        let clips = RecordingClipLookup(timeline)
         let count = TranscriptEditPlanner.fillerIndices(in: words)
-            .count { timeline.editorTime(forSourceTime: words[$0].midpoint) != nil }
+            .count { clips.editorTime(forSourceTime: words[$0].midpoint) != nil }
         memo.removableFillerWordCount = count
         return count
     }
@@ -3992,11 +4003,12 @@ final class RecordingStudioModel {
         let duration = sourceDuration
         let dismissed = dismissedSuggestionIDs
         if let cached = memo.transcriptSuggestions { return cached }
+        let clips = RecordingClipLookup(timeline)
         let suggestions = TranscriptEditPlanner.suggestions(in: words, sourceDuration: duration).filter { suggestion in
             guard !dismissed.contains(suggestion.id) else { return false }
             if let range = suggestion.words {
                 // Something it would cut still plays.
-                return range.contains { timeline.editorTime(forSourceTime: words[$0].midpoint) != nil }
+                return range.contains { clips.editorTime(forSourceTime: words[$0].midpoint) != nil }
             }
             return !timeline.slices(overlapping: suggestion.cut.lowerBound, sourceEnd: suggestion.cut.upperBound).isEmpty
         }
@@ -4174,13 +4186,14 @@ final class RecordingStudioModel {
         let words = transcriptWords
         let timeline = clipTimeline
         if let cached = memo.transcriptWordSpans { return cached }
+        let clips = RecordingClipLookup(timeline)
         var spans: [TranscriptWordSpan] = []
         spans.reserveCapacity(words.count)
         for (index, word) in words.enumerated() {
-            guard let start = timeline.editorTime(forSourceTime: word.start)
-                    ?? timeline.editorTime(forSourceTime: word.midpoint),
-                  let end = timeline.editorTime(forSourceTime: word.end)
-                    ?? timeline.editorTime(forSourceTime: word.midpoint),
+            guard let start = clips.editorTime(forSourceTime: word.start)
+                    ?? clips.editorTime(forSourceTime: word.midpoint),
+                  let end = clips.editorTime(forSourceTime: word.end)
+                    ?? clips.editorTime(forSourceTime: word.midpoint),
                   end >= start else { continue }
             spans.append(TranscriptWordSpan(index: index, editorStart: start, editorEnd: end, text: word.displayText))
         }
@@ -4199,6 +4212,8 @@ final class RecordingStudioModel {
                   span.upperBound - span.lowerBound > 0.2 else { return nil }
             return span.lowerBound...span.upperBound
         }
+        // Reordered clips play later footage first.
+        .sorted { $0.lowerBound < $1.lowerBound }
         memo.transcriptPauseSpans = spans
         return spans
     }
@@ -4642,8 +4657,13 @@ final class RecordingStudioModel {
         }
     }
 
-    private func rebuildMotionTimeline() {
-        guard isLoaded else { return }
+    /// Recomputes how the screen and camera move over the whole video.
+    /// Everything else that changes over time (the cut, the zooms, the
+    /// layouts) must be up to date first. While a document is being applied
+    /// this waits for the one rebuild at the end.
+    private func rebuildMotion() {
+        guard isLoaded, !isApplyingDocument else { return }
+        previewReframe = makeReframeTrack()
         cancelMotionTimelineRebuild()
         motionTimeline = makeMotionTimeline(reframe: previewReframe)
     }
@@ -4656,7 +4676,7 @@ final class RecordingStudioModel {
     /// lands the preview draws the plain layout, which already shows the
     /// new value; only zoom and camera movement go unsprung meanwhile.
     private func scheduleMotionTimelineRebuild() {
-        guard isLoaded else { return }
+        guard isLoaded, !isApplyingDocument else { return }
         cancelMotionTimelineRebuild()
         motionTimeline = .none
         let build = motionTimelineBuilder(reframe: previewReframe)
@@ -4710,13 +4730,6 @@ final class RecordingStudioModel {
             )
         }
         return reframeFocusTimeline
-    }
-
-    private func rebuildPreviewReframe() {
-        guard isLoaded else { return }
-        previewReframe = makeReframeTrack()
-        cancelMotionTimelineRebuild()
-        motionTimeline = makeMotionTimeline(reframe: previewReframe)
     }
 
     // MARK: - Preview canvas
@@ -4804,70 +4817,79 @@ final class RecordingStudioModel {
         // so a second encode would just fight it for the media engine.
         guard !exportState.isExporting, !shareState.isBusy, isLoaded else { return }
         pause()
-        let previewURL = sessionURL
-
-        let run = UUID()
-        exportRun = run
 
         // A fresh deliverable (e.g. right after a share) is byte-identical
         // to what this render would produce - same configuration builds
         // both - so exporting becomes a plain copy into the save folder.
-        if let cached = freshDeliverableURL {
-            let suggestedFileName = exportSuggestedFileName
-            exportTask = Task { [weak self] in
-                do {
-                    let savedURL = try await VideoFileActions.saveToDefaultLocation(
-                        from: cached,
-                        suggestedFileName: suggestedFileName
-                    )
-                    RecordingExportNotifier.notifySuccess(fileURL: savedURL)
-                    RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
-                    CaptureShelf.shared.dismissVideo(for: previewURL)
-                    if self?.exportRun == run { self?.exportState = .finished(savedURL) }
-                } catch {
-                    if self?.exportRun == run { self?.exportState = .failed(error.localizedDescription) }
-                }
+        let cached = freshDeliverableURL
+        let configuration = cached == nil ? makeExportConfiguration() : nil
+        let previewURL = sessionURL
+        exportTask = runExport(state: \.exportState, run: \.exportRun, fileName: exportSuggestedFileName) { progress in
+            if let configuration {
+                let rendered = try await RecordingStudioExporter().export(configuration, progress: progress)
+                return RenderedFile(url: rendered, isTemporary: true)
             }
-            return
+            guard let cached else { throw CancellationError() }
+            return RenderedFile(url: cached, isTemporary: false)
+        } onSaved: {
+            CaptureShelf.shared.dismissVideo(for: previewURL)
         }
+    }
 
-        exportState = .exporting(progress: 0)
+    private struct RenderedFile: Sendable {
+        let url: URL
+        /// Made for this export, so deleted once it has been saved.
+        let isTemporary: Bool
+    }
 
-        let configuration = makeExportConfiguration()
-        let suggestedFileName = exportSuggestedFileName
-
+    /// Renders, saves to the export folder and reports, for the video and the
+    /// audio-only export alike. `run` tells this export from a later one, so
+    /// one that was cancelled can't write over its state.
+    private func runExport(
+        state: ReferenceWritableKeyPath<RecordingStudioModel, RecordingStudioExportState>,
+        run: ReferenceWritableKeyPath<RecordingStudioModel, UUID>,
+        fileName: String,
+        render: @escaping (_ progress: @escaping @Sendable (Double) -> Void) async throws -> RenderedFile,
+        onSaved: @escaping () -> Void = {}
+    ) -> Task<Void, Never> {
+        let id = UUID()
+        self[keyPath: run] = id
+        self[keyPath: state] = .exporting(progress: 0)
         let dockProgressID = DockExportProgressCoordinator.shared.start()
 
-        exportTask = Task { [weak self] in
+        func settle(_ result: RecordingStudioExportState, _ model: RecordingStudioModel?) {
+            DockExportProgressCoordinator.shared.finish(dockProgressID)
+            guard let model, model[keyPath: run] == id else { return }
+            model[keyPath: state] = result
+        }
+        let report: @MainActor (Double) -> Void = { [weak self] progress in
+            DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
+            guard let self, self[keyPath: run] == id, self[keyPath: state].isExporting else { return }
+            self[keyPath: state] = .exporting(progress: progress)
+        }
+
+        return Task { [weak self] in
             do {
-                let exporter = RecordingStudioExporter()
-                let temporaryURL = try await exporter.export(configuration) { progress in
-                    Task { @MainActor [weak self] in
-                        DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                        if self?.exportRun == run, self?.exportState.isExporting == true {
-                            self?.exportState = .exporting(progress: progress)
-                        }
-                    }
+                let rendered = try await render { progress in
+                    Task { @MainActor in report(progress) }
+                }
+                defer {
+                    if rendered.isTemporary { try? FileManager.default.removeItem(at: rendered.url) }
                 }
                 let savedURL = try await VideoFileActions.saveToDefaultLocation(
-                    from: temporaryURL,
-                    suggestedFileName: suggestedFileName
+                    from: rendered.url,
+                    suggestedFileName: fileName
                 )
-                try? FileManager.default.removeItem(at: temporaryURL)
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
+                settle(.finished(savedURL), self)
                 RecordingExportNotifier.notifySuccess(fileURL: savedURL)
                 RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
-                CaptureShelf.shared.dismissVideo(for: previewURL)
-                if self?.exportRun == run { self?.exportState = .finished(savedURL) }
+                onSaved()
             } catch is CancellationError {
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
-                if self?.exportRun == run { self?.exportState = .idle }
+                settle(.idle, self)
             } catch RecordingStudioExporter.ExportError.cancelled {
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
-                if self?.exportRun == run { self?.exportState = .idle }
+                settle(.idle, self)
             } catch {
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
-                if self?.exportRun == run { self?.exportState = .failed(error.localizedDescription) }
+                settle(.failed(error.localizedDescription), self)
             }
         }
     }
@@ -4913,10 +4935,6 @@ final class RecordingStudioModel {
         guard !audioExportState.isExporting, isLoaded, hasAudio else { return }
         pause()
 
-        audioExportState = .exporting(progress: 0)
-        let run = UUID()
-        audioExportRun = run
-
         let configuration = RecordingAudioExporter.Configuration(
             screenURL: screenURL,
             clipTimeline: clipTimeline,
@@ -4927,35 +4945,13 @@ final class RecordingStudioModel {
             audioClips: audioExportIncludesClips ? audioClips : [],
             mediaDirectory: audioExportIncludesClips ? mediaDirectoryURL : nil
         )
-        let suggestedFileName = audioExportSuggestedFileName
-        let dockProgressID = DockExportProgressCoordinator.shared.start()
-
-        audioExportTask = Task { [weak self] in
-            do {
-                let temporaryURL = try await RecordingAudioExporter().export(configuration) { progress in
-                    Task { @MainActor [weak self] in
-                        DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                        if self?.audioExportRun == run, self?.audioExportState.isExporting == true {
-                            self?.audioExportState = .exporting(progress: progress)
-                        }
-                    }
-                }
-                let savedURL = try await VideoFileActions.saveToDefaultLocation(
-                    from: temporaryURL,
-                    suggestedFileName: suggestedFileName
-                )
-                try? FileManager.default.removeItem(at: temporaryURL)
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
-                RecordingExportNotifier.notifySuccess(fileURL: savedURL)
-                RecordingExportNotifier.revealIfPreferred(fileURL: savedURL)
-                if self?.audioExportRun == run { self?.audioExportState = .finished(savedURL) }
-            } catch is CancellationError {
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
-                if self?.audioExportRun == run { self?.audioExportState = .idle }
-            } catch {
-                DockExportProgressCoordinator.shared.finish(dockProgressID)
-                if self?.audioExportRun == run { self?.audioExportState = .failed(error.localizedDescription) }
-            }
+        audioExportTask = runExport(
+            state: \.audioExportState,
+            run: \.audioExportRun,
+            fileName: audioExportSuggestedFileName
+        ) { progress in
+            let rendered = try await RecordingAudioExporter().export(configuration, progress: progress)
+            return RenderedFile(url: rendered, isTemporary: true)
         }
     }
 
@@ -4980,36 +4976,38 @@ final class RecordingStudioModel {
 
         replacementAudioError = nil
         let displayName = pickedURL.lastPathComponent
-        var copiedURL: URL?
-        let storedURL: URL
-        if let session {
-            let destination = session.directoryURL
-                .appendingPathComponent(
-                    "\(RecordingSession.replacementAudioBaseName)-\(UUID().uuidString.prefix(8).lowercased())"
-                )
-                .appendingPathExtension(pickedURL.pathExtension.isEmpty ? "m4a" : pickedURL.pathExtension)
-            do {
-                let accessing = pickedURL.startAccessingSecurityScopedResource()
-                defer { if accessing { pickedURL.stopAccessingSecurityScopedResource() } }
-                try FileManager.default.copyItem(at: pickedURL, to: destination)
-            } catch {
-                replacementAudioError = "Could not import that file: \(error.localizedDescription)"
-                return
-            }
-            storedURL = destination
-            copiedURL = destination
-        } else {
-            // Bare movies have no project folder to copy into; they
-            // reference the picked file where it sits.
-            storedURL = pickedURL
-        }
+        let session = session
 
         replacementAudioTask = Task { [weak self] in
+            // Bare movies have no project folder to copy into; they
+            // reference the picked file where it sits.
+            var storedURL = pickedURL
+            var copiedURL: URL?
+            if let session {
+                let id = UUID().uuidString.prefix(8).lowercased()
+                let pathExtension = pickedURL.pathExtension.isEmpty ? "m4a" : pickedURL.pathExtension
+                do {
+                    let fileName = try await Self.copyIntoProject(
+                        pickedURL,
+                        directory: session.directoryURL,
+                        named: "\(RecordingSession.replacementAudioBaseName)-\(id).\(pathExtension)"
+                    )
+                    storedURL = session.directoryURL.appendingPathComponent(fileName)
+                    copiedURL = storedURL
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.replacementAudioError = "Could not import that file: \(error.localizedDescription)"
+                    return
+                }
+            }
             let resolved = await RecordingReplacementAudio.load(
                 url: storedURL,
                 displayName: displayName
             )
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else {
+                if let copiedURL { try? FileManager.default.removeItem(at: copiedURL) }
+                return
+            }
             guard let resolved else {
                 // Never adopted, so nothing can refer to the copy.
                 if let copiedURL { try? FileManager.default.removeItem(at: copiedURL) }
@@ -5166,8 +5164,7 @@ final class RecordingStudioModel {
         pause()
         // Flush the draft first so the deliverable-invalidation in the
         // debounced autosave can't race the file this render produces.
-        projectSaveTask?.cancel()
-        writeDraftNow()
+        flushDraft()
 
         // A fresh deliverable (e.g. sharing again without edits) skips
         // the render and goes straight to upload.
@@ -5199,13 +5196,14 @@ final class RecordingStudioModel {
                     let dockProgressID = DockExportProgressCoordinator.shared.start()
                     let temporaryURL: URL
                     do {
-                        temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
-                            Task { @MainActor [weak self] in
-                                DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
-                                if self?.shareRun == run, case .rendering = self?.shareState {
-                                    self?.shareState = .rendering(progress: progress)
-                                }
+                        let report: @MainActor (Double) -> Void = { [weak self] progress in
+                            DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
+                            if let self, self.shareRun == run, case .rendering = self.shareState {
+                                self.shareState = .rendering(progress: progress)
                             }
+                        }
+                        temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
+                            Task { @MainActor in report(progress) }
                         }
                         DockExportProgressCoordinator.shared.finish(dockProgressID)
                     } catch {

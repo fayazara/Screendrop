@@ -113,6 +113,8 @@ final class AnnoEditor {
     private(set) var document = AnnoDocument()
     var selectedIds: Set<AnnoShapeID> = []
     var viewport = AnnoViewport()
+    /// Processed redactions, shared by every canvas layer that draws this document.
+    let redactionPreviews = AnnoRedactionPreviewCache()
 
     var tool: AnnotationTool = .rectangle {
         didSet {
@@ -154,6 +156,18 @@ final class AnnoEditor {
 
     private var undoStack: [AnnoDocument.Snapshot] = []
     private var redoStack: [AnnoDocument.Snapshot] = []
+    /// What the last `markUndo` cleared, for a step that turns out to have changed nothing.
+    private var redoBeforeMark: [AnnoDocument.Snapshot] = []
+
+    /// A continuous control being dragged, whose changes make a single undo step.
+    private struct StyleStream {
+        let control: StyleControl
+        let selection: Set<AnnoShapeID>
+        let documentVersion: Int
+        let time: ContinuousClock.Instant
+    }
+
+    private var styleStream: StyleStream?
 
     /// Called after every change, for the canvas to redraw itself.
     var onChange: (() -> Void)?
@@ -199,6 +213,8 @@ final class AnnoEditor {
         interaction = .idle
         undoStack.removeAll()
         redoStack.removeAll()
+        redoBeforeMark.removeAll()
+        styleStream = nil
         notifyChanged()
     }
 
@@ -209,7 +225,19 @@ final class AnnoEditor {
     func markUndo() {
         undoStack.append(document.snapshot())
         if undoStack.count > 200 { undoStack.removeFirst() }
+        redoBeforeMark = redoStack
         redoStack.removeAll()
+        styleStream = nil
+    }
+
+    /// Takes back the last `markUndo` if nothing changed since: a press that only selected a shape,
+    /// or an arrow too short to keep. Otherwise undo would appear to do nothing, and redo would be
+    /// lost to a click.
+    func discardEmptyUndoStep() {
+        guard let last = undoStack.last, redoStack.isEmpty, last == document.snapshot() else { return }
+        undoStack.removeLast()
+        redoStack = redoBeforeMark
+        redoBeforeMark = []
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -218,6 +246,7 @@ final class AnnoEditor {
     func undo() {
         guard let snapshot = undoStack.popLast() else { return }
         redoStack.append(document.snapshot())
+        styleStream = nil
         document.restore(snapshot)
         selectedIds = selectedIds.filter { document.shape($0) != nil }
         stopEditingText()
@@ -227,6 +256,7 @@ final class AnnoEditor {
     func redo() {
         guard let snapshot = redoStack.popLast() else { return }
         undoStack.append(document.snapshot())
+        styleStream = nil
         document.restore(snapshot)
         selectedIds = selectedIds.filter { document.shape($0) != nil }
         stopEditingText()
@@ -375,12 +405,28 @@ final class AnnoEditor {
         return pageWidth * 900 / edge
     }
 
-    func applyStyleToSelection(_ apply: (inout AnnoShape) -> Void) {
+    /// Controls that send a stream of values while they are dragged.
+    enum StyleControl {
+        case strokeWidth, redactionDensity, fontSize
+    }
+
+    /// Restyles the selection. Values streaming from one `control` collapse into one undo step, so
+    /// a slider drag neither takes fifty undos to reverse nor pushes real history off the stack.
+    func applyStyleToSelection(from control: StyleControl? = nil, _ apply: (inout AnnoShape) -> Void) {
         guard !selectedIds.isEmpty else { return }
-        markUndo()
+        let now = ContinuousClock.now
+        let continuesStream = styleStream.map {
+            $0.control == control && $0.selection == selectedIds
+                && $0.documentVersion == document.version && now - $0.time < .milliseconds(700)
+        } ?? false
+        if !continuesStream { markUndo() }
         for id in selectedIds {
             document.update(id) { apply(&$0) }
         }
+        styleStream = control.map {
+            StyleStream(control: $0, selection: selectedIds, documentVersion: document.version, time: now)
+        }
+        if !continuesStream, control == nil { discardEmptyUndoStep() }
         notifyChanged()
     }
 }

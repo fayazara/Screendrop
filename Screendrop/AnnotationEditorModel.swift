@@ -98,6 +98,15 @@ final class AnnotationEditorModel {
     @ObservationIgnored private var wallpaperCacheLease: BoundedCGImageCache.Lease?
     @ObservationIgnored private var smartRedactionTask: Task<Void, Never>?
     private var smartRedactionGeneration = UUID()
+    @ObservationIgnored private var lastInteractionLocation: CGPoint?
+
+    /// Every model with a screenshot loaded, so quitting can ask about edits
+    /// that aren't saved. macOS doesn't ask a window before the app quits.
+    private static let loadedModels = NSHashTable<AnnotationEditorModel>.weakObjects()
+
+    static var modelsWithUnsavedChanges: [AnnotationEditorModel] {
+        loadedModels.allObjects.filter(\.hasUnsavedChanges)
+    }
 
     init() {
         // The macOS arrow is AppKit's, read on the main actor; fetched now so
@@ -157,6 +166,7 @@ final class AnnotationEditorModel {
             return
         }
 
+        Self.loadedModels.add(self)
         wallpaperCacheLease = AnnotationBackgroundRenderer.beginWallpaperUse()
         removeOwnedCropFiles()
         applyAnnotationPreset()
@@ -200,7 +210,6 @@ final class AnnotationEditorModel {
         cropAspect = .freeform
         cropUndoStack = []
         cropRedoStack = []
-        RedactionImageProcessor.removeAllCachedPreviewImages()
         errorMessage = nil
         smartRedactionMessage = nil
 
@@ -224,6 +233,7 @@ final class AnnotationEditorModel {
     func releaseEditorResources() {
         cancelSmartRedaction()
         wallpaperCacheLease = nil
+        Self.loadedModels.remove(self)
         // A closed SwiftUI scene can outlive its window. Release decoded
         // pixels and edit history now instead of waiting for model deinit.
         savedSnapshot = nil
@@ -238,7 +248,6 @@ final class AnnotationEditorModel {
         cropRedoStack.removeAll()
         engine.replaceDocument(shapes: [])
         removeOwnedCropFiles()
-        RedactionImageProcessor.removeAllCachedPreviewImages()
     }
 
     /// Renders the composite, writes the `.screendrop` sidecar, and repoints
@@ -277,8 +286,10 @@ final class AnnotationEditorModel {
             let annotatedURL = try await AnnotationRenderer.renderToTemporaryFileInBackground(
                 sourceURL: baseURL,
                 shapes: shapes,
+                bindings: bindings,
                 backgroundSettings: backgroundSettings
             )
+            defer { try? FileManager.default.removeItem(at: annotatedURL) }
             let document = AnnotationDocument(
                 shapes: shapes,
                 bindings: bindings,
@@ -375,6 +386,7 @@ final class AnnotationEditorModel {
 
     func beginInteraction(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
         guard !isCropping else { return }
+        lastInteractionLocation = location
         updateViewport(imageFrame: imageFrame)
         updatePageLimits(boundaryFrame: boundaryFrame)
         // Drawing tools only start on the image (or its canvas), which is all
@@ -392,6 +404,7 @@ final class AnnotationEditorModel {
 
     func updateInteraction(to location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
         guard !isCropping else { return }
+        lastInteractionLocation = location
         updateViewport(imageFrame: imageFrame)
         engine.pointerMove(pointer(at: drawingLocation(location, in: boundaryFrame)))
         selectedTool = engine.tool
@@ -399,10 +412,17 @@ final class AnnotationEditorModel {
 
     func endInteraction(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
         guard !isCropping else { return }
+        lastInteractionLocation = nil
         updateViewport(imageFrame: imageFrame)
         engine.pointerUp(pointer(at: drawingLocation(location, in: boundaryFrame)))
         selectedTool = engine.tool
         syncStyleFromSelection()
+    }
+
+    /// Closes an interaction whose release never arrived, where it got to.
+    func endInterruptedInteraction(imageFrame: CGRect, boundaryFrame: CGRect) {
+        guard let lastInteractionLocation else { return }
+        endInteraction(at: lastInteractionLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
     }
 
     /// A shape being drawn stops at the boundary rather than running off
@@ -456,7 +476,7 @@ final class AnnotationEditorModel {
         saveAnnotationPreset()
 
         let pageWidth = engine.pageStrokeWidth(Double(width))
-        engine.applyStyleToSelection { shape in
+        engine.applyStyleToSelection(from: .strokeWidth) { shape in
             switch shape.kind {
             case var .geo(p): p.strokeWidth = pageWidth; shape.kind = .geo(p)
             case var .draw(p): p.strokeWidth = pageWidth; shape.kind = .draw(p)
@@ -471,7 +491,7 @@ final class AnnotationEditorModel {
         engine.currentRedactionDensity = Double(density)
         saveAnnotationPreset()
 
-        engine.applyStyleToSelection { shape in
+        engine.applyStyleToSelection(from: .redactionDensity) { shape in
             if case var .redaction(p) = shape.kind {
                 p.density = Double(density)
                 shape.kind = .redaction(p)
@@ -530,7 +550,7 @@ final class AnnotationEditorModel {
 
     var canRedo: Bool {
         _ = revision
-        return !isCropping && (engine.canRedo || !cropRedoStack.isEmpty)
+        return !isCropping && (engine.canRedo || canRedoCrop)
     }
 
     func undo() {
@@ -548,8 +568,12 @@ final class AnnotationEditorModel {
             engine.redo()
             return
         }
-        redoCrop()
+        if canRedoCrop { redoCrop() }
     }
+
+    /// Undoing a crop starts the shapes' own history afresh, so anything in it
+    /// is newer than the undone crop, and redoing that crop would drop it.
+    private var canRedoCrop: Bool { !cropRedoStack.isEmpty && !engine.canUndo }
 
     // MARK: - Smart redaction
 

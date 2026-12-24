@@ -10,7 +10,25 @@ import SwiftUI
 /// Ported in spirit from the drawing-app's `UI/CanvasView.swift`, minus the parts that belong to
 /// Screendrop's chrome (grid, background, its own camera).
 struct AnnoCanvasLayer: NSViewRepresentable {
+    /// What one layer draws. A blurred scene stacks copies of the shapes under a single crisp
+    /// layer of selection chrome, so handles stay sharp and only one view owns the text caret.
+    enum Role {
+        /// Shapes and selection chrome, and the caret while text is being typed.
+        case everything
+        /// The shapes alone; still the view that hosts the caret.
+        case shapes
+        /// A further copy of the shapes, for a blurred pass.
+        case shapesCopy
+        /// The selection chrome alone.
+        case chrome
+
+        var drawsShapes: Bool { self != .chrome }
+        var drawsChrome: Bool { self == .everything || self == .chrome }
+        var hostsCaret: Bool { self == .everything || self == .shapes }
+    }
+
     let editor: AnnoEditor
+    var role = Role.everything
     let sourceImage: CGImage?
     let imageFrame: CGRect
     let imageSize: CGSize
@@ -20,19 +38,14 @@ struct AnnoCanvasLayer: NSViewRepresentable {
 
     func makeNSView(context: Context) -> AnnoCanvasNSView {
         let view = AnnoCanvasNSView()
-        view.configure(
-            editor: editor,
-            sourceImage: sourceImage,
-            imageFrame: imageFrame,
-            imageSize: imageSize,
-            spotlightClip: spotlightClip
-        )
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: AnnoCanvasNSView, context: Context) {
         view.configure(
             editor: editor,
+            role: role,
             sourceImage: sourceImage,
             imageFrame: imageFrame,
             imageSize: imageSize,
@@ -48,22 +61,48 @@ struct AnnoCanvasLayer: NSViewRepresentable {
 @MainActor
 final class AnnoCanvasNSView: NSView {
     private var editor: AnnoEditor?
+    private var role = AnnoCanvasLayer.Role.everything
     private var sourceImage: CGImage?
     private var imageFrame: CGRect = .zero
     private var imageSize: CGSize = .zero
     private var spotlightClip: CGPath?
 
     private var textOverlay: AnnoTextEditorOverlay?
-    private let redactionCache = AnnoRedactionPreviewCache()
+
+    /// Everything the last draw depended on. SwiftUI updates this view for any change around it,
+    /// a pointer moving over the canvas included, and most of those have nothing to redraw.
+    private struct DrawnState: Equatable {
+        var role: AnnoCanvasLayer.Role
+        var source: ObjectIdentifier?
+        var imageFrame: CGRect
+        var imageSize: CGSize
+        var spotlightClip: CGPath?
+        var documentVersion: Int
+        var tool: AnnotationTool
+        var selectedIds: Set<AnnoShapeID>
+        var editingTextId: AnnoShapeID?
+        var hintedBindingId: AnnoShapeID?
+        var brush: CGRect?
+    }
+
+    private var configuredState: DrawnState?
 
     func releaseResources() {
         textOverlay?.removeFromSuperview()
         textOverlay = nil
+        if role.hostsCaret {
+            editor?.redactionPreviews.releaseResources()
+            AnnoShapeDrawing.clearCaches()
+        }
         editor = nil
         sourceImage = nil
         spotlightClip = nil
-        redactionCache.releaseResources()
-        AnnoShapeDrawing.clearCaches()
+        configuredState = nil
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 
     /// Page space is y-down, like the image and like the engine.
@@ -78,19 +117,22 @@ final class AnnoCanvasNSView: NSView {
 
     func configure(
         editor: AnnoEditor,
+        role: AnnoCanvasLayer.Role,
         sourceImage: CGImage?,
         imageFrame: CGRect,
         imageSize: CGSize,
         spotlightClip: CGPath?
     ) {
-        if self.editor !== editor {
-            self.editor = editor
+        let isNewHost = role.hostsCaret && (self.editor !== editor || !self.role.hostsCaret)
+        self.editor = editor
+        self.role = role
+        if isNewHost {
             editor.onEditingTextChanged = { [weak self] id in
                 self?.updateTextOverlay(for: id)
             }
         }
         self.sourceImage = sourceImage
-        redactionCache.configure(source: sourceImage, imageFrame: imageFrame)
+        editor.redactionPreviews.configure(source: sourceImage, imageFrame: imageFrame)
         self.spotlightClip = spotlightClip
         self.imageFrame = imageFrame
         self.imageSize = imageSize
@@ -100,11 +142,30 @@ final class AnnoCanvasNSView: NSView {
 
         // Attach or tear down the caret to match the engine, and keep it lined up with its shape
         // as the document, the camera or the layout move underneath it.
-        if textOverlay?.window != nil || editor.editingTextId != nil {
-            updateTextOverlay(for: editor.editingTextId)
+        if role.hostsCaret {
+            if textOverlay?.window != nil || editor.editingTextId != nil {
+                updateTextOverlay(for: editor.editingTextId)
+            }
+            textOverlay?.sync()
         }
-        textOverlay?.sync()
-        needsDisplay = true
+
+        let state = DrawnState(
+            role: role,
+            source: sourceImage.map(ObjectIdentifier.init),
+            imageFrame: imageFrame,
+            imageSize: imageSize,
+            spotlightClip: spotlightClip,
+            documentVersion: editor.document.version,
+            tool: editor.tool,
+            selectedIds: editor.selectedIds,
+            editingTextId: editor.editingTextId,
+            hintedBindingId: editor.hintedBindingId,
+            brush: editor.brush?.cgRect
+        )
+        if state != configuredState {
+            configuredState = state
+            needsDisplay = true
+        }
     }
 
     /// Attach, detach or retarget the editing overlay to follow `editingTextId`.
@@ -133,7 +194,8 @@ final class AnnoCanvasNSView: NSView {
 
         // Every colour below is dynamic; resolving them needs the view's appearance to be current.
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            render(editor: editor, in: context)
+            if role.drawsShapes { drawShapes(editor: editor, in: context) }
+            if role.drawsChrome { drawOverlays(editor: editor, in: context) }
         }
     }
 
@@ -143,10 +205,11 @@ final class AnnoCanvasNSView: NSView {
             .scaledBy(x: scale, y: scale)
     }
 
-    private func render(editor: AnnoEditor, in context: CGContext) {
+    private func drawShapes(editor: AnnoEditor, in context: CGContext) {
         let target = AnnoShapeDrawing.Target(
             transform: pageToView,
             pageSize: imageSize,
+            samplesPerPageUnit: sourceImage.map { CGFloat($0.width) / imageSize.width } ?? 1,
             sample: { [sourceImage] rect in
                 // The rect arrives in view coordinates; both spaces are y-down, so this is a
                 // straight scale into the screenshot's own pixels.
@@ -164,17 +227,16 @@ final class AnnoCanvasNSView: NSView {
                 guard crop.width >= 1, crop.height >= 1 else { return nil }
                 return sourceImage.cropping(to: crop)
             },
+            samplableRect: imageFrame,
             spotlightClip: spotlightClip,
             isFlippedContext: true,
-            redactionPreviewCache: redactionCache
+            redactionPreviewCache: editor.redactionPreviews
         )
 
         // The shape being typed into is drawn by its text overlay instead, so the two don't double
         // up while the caret is live.
         let skipped: Set<AnnoShapeID> = editor.editingTextId.map { [$0] } ?? []
         AnnoShapeDrawing.draw(editor.document, in: context, target: target, skipping: skipped)
-
-        drawOverlays(editor: editor, in: context)
     }
 
     // MARK: - Overlays

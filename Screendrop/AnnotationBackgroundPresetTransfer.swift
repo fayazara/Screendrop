@@ -7,7 +7,7 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension UTType {
+nonisolated extension UTType {
     static let screendropPreset = UTType(
         exportedAs: "com.fayazahmed.screendrop.preset",
         conformingTo: .json
@@ -17,7 +17,7 @@ extension UTType {
 /// A portable, versioned preset document. This deliberately does not reuse
 /// `StoredBackground`: that persistence model contains local wallpaper paths,
 /// while a shared preset must not be able to represent a path or image asset.
-struct AnnotationBackgroundPresetTransferFile: Codable {
+nonisolated struct AnnotationBackgroundPresetTransferFile: Codable {
     static let currentVersion = 1
     static let formatIdentifier = "screendrop-screenshot-presets"
     static let filenameExtension = "screendroppreset"
@@ -115,7 +115,7 @@ struct AnnotationBackgroundPresetTransferFile: Codable {
     }
 }
 
-struct PortableBackgroundSettings: Codable {
+nonisolated struct PortableBackgroundSettings: Codable {
     var style: PortableBackgroundStyle
     var padding: Double
     var cornerRadius: Double
@@ -268,7 +268,7 @@ struct PortableBackgroundSettings: Codable {
     }
 }
 
-enum PortableBackgroundStyle: Codable {
+nonisolated enum PortableBackgroundStyle: Codable {
     case none
     case solid(StoredColor)
     case gradient(StoredGradient)
@@ -312,7 +312,7 @@ enum PortableBackgroundStyle: Codable {
     }
 }
 
-enum AnnotationBackgroundPresetTransferError: LocalizedError {
+nonisolated enum AnnotationBackgroundPresetTransferError: LocalizedError {
     case presetNotFound
     case invalidJSON
     case invalidFormat

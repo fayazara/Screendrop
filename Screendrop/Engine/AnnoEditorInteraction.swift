@@ -228,6 +228,10 @@ extension AnnoEditor {
     // MARK: - Up
 
     func pointerUp(_ pointer: PointerInfo) {
+        let mayHaveMarkedUndo = switch interaction {
+        case .idle, .brushing: false
+        default: true
+        }
         switch interaction {
         case let .drawing(id, _):
             document.update(id) { shape in
@@ -281,6 +285,7 @@ extension AnnoEditor {
         setInteraction(.idle)
         setBrush(nil)
         setHintedBinding(nil)
+        if mayHaveMarkedUndo { discardEmptyUndoStep() }
         notifyChanged()
     }
 
@@ -704,6 +709,7 @@ extension AnnoEditor {
            props.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             document.delete([id])
             selectedIds.remove(id)
+            discardEmptyUndoStep()
         }
         onEditingTextChanged?(nil)
         // Fall back to select once the text is committed, the same as finishing a geo or an arrow.

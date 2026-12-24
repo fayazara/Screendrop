@@ -667,10 +667,10 @@ nonisolated enum RecordingTextOverlayRenderer {
         }
 
         // Text without a box gets a soft shadow so it reads over any frame.
-        // Shadows are measured in device units, so the blur is converted
+        // Shadows are measured in base units, so the blur is converted
         // to keep the same look at the preview's size and the export's.
         let shadowBlur = castsShadow && !overlay.hasBackground
-            ? deviceLength(metrics.fontSize * 0.15, in: context)
+            ? context.shadowBlur(metrics.fontSize * 0.15)
             : 0
         let color = overlay.color.cgColor
 
@@ -702,8 +702,8 @@ nonisolated enum RecordingTextOverlayRenderer {
                 // drawn far off to the side and only its shadow, blurred,
                 // is cast back into place.
                 let away: CGFloat = 100_000
-                let offset = deviceVector(CGSize(width: away, height: 0), in: context)
-                context.setShadow(offset: offset, blur: deviceLength(unitPose.blur, in: context), color: color)
+                let offset = context.shadowOffset(CGSize(width: away, height: 0))
+                context.setShadow(offset: offset, blur: context.shadowBlur(unitPose.blur), color: color)
                 context.textPosition = CGPoint(x: unit.x - away, y: baseline)
             } else {
                 if shadowBlur > 0 {
@@ -714,14 +714,5 @@ nonisolated enum RecordingTextOverlayRenderer {
             CTLineDraw(ctLine, context)
             context.restoreGState()
         }
-    }
-
-    private static func deviceLength(_ length: CGFloat, in context: CGContext) -> CGFloat {
-        let size = context.convertToDeviceSpace(CGSize(width: length, height: 0))
-        return hypot(size.width, size.height)
-    }
-
-    private static func deviceVector(_ size: CGSize, in context: CGContext) -> CGSize {
-        context.convertToDeviceSpace(size)
     }
 }

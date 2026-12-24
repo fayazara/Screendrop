@@ -8,7 +8,7 @@ import Observation
 
 /// A named, reusable snapshot of the Studio's background, layout (padding,
 /// corner radius, border, shadow), cursor size, and camera bubble settings.
-struct RecordingStudioStylePreset: Identifiable, Codable, Equatable {
+nonisolated struct RecordingStudioStylePreset: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
     var style: StoredRecordingStudioStyle
@@ -41,7 +41,7 @@ struct RecordingStudioStylePreset: Identifiable, Codable, Equatable {
     }
 }
 
-extension RecordingStudioStyle {
+nonisolated extension RecordingStudioStyle {
     var hasMissingCustomWallpaper: Bool {
         guard case .customWallpaper(let wallpaper) = background else { return false }
         return !FileManager.default.fileExists(atPath: wallpaper.url.path)

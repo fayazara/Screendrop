@@ -3,9 +3,12 @@ import Foundation
 /// The shape store: shapes in z-order (back to front), arrow bindings, and the derived geometry
 /// every other system reads. This plays the role of old-apps's `Editor` for the parts the ported
 /// engines need - `getShape`, `getShapeGeometry`, `getShapePageTransform`, `getShapePageBounds`.
-final class AnnoDocument {
+nonisolated final class AnnoDocument {
     private(set) var shapes: [AnnoShape] = []
     private(set) var bindings: [ArrowBinding] = []
+
+    /// Changes with every edit, so a view can tell whether it has anything to redraw.
+    private(set) var version = 0
 
     private var indexById: [AnnoShapeID: Int] = [:]
     private var geometryCache: [AnnoShapeID: Geometry2d] = [:]
@@ -103,6 +106,7 @@ final class AnnoDocument {
     /// arrows attached to it - but nothing else. Clearing every cache on every edit meant dragging
     /// one shape recomputed the geometry of all the others.
     private func invalidate(_ ids: Set<AnnoShapeID>) {
+        version &+= 1
         var stale = ids
         for binding in bindings where ids.contains(binding.toId) {
             stale.insert(binding.arrowId)
@@ -116,6 +120,7 @@ final class AnnoDocument {
 
     /// For edits that can touch anything: undo, restoring a snapshot, loading a scratchpad.
     private func invalidateAll() {
+        version &+= 1
         geometryCache.removeAll(keepingCapacity: true)
         arrowInfoCache.removeAll(keepingCapacity: true)
         renderCache.removeAll(keepingCapacity: true)
@@ -167,7 +172,7 @@ final class AnnoDocument {
 
     // MARK: - Snapshots (undo/redo)
 
-    struct Snapshot: Codable {
+    struct Snapshot: Codable, Equatable {
         var shapes: [AnnoShape]
         var bindings: [ArrowBinding]
     }
@@ -185,7 +190,7 @@ final class AnnoDocument {
 }
 
 /// Builds the local-space geometry for a shape, mirroring each shape util's `getGeometry`.
-enum AnnoShapeGeometry {
+nonisolated enum AnnoShapeGeometry {
     static func build(_ shape: AnnoShape, in document: AnnoDocument) -> Geometry2d {
         switch shape.kind {
         case let .draw(props):

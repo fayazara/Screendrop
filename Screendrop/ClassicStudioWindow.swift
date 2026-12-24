@@ -429,6 +429,9 @@ struct ClassicStudioZoomTargetOverlay: View {
     let canvasSize: CGSize
 
     @State private var dragStartPoint: CGPoint?
+    /// Falls back by itself when the system cancels the drag, which then
+    /// closes the edit.
+    @GestureState private var isPressed = false
     @State private var isHovering = false
 
     private var isMovable: Bool {
@@ -495,12 +498,17 @@ struct ClassicStudioZoomTargetOverlay: View {
                 .offset(x: rect.minX, y: rect.minY)
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+        .onChange(of: isPressed) { _, pressed in
+            if !pressed { finish() }
+        }
+        .onDisappear(perform: finish)
     }
 
     private func moveGesture(contentSize: CGSize) -> some Gesture {
         // Global coordinates: the target moves under the pointer, so local
         // translations would chase their own updates.
         DragGesture(coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
                 if dragStartPoint == nil {
                     dragStartPoint = cue.pinnedPoint
@@ -516,9 +524,12 @@ struct ClassicStudioZoomTargetOverlay: View {
                 )
                 model.updateZoomCue(updated)
             }
-            .onEnded { _ in
-                dragStartPoint = nil
-                model.endZoomCueEdit(actionName: "Aim Zoom")
-            }
+            .onEnded { _ in finish() }
+    }
+
+    private func finish() {
+        guard dragStartPoint != nil else { return }
+        dragStartPoint = nil
+        model.endZoomCueEdit(actionName: "Aim Zoom")
     }
 }

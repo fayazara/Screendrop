@@ -11,7 +11,7 @@ import Foundation
 /// Screendrop's non-vector tools ride the same list: a redaction, a spotlight hole and a numbered
 /// callout are `Content` cases rather than paths, so one draw loop covers every tool and they all
 /// inherit the same transform, z-order and caching.
-struct RenderElement {
+nonisolated struct RenderElement {
     enum Content {
         /// A vector path: filled, stroked, or both.
         case path(CGPath)
@@ -47,7 +47,7 @@ struct RenderElement {
 }
 
 /// Turns shapes into render elements, in the shape's own local space.
-enum AnnoShapeRenderer {
+nonisolated enum AnnoShapeRenderer {
     static func elements(for shape: AnnoShape, in document: AnnoDocument) -> [RenderElement] {
         switch shape.kind {
         case let .geo(props):

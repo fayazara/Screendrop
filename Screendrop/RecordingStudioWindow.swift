@@ -1004,6 +1004,7 @@ struct VideoCropOverlay: View {
     /// The uncropped screen-video card inside the surrounding canvas.
     let videoFrame: CGRect
     @State private var keyMonitor: Any?
+    @GestureState private var isPressed = false
 
     var body: some View {
         CropOverlay(
@@ -1022,11 +1023,19 @@ struct VideoCropOverlay: View {
             }
         }
         .onWindowChange(installKeyMonitor)
-        .onDisappear(perform: removeKeyMonitor)
+        // A drag the system cancels never ends; letting go is what does.
+        .onChange(of: isPressed) { _, pressed in
+            if !pressed { model.endVideoCropDrag() }
+        }
+        .onDisappear {
+            model.endVideoCropDrag()
+            removeKeyMonitor()
+        }
     }
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.coordinateSpaceName))
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
                 if !model.isVideoCropDragging {
                     model.beginVideoCropDrag(at: value.startLocation, in: videoFrame)
@@ -1204,8 +1213,9 @@ private struct StudioKeystrokeCaptionView: View {
         let metrics = KeystrokeCaptionMetrics(cardHeight: cardSize.height)
         let (modifiers, key) = KeystrokeCaptionMetrics.text(for: caption)
 
-        (Text(modifiers).foregroundStyle(.white.opacity(KeystrokeCaptionMetrics.modifierAlpha))
-            + Text(key).foregroundStyle(.white))
+        let dimmed = Text(modifiers).foregroundStyle(.white.opacity(KeystrokeCaptionMetrics.modifierAlpha))
+        let bright = Text(key).foregroundStyle(.white)
+        Text("\(dimmed)\(bright)")
             .font(.system(size: metrics.fontSize, weight: .semibold, design: .rounded))
             .lineLimit(1)
             .padding(.horizontal, metrics.paddingHorizontal)
@@ -1359,7 +1369,7 @@ private struct StudioSubtitleBarView: View {
             }
             let piece = Text(verbatim: index > 0 ? " \(word)" : word)
                 .foregroundStyle(color)
-            combined = combined + piece
+            combined = Text("\(combined)\(piece)")
         }
         return combined
     }
@@ -1415,7 +1425,8 @@ private struct StudioCameraBubble: View {
 
     private static let hoverRingPadding: CGFloat = 3
 
-    @State private var dragOffset: CGSize?
+    /// Falls back by itself when the system cancels the drag.
+    @GestureState private var dragOffset: CGSize?
     @State private var isHovering = false
     @State private var isCutoutReady = false
 
@@ -1542,12 +1553,9 @@ private struct StudioCameraBubble: View {
         // Global coordinates: the camera moves under the pointer, so local
         // translations would chase their own updates.
         DragGesture(coordinateSpace: .global)
-            .onChanged { value in
-                dragOffset = value.translation
-            }
+            .updating($dragOffset) { value, offset, _ in offset = value.translation }
             .onEnded { value in
                 let dropped = layout.bubbleRect.offsetBy(dx: value.translation.width, dy: value.translation.height)
-                dragOffset = nil
                 onDrop(dropped, corner(for: dropped))
             }
     }
@@ -1593,14 +1601,40 @@ struct StudioBackgroundView: View {
                 endPoint: gradient.endPoint
             )
         case .customWallpaper(let wallpaper):
-            if let image = NSImage(contentsOf: wallpaper.url) {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                Color(white: 0.04)
-            }
+            StudioWallpaperView(url: wallpaper.url)
         }
+    }
+}
+
+/// A wallpaper at the size a Retina canvas needs, decoded off the main
+/// actor. The last one stays until the next is ready, so changing it never
+/// shows a blank canvas.
+private struct StudioWallpaperView: View {
+    let url: URL
+
+    @State private var image: CGImage?
+    @State private var lease = AnnotationWallpaperPreviewCache.beginUse()
+
+    private static let maximumPixelSize: CGFloat = 2880
+
+    var body: some View {
+        // The color sizes the view; the picture only covers it.
+        Color(white: 0.04)
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                }
+            }
+            .clipped()
+            .task(id: url) {
+                let loaded = await AnnotationWallpaperPreviewCache.shared.image(
+                    for: url, maxPixelSize: Self.maximumPixelSize
+                )
+                guard !Task.isCancelled else { return }
+                image = loaded
+            }
     }
 }
 

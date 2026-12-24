@@ -7,13 +7,14 @@
 
 import SwiftUI
 import CoreGraphics
-import ImageIO
+import os
 
 /// Manages all screenshot capture operations at native Retina resolution.
 @Observable
 final class ScreenshotManager {
     
     static let shared = ScreenshotManager()
+    private static let logger = Logger(subsystem: "com.fayazahmed.Screendrop", category: "Capture")
     
     private init() {}
     
@@ -32,7 +33,9 @@ final class ScreenshotManager {
 
         // On notched Macs, a fullscreen capture with the menu bar hidden leaves a
         // solid black strip across the top. Trim it (no-op when it isn't black).
-        trimEmptyMenuBarIfNeeded(at: url, displayID: displayID)
+        if let displayID, let fraction = NotchBarTrimmer.menuBarFraction(displayID: displayID) {
+            await NotchBarTrimmer.trimEmptyMenuBar(at: url, fraction: fraction)
+        }
         return url
     }
 
@@ -104,90 +107,30 @@ final class ScreenshotManager {
     
     // MARK: - screencapture CLI runner
     
-    /// Runs `/usr/sbin/screencapture` silently off the main thread and returns the file URL on success.
+    /// Runs `/usr/sbin/screencapture` silently and returns the file URL on success.
     private func runScreencapture(args: [String]) async -> URL? {
-        let filePath = generateTempPath(extension: "png")
-        
+        // Never two captures under one name: a hotkey pressed twice in a
+        // second would otherwise have both write the same file.
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Screendrop_\(UUID().uuidString).png")
+
         return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                process.arguments = args + ["-x", "-t", "png", filePath]
-                
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    
-                    if process.terminationStatus == 0,
-                       FileManager.default.fileExists(atPath: filePath) {
-                        continuation.resume(returning: URL(fileURLWithPath: filePath))
-                    } else {
-                        // User cancelled the selection
-                        continuation.resume(returning: nil)
-                    }
-                } catch {
-                    print("screencapture failed: \(error)")
-                    continuation.resume(returning: nil)
-                }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = args + ["-x", "-t", "png", url.path]
+            process.terminationHandler = { process in
+                // Cancelling the selection exits without writing a file.
+                let isCaptured = process.terminationStatus == 0
+                    && FileManager.default.fileExists(atPath: url.path)
+                continuation.resume(returning: isCaptured ? url : nil)
+            }
+            do {
+                try process.run()
+            } catch {
+                Self.logger.error("screencapture failed to start: \(error)")
+                process.terminationHandler = nil
+                continuation.resume(returning: nil)
             }
         }
-    }
-    
-    // MARK: - Notch trimming
-
-    /// Loads the PNG at `url`, trims the empty black menu-bar strip left on
-    /// notched displays, and rewrites the file in place when a trim happened.
-    /// Preserves the original image properties (e.g. DPI) written by
-    /// `screencapture`. A no-op when there's nothing to trim or the feature is
-    /// disabled.
-    private func trimEmptyMenuBarIfNeeded(at url: URL, displayID: CGDirectDisplayID?) {
-        guard let displayID,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            return
-        }
-
-        let trimmed = NotchBarTrimmer.trimmingEmptyMenuBar(image, displayID: displayID)
-        // Same reference back means nothing was trimmed - leave the file as-is.
-        guard trimmed !== image else { return }
-
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
-        guard let destination = CGImageDestinationCreateWithURL(
-            url as CFURL,
-            "public.png" as CFString,
-            1,
-            nil
-        ) else {
-            return
-        }
-
-        CGImageDestinationAddImage(destination, trimmed, properties)
-        CGImageDestinationFinalize(destination)
-    }
-
-    // MARK: - Helpers
-    
-    /// Generates a unique temp file path for screenshots.
-    private func generateTempPath(extension ext: String) -> String {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let initialURL = directory.appendingPathComponent(ScreenshotFileNaming.fileName(extension: ext))
-        guard FileManager.default.fileExists(atPath: initialURL.path) else {
-            return initialURL.path
-        }
-
-        let baseName = initialURL.deletingPathExtension().lastPathComponent
-        for index in 1...10_000 {
-            let candidateURL = directory
-                .appendingPathComponent("\(baseName)-\(index)")
-                .appendingPathExtension(ext)
-            if !FileManager.default.fileExists(atPath: candidateURL.path) {
-                return candidateURL.path
-            }
-        }
-
-        return directory
-            .appendingPathComponent("Screendrop_\(UUID().uuidString)")
-            .appendingPathExtension(ext)
-            .path
     }
 }

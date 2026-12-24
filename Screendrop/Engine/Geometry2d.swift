@@ -6,7 +6,7 @@ import Foundation
 /// Subclasses supply `computeVertices()`; everything else (nearest point, hit testing,
 /// intersections, bounds, length, area) falls out of the vertex polyline. Subclasses override
 /// the pieces they can do analytically.
-class Geometry2d {
+nonisolated class Geometry2d {
     var isFilled: Bool
     var isClosed: Bool
 

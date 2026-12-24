@@ -14,19 +14,25 @@ import Foundation
 ///  1. Redactions, which transform screenshot pixels and so must sit under everything.
 ///  2. The spotlight: one dimming layer over the image with a hole punched per highlight shape.
 ///  3. Every other shape, in z-order.
-enum AnnoShapeDrawing {
+nonisolated enum AnnoShapeDrawing {
     /// Everything a draw needs to know about where the page sits and what it is drawn over.
     struct Target {
         /// Page space -> context space.
         var transform: CGAffineTransform
         /// The image's extent in page units.
         var pageSize: CGSize
+        /// Pixels in a sample per page unit. A redaction's strength is set in the screenshot's own
+        /// pixels, so a downscaled preview has to blur by proportionally less to look the same.
+        var samplesPerPageUnit: CGFloat = 1
         /// The pixels currently under a context-space rect, for redactions to process.
         ///
         /// A closure rather than an image because the two callers sample different things: the
         /// canvas hands back a crop of the screenshot, while the exporter snapshots the composed
         /// context so a blur picks up the background behind a transparent screenshot too.
         var sample: ((CGRect) -> CGImage?)?
+        /// Where there is anything to sample, in context space. A redaction can hang over the edge
+        /// of it; only the part inside is processed, and is laid back exactly where it came from.
+        var samplableRect: CGRect = .infinite
         /// Clip applied to the spotlight layer, so it follows a rounded screenshot frame.
         var spotlightClip: CGPath?
         /// True for the canvas, whose `NSView` is flipped, false for the export bitmap. Core
@@ -38,7 +44,7 @@ enum AnnoShapeDrawing {
         var pageRect: CGRect { CGRect(origin: .zero, size: pageSize) }
     }
 
-    nonisolated(unsafe) private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     nonisolated static func clearCaches() { ciContext.clearCaches() }
 
@@ -222,15 +228,15 @@ enum AnnoShapeDrawing {
         // it actually covers rather than smearing along the screen axes.
         let localRect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
         let full = shape.pageTransform.cgAffineTransform.concatenating(target.transform)
-        let contextBounds = localRect.applying(full).integral
+        let contextBounds = localRect.applying(full).integral.intersection(target.samplableRect)
         guard contextBounds.width >= 1, contextBounds.height >= 1 else { return }
 
-        let render = {
-            guard let sampled = sample(contextBounds) else { return nil as CGImage? }
+        let render = { () -> CGImage? in
+            guard let sampled = sample(contextBounds) else { return nil }
             return autoreleasepool {
                 switch props.kind {
-                case .blur: blurred(sampled, density: props.density)
-                case .pixelate: pixelated(sampled, density: props.density)
+                case .blur: blurred(sampled, density: props.density, scale: target.samplesPerPageUnit)
+                case .pixelate: pixelated(sampled, density: props.density, scale: target.samplesPerPageUnit)
                 }
             }
         }
@@ -257,17 +263,17 @@ enum AnnoShapeDrawing {
         context.restoreGState()
     }
 
-    private static func blurred(_ image: CGImage, density: Double) -> CGImage? {
+    private static func blurred(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
         let input = CIImage(cgImage: image)
         let filter = CIFilter.gaussianBlur()
         filter.inputImage = input.clampedToExtent()
-        filter.radius = Float(RedactionImageProcessor.blurRadius(for: CGFloat(density)))
+        filter.radius = Float(RedactionStrength.blurRadius(for: CGFloat(density)) * scale)
         guard let output = filter.outputImage else { return nil }
         return ciContext.createCGImage(output, from: input.extent)
     }
 
-    private static func pixelated(_ image: CGImage, density: Double) -> CGImage? {
-        let block = RedactionImageProcessor.pixelBlockSize(for: CGFloat(density))
+    private static func pixelated(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
+        let block = Swift.max(1, RedactionStrength.pixelBlockSize(for: CGFloat(density)) * scale)
         let lowWidth = Swift.max(1, Int(CGFloat(image.width) / block))
         let lowHeight = Swift.max(1, Int(CGFloat(image.height) / block))
         guard let low = CGContext(

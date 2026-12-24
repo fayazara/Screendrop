@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Only the selection chrome and the hatch ground are used here: annotation colours come from
 /// Screendrop's own `AnnotationSwatch` palette.
-enum AnnoTheme {
+nonisolated enum AnnoTheme {
     /// A colour that picks its value from the appearance it's resolved against.
     static func dynamic(light: String, dark: String) -> NSColor {
         let lightColor = NSColor(annoHex: light)
@@ -31,7 +31,7 @@ enum AnnoTheme {
     static let handleFill = dynamic(light: "#ffffff", dark: "#2a2a2c")
 }
 
-extension NSColor {
+nonisolated extension NSColor {
     convenience init(annoHex hex: String) {
         var hexString = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         if hexString.count == 3 {
@@ -50,6 +50,6 @@ extension NSColor {
 
 /// How much the spotlight tool dims everything outside its holes. Lived in the old highlight
 /// overlay view, which the engine's spotlight pass replaced.
-enum AnnotationHighlightMetrics {
+nonisolated enum AnnotationHighlightMetrics {
     static let overlayOpacity: CGFloat = 0.55
 }
