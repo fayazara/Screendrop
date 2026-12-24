@@ -282,6 +282,21 @@ final class AnnoEditor {
         notifyChanged()
     }
 
+    /// Adds a pasted image on top of every shape and selects it, ready to move or resize.
+    func insertImage(_ props: ImageProps, centeredAt center: Vec) {
+        stopEditingText()
+        markUndo()
+        let shape = AnnoShape(
+            x: center.x - props.w / 2,
+            y: center.y - props.h / 2,
+            kind: .image(props)
+        )
+        document.add(shape)
+        tool = .select
+        selectedIds = [shape.id]
+        notifyChanged()
+    }
+
     func deleteSelected() {
         guard !selectedIds.isEmpty else { return }
         markUndo()
@@ -291,18 +306,26 @@ final class AnnoEditor {
         notifyChanged()
     }
 
+    /// Pasted images move freely: the content grows to take them in rather than stopping them at
+    /// the boundary.
+    var selectionContainsImage: Bool {
+        selectedShapes.contains { $0.isImage }
+    }
+
+    /// Images can extend the canvas, but dragging a group must not strand its other members.
+    var constrainedSelectionBounds: Box? {
+        let boxes = selectedShapes.filter { !$0.isImage }.compactMap { document.pageBounds($0.id) }
+        return boxes.isEmpty ? nil : Box.common(boxes)
+    }
+
     func nudgeSelected(dx: Double, dy: Double) {
         guard !selectedIds.isEmpty else { return }
         var dx = dx
         var dy = dy
         // Arrow keys stop at the boundary too.
-        if let limits = pageLimits {
-            let boxes = selectedIds.compactMap { document.pageBounds($0) }
-            if !boxes.isEmpty {
-                let box = Box.common(boxes)
-                dx = Swift.max(limits.minX - box.minX, Swift.min(dx, limits.maxX - box.maxX))
-                dy = Swift.max(limits.minY - box.minY, Swift.min(dy, limits.maxY - box.maxY))
-            }
+        if let limits = pageLimits, let box = constrainedSelectionBounds {
+            dx = Swift.max(limits.minX - box.minX, Swift.min(dx, limits.maxX - box.maxX))
+            dy = Swift.max(limits.minY - box.minY, Swift.min(dy, limits.maxY - box.maxY))
         }
         guard dx != 0 || dy != 0 else { return }
         markUndo()

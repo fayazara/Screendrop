@@ -68,19 +68,20 @@ struct AnnotationCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let backgroundLayout = AnnotationBackgroundLayout.make(
-                contentSize: model.imageSize,
-                settings: model.backgroundSettings
-            )
+            // The layout frames the content (the screenshot plus any pasted image reaching past
+            // it); the screenshot keeps its own frame inside that.
+            let backgroundLayout = model.backgroundLayout
             let viewport = configuredViewport(in: proxy.size)
             let canvasFrame = viewport.frame
             let displayLayout = backgroundLayout.scaled(to: canvasFrame)
-            let imageFrame = displayLayout.imageFrame
-            let boundaryFrame = model.backgroundSettings.usesCanvasLayout ? displayLayout.canvasFrame : imageFrame
+            let contentFrame = displayLayout.imageFrame
+            let imageFrame = model.screenshotFrame(inContentFrame: contentFrame)
+            let boundaryFrame = model.backgroundSettings.usesCanvasLayout ? displayLayout.canvasFrame : contentFrame
             let allowedBounds = model.annotationBounds(for: imageFrame, boundaryFrame: boundaryFrame)
+            let borderInset = contentFrame.minX - displayLayout.cardFrame.minX
             let screenshotGeometry = AnnotationScreenshotFrameGeometry(
                 imageRect: imageFrame,
-                cardRect: displayLayout.cardFrame,
+                cardRect: imageFrame.insetBy(dx: -borderInset, dy: -borderInset),
                 settings: model.backgroundSettings
             )
             let clipCorners = swiftUICornerRadii(screenshotGeometry.imageCornerRadii)
@@ -116,6 +117,7 @@ struct AnnotationCanvas: View {
                 : image
             let sceneSettleKey = AnnotationSceneSettleKey(
                 sourceID: ObjectIdentifier(image),
+                pageSize: model.imageSize,
                 shapes: model.shapes,
                 settings: model.backgroundSettings,
                 contentPixelWidth: previewPixelWidth,
@@ -486,10 +488,7 @@ struct AnnotationCanvas: View {
                 clipCorners: clipCorners
             )
 
-            // One engine-drawn layer for every annotation: redactions under the spotlight,
-            // then the spotlight, then the vector shapes and the selection chrome. Replaces the
-            // per-item SwiftUI views, which each owned their own geometry and could not agree
-            // with the exporter.
+            // Share layer order and redaction compositing with the exporter.
             AnimatedAnnoCanvasLayer(
                 editor: model.engine,
                 sourceImage: model.previewCGImage,
@@ -651,6 +650,7 @@ struct AnnotationCanvas: View {
         let colorSpace = source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
         guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
             source: source,
+            pageSize: key.pageSize,
             shapes: key.shapes,
             settings: key.settings,
             contentPixelWidth: key.contentPixelWidth,
@@ -791,6 +791,11 @@ struct AnnotationCanvas: View {
             setCursor(cropCursor(at: location))
             return
         }
+        // Selection handles can sit just outside the boundary, so they come first.
+        if let direction = model.selectionResizeDirection(at: location, imageFrame: imageFrame) {
+            setCursor(.resize(direction))
+            return
+        }
         guard model.containsInteractionPoint(location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) else {
             setCursor(.arrow)
             return
@@ -798,11 +803,14 @@ struct AnnotationCanvas: View {
 
         if hasActiveInteraction {
             setCursor(model.isTransformingExistingAnnotation ? .closedHand : .placement)
-        } else if model.hoveredAnnotation(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) != nil {
-            setCursor(.openHand)
         } else if model.selectedTool == .select {
-            setCursor(.arrow)
+            let isOverAnnotation = model.hoveredAnnotation(
+                at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame
+            ) != nil
+            setCursor(isOverAnnotation ? .openHand : .arrow)
         } else {
+            // A drawing tool adds a new shape even on top of an existing one (a pasted image
+            // included), so it keeps the crosshair rather than offering to grab what's under it.
             setCursor(.placement)
         }
     }

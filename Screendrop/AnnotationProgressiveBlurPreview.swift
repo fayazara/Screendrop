@@ -199,6 +199,7 @@ actor AnnotationProgressiveBlurPreviewWorker {
 
     func renderScene(
         source: CGImage,
+        pageSize: CGSize,
         shapes: [AnnoShape],
         settings: AnnotationBackgroundSettings,
         contentPixelWidth: CGFloat,
@@ -209,6 +210,7 @@ actor AnnotationProgressiveBlurPreviewWorker {
         defer { signposter.endInterval("settleRender", state) }
         return try? AnnotationScenePreviewRenderer.render(
             source: source,
+            pageSize: pageSize,
             shapes: shapes,
             settings: settings,
             contentPixelWidth: contentPixelWidth,
@@ -222,6 +224,7 @@ actor AnnotationProgressiveBlurPreviewWorker {
 /// any change hides the frame instantly instead of showing stale output.
 struct AnnotationSceneSettleKey: Equatable {
     let sourceID: ObjectIdentifier
+    let pageSize: CGSize
     let shapes: [AnnoShape]
     let settings: AnnotationBackgroundSettings
     let contentPixelWidth: CGFloat
@@ -239,6 +242,7 @@ struct AnnotationSceneSettleResult {
 nonisolated enum AnnotationScenePreviewRenderer {
     static func render(
         source: CGImage,
+        pageSize: CGSize,
         shapes: [AnnoShape],
         settings: AnnotationBackgroundSettings,
         contentPixelWidth: CGFloat,
@@ -249,16 +253,24 @@ nonisolated enum AnnotationScenePreviewRenderer {
             ? try downscaled(source, scale: scale, colorSpace: colorSpace)
             : source
 
+        // The preview source itself may already be downsampled. Shapes stay in native pixels.
+        let extent = AnnoContentExtent.rect(imageSize: pageSize, shapes: shapes)
+        let extentScale = CGFloat(contentImage.width) / pageSize.width
         return try AnnotationBackgroundRenderer.compose(
             contentImage: contentImage,
             settings: settings,
             colorSpace: colorSpace,
+            contentExtent: CGRect(
+                x: (extent.minX * extentScale).rounded(),
+                y: (extent.minY * extentScale).rounded(),
+                width: (extent.width * extentScale).rounded(),
+                height: (extent.height * extentScale).rounded()
+            ),
             foregroundOverlay: { context, layout, imageRect, imageClipPath in
-                AnnotationRenderer.drawAnnotations(
+                try AnnotationRenderer.drawAnnotations(
                     shapes,
                     in: imageRect,
-                    // Shapes are in the *source* image's pixels; this render may be downscaled.
-                    pageSize: CGSize(width: source.width, height: source.height),
+                    pageSize: pageSize,
                     canvasSize: layout.canvasSize,
                     context: context,
                     colorSpace: colorSpace,

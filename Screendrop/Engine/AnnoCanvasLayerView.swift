@@ -166,13 +166,14 @@ final class AnnoCanvasNSView: NSView {
             },
             spotlightClip: spotlightClip,
             isFlippedContext: true,
-            redactionPreviewCache: redactionCache
+            redactionPreviewCache: redactionCache,
+            previewSource: sourceImage
         )
 
         // The shape being typed into is drawn by its text overlay instead, so the two don't double
         // up while the caret is live.
         let skipped: Set<AnnoShapeID> = editor.editingTextId.map { [$0] } ?? []
-        AnnoShapeDrawing.draw(editor.document, in: context, target: target, skipping: skipped)
+        try? AnnoShapeDrawing.draw(editor.document, in: context, target: target, skipping: skipped)
 
         drawOverlays(editor: editor, in: context)
     }

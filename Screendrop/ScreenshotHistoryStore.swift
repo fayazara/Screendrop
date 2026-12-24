@@ -124,34 +124,62 @@ final class ScreenshotHistoryStore {
         applicationSupportDirectory.appendingPathComponent("history.json")
     }
 
-    /// Location of the editable annotation sidecar document for a display image,
-    /// e.g. `Screendrop_2026.png` -> `Screendrop_2026.png.screendrop`.
-    static func editDocumentURL(for displayURL: URL) -> URL {
-        displayURL.appendingPathExtension("screendrop")
+    /// Older editors treat an unreadable sidecar as a cleared edit and restore the base on
+    /// Done or Upload. Keep both files out of their namespace once a project embeds images.
+    private struct EditFiles {
+        let base: URL
+        let document: URL
+
+        init(_ url: URL, layered: Bool) {
+            if layered {
+                base = url.appendingPathExtension("screendrop-base")
+                document = url.appendingPathExtension("layers.screendrop")
+            } else {
+                let stem = url.deletingPathExtension().appendingPathExtension("base")
+                base = url.pathExtension.isEmpty ? stem : stem.appendingPathExtension(url.pathExtension)
+                document = url.appendingPathExtension("screendrop")
+            }
+        }
+
+        var exists: Bool { FileManager.default.fileExists(atPath: document.path) }
+        var urls: [URL] { [base, document] }
+
+        static func all(for url: URL) -> [URL] {
+            EditFiles(url, layered: false).urls + EditFiles(url, layered: true).urls
+        }
     }
 
-    /// Location of the untouched base image for a display image,
-    /// e.g. `Screendrop_2026.png` -> `Screendrop_2026.base.png`.
+    private static func editFiles(for url: URL) -> EditFiles {
+        let layered = EditFiles(url, layered: true)
+        return layered.exists ? layered : EditFiles(url, layered: false)
+    }
+
     static func baseImageURL(for displayURL: URL) -> URL {
-        let ext = displayURL.pathExtension
-        let stem = displayURL.deletingPathExtension().lastPathComponent
-        let directory = displayURL.deletingLastPathComponent()
-        let fileName = ext.isEmpty ? "\(stem).base" : "\(stem).base.\(ext)"
-        return directory.appendingPathComponent(fileName)
+        editFiles(for: displayURL).base
     }
 
-    /// Loads the editable annotation document for a screenshot, if one exists.
-    func loadEditDocument(for displayURL: URL) -> AnnotationDocument? {
-        let documentURL = Self.editDocumentURL(for: displayURL)
-        guard let data = try? Data(contentsOf: documentURL),
-              let document = try? JSONDecoder().decode(AnnotationDocument.self, from: data) else {
-            return nil
+    func loadEditDocument(for displayURL: URL) throws -> AnnotationDocument? {
+        let legacy = EditFiles(displayURL, layered: false)
+        let layered = EditFiles(displayURL, layered: true)
+        let files = layered.exists ? layered : legacy
+        guard files.exists else { return nil }
+        // If an older app edited the flattened copy too, neither history can silently win.
+        guard !(layered.exists && legacy.exists) else {
+            throw CocoaError(.fileReadUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "Two versions of this edit exist. Both have been preserved. Open a copy of the displayed screenshot to edit it."
+            ])
+        }
+        let data = try Data(contentsOf: files.document)
+        let document = try JSONDecoder().decode(AnnotationDocument.self, from: data)
+        guard document.version <= AnnotationDocument.currentVersion,
+              document.version < 2 || FileManager.default.fileExists(atPath: files.base.path) else {
+            throw CocoaError(.fileReadCorruptFile)
         }
         return document
     }
 
     func hasEditDocument(for displayURL: URL) -> Bool {
-        FileManager.default.fileExists(atPath: Self.editDocumentURL(for: displayURL).path)
+        Self.editFiles(for: displayURL).exists
     }
 
     private(set) var items: [ScreenshotHistoryItem] = []
@@ -273,7 +301,10 @@ final class ScreenshotHistoryStore {
             return try commitAnnotations(displayURL: imported, baseURL: baseURL,
                                          renderedURL: renderedURL, document: document)
         }
-        let baseDestination = Self.baseImageURL(for: displayURL)
+        let previous = Self.editFiles(for: displayURL)
+        let files = document.shapes.contains(where: { $0.isImage })
+            ? EditFiles(displayURL, layered: true) : previous
+        let baseDestination = files.base
         var replacements: [(source: URL, destination: URL)] = []
         if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
             if baseURL.standardizedFileURL != displayURL.standardizedFileURL
@@ -288,8 +319,10 @@ final class ScreenshotHistoryStore {
         try documentData.write(to: temporaryDocument, options: .atomic)
         defer { try? FileManager.default.removeItem(at: temporaryDocument) }
         replacements.append((renderedURL, displayURL))
-        replacements.append((temporaryDocument, Self.editDocumentURL(for: displayURL)))
-        try ScreenshotEditFileTransaction.apply(replacements: replacements)
+        replacements.append((temporaryDocument, files.document))
+        // Stage the base before retiring the old pair, in the same recoverable transaction.
+        let obsolete = previous.exists && previous.document != files.document ? previous.urls : []
+        try ScreenshotEditFileTransaction.apply(replacements: replacements, removing: obsolete)
 
         if let index = items.firstIndex(where: { $0.fileName == displayURL.lastPathComponent }) {
             let imageSize = ScreenshotImageLoader.imageSize(at: displayURL) ?? .zero
@@ -307,7 +340,7 @@ final class ScreenshotHistoryStore {
     func removeAnnotations(displayURL: URL) throws -> URL {
         guard isHistoryURL(displayURL) else { return displayURL }
         let baseDestination = Self.baseImageURL(for: displayURL)
-        let documentURL = Self.editDocumentURL(for: displayURL)
+        let documentURL = Self.editFiles(for: displayURL).document
         // Missing base pixels are a failed restore, not a successful clear.
         guard FileManager.default.fileExists(atPath: baseDestination.path) else {
             throw CocoaError(.fileReadNoSuchFile)
@@ -332,11 +365,7 @@ final class ScreenshotHistoryStore {
         if let recordingSession = item.recordingSession {
             auxiliaryURLs = [recordingSession.directoryURL]
         } else {
-            auxiliaryURLs = [
-                item.url,
-                Self.baseImageURL(for: item.url),
-                Self.editDocumentURL(for: item.url)
-            ]
+            auxiliaryURLs = [item.url] + EditFiles.all(for: item.url)
         }
 
         for url in auxiliaryURLs where FileManager.default.fileExists(atPath: url.path) {
@@ -438,7 +467,7 @@ final class ScreenshotHistoryStore {
             let candidateStem = index == 1 ? "\(stem) copy" : "\(stem) copy \(index)"
             let candidate = Self.historyDirectory.appendingPathComponent(candidateStem)
                 .appendingPathExtension(ext)
-            let parts = [candidate, Self.baseImageURL(for: candidate), Self.editDocumentURL(for: candidate)]
+            let parts = [candidate] + EditFiles.all(for: candidate)
             if !parts.contains(where: { fileManager.fileExists(atPath: $0.path) }) {
                 destination = candidate
                 break
@@ -451,16 +480,17 @@ final class ScreenshotHistoryStore {
             try fileManager.copyItem(at: sourceURL, to: destination)
             written.append(destination)
             let sourceBase = Self.baseImageURL(for: sourceURL)
-            let destinationBase = Self.baseImageURL(for: destination)
+            let files = EditFiles(destination, layered: EditFiles(sourceURL, layered: true).exists)
+            let destinationBase = files.base
             if fileManager.fileExists(atPath: sourceBase.path) {
                 try fileManager.copyItem(at: sourceBase, to: destinationBase)
                 written.append(destinationBase)
             }
             // The sidecar names its base image, so the copy's must name the
             // copied one rather than the original's.
-            if var document = loadEditDocument(for: sourceURL) {
+            if var document = try loadEditDocument(for: sourceURL) {
                 document.baseImageFileName = destinationBase.lastPathComponent
-                let documentURL = Self.editDocumentURL(for: destination)
+                let documentURL = files.document
                 try JSONEncoder().encode(document).write(to: documentURL, options: .atomic)
                 written.append(documentURL)
             }
@@ -479,7 +509,7 @@ final class ScreenshotHistoryStore {
             pixelHeight: original.pixelHeight,
             kind: original.kind,
             duration: original.duration,
-            hasEdits: fileManager.fileExists(atPath: Self.editDocumentURL(for: destination).path),
+            hasEdits: hasEditDocument(for: destination),
             displayName: trimmed.isEmpty ? nil : trimmed,
             source: original.source
         )

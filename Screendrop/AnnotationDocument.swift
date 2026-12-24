@@ -3,7 +3,7 @@
 //  Screendrop
 //
 //  Codable sidecar document that stores the editable annotation state for a
-//  screenshot. Persisted next to the rendered image as `<image>.screendrop`
+//  screenshot. Persisted next to the rendered image in a `.screendrop` sidecar
 //  so annotations remain non-destructive and can be re-opened for editing.
 //
 
@@ -13,11 +13,12 @@ import SwiftUI
 
 /// The persisted edit document for a single screenshot.
 ///
-/// Version 2 stores engine shapes. Version 1 stored the old normalized-rect annotation items,
+/// Version 3 adds embedded images. Version 2 stores engine shapes.
+/// Version 1 stored the old normalized-rect annotation items,
 /// which had no rotation and no shared geometry; there is no faithful conversion, so a v1 sidecar
 /// is ignored and its screenshot opens as a flat image.
 struct AnnotationDocument: Codable, Equatable {
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     /// Schema version, for forward-compatible migrations.
     var version: Int
@@ -32,9 +33,9 @@ struct AnnotationDocument: Codable, Equatable {
         bindings: [ArrowBinding] = [],
         background: AnnotationBackgroundSettings,
         baseImageFileName: String = "",
-        version: Int = AnnotationDocument.currentVersion
+        version: Int? = nil
     ) {
-        self.version = version
+        self.version = version ?? (shapes.contains { $0.isImage } ? Self.currentVersion : 2)
         self.baseImageFileName = baseImageFileName
         self.shapes = shapes
         self.bindings = bindings
@@ -48,7 +49,7 @@ struct AnnotationDocument: Codable, Equatable {
         background = try container.decode(StoredBackground.self, forKey: .background)
         // A v1 document's annotations can't be expressed in the shape model, so only its
         // background survives.
-        shapes = version >= 2 ? (try container.decodeIfPresent([AnnoShape].self, forKey: .shapes) ?? []) : []
+        shapes = version >= 2 ? try container.decode([AnnoShape].self, forKey: .shapes) : []
         bindings = version >= 2 ? (try container.decodeIfPresent([ArrowBinding].self, forKey: .bindings) ?? []) : []
     }
 

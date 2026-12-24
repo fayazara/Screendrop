@@ -214,9 +214,10 @@ extension AnnoEditor {
     }
 
     /// The pointer held inside `pageLimits`, so an edge or handle being
-    /// dragged stops at the boundary.
+    /// dragged stops at the boundary. Pasted images are exempt: the content
+    /// grows to take them in once the drag ends.
     private func limited(_ pointer: PointerInfo) -> PointerInfo {
-        guard let limits = pageLimits else { return pointer }
+        guard let limits = pageLimits, !selectionContainsImage else { return pointer }
         var pointer = pointer
         pointer.pagePoint = Vec(
             Swift.min(Swift.max(pointer.pagePoint.x, limits.minX), limits.maxX),
@@ -399,8 +400,11 @@ extension AnnoEditor {
     /// Bind an arrow terminal to whatever shape is under the pointer, or clear the binding.
     private func bindTerminal(arrowId: AnnoShapeID, terminal: ArrowTerminal, at pagePoint: Vec, precise: Bool) {
         // Arrows don't bind to arrows, to themselves, or to the tools that aren't really objects.
+        // Nor to pasted images: arrows are drawn on top of those, and binding would clip them to
+        // the image's edge.
         let target = document.shapes.reversed().first { shape in
-            guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction else { return false }
+            guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction,
+                  !shape.isImage else { return false }
             let local = document.pointInShapeSpace(shape, pagePoint)
             return document.geometry(shape).hitTestPoint(
                 local,
@@ -443,19 +447,13 @@ extension AnnoEditor {
             // Lock to whichever axis has moved further.
             if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 }
         }
-        // Keep the whole selection inside the limits. Its box where the
-        // move began is today's box less however far it has moved so far.
-        if let limits = pageLimits,
-           let (firstID, firstStart) = initial.first,
-           let first = document.shape(firstID) {
-            let boxes = initial.keys.compactMap { document.pageBounds($0) }
-            if !boxes.isEmpty {
-                let current = Box.common(boxes)
-                let startX = current.x - (first.x - firstStart.x)
-                let startY = current.y - (first.y - firstStart.y)
-                dx = Swift.max(limits.minX - startX, Swift.min(dx, limits.maxX - startX - current.w))
-                dy = Swift.max(limits.minY - startY, Swift.min(dy, limits.maxY - startY - current.h))
-            }
+        // Recover the constrained members' initial bounds from the shared translation.
+        if let limits = pageLimits, let current = constrainedSelectionBounds,
+           let (firstID, firstStart) = initial.first, let first = document.shape(firstID) {
+            let startX = current.x - (first.x - firstStart.x)
+            let startY = current.y - (first.y - firstStart.y)
+            dx = Swift.max(limits.minX - startX, Swift.min(dx, limits.maxX - startX - current.w))
+            dy = Swift.max(limits.minY - startY, Swift.min(dy, limits.maxY - startY - current.h))
         }
         for (id, start) in initial {
             document.update(id) { shape in
@@ -495,24 +493,48 @@ extension AnnoEditor {
             if origin != anchor.y { scaleY = (pointerInSelection.y - anchor.y) / (origin - anchor.y) }
         }
 
-        if pointer.shift, handle.isCorner {
+        // Pasted images always keep their proportions from a corner; side handles still stretch.
+        let proportional = handle.isCorner && (pointer.shift || selectionContainsImage)
+        if proportional {
             // Preserve the aspect ratio from the larger of the two scales.
             let s = abs(scaleX) > abs(scaleY) ? abs(scaleX) : abs(scaleY)
             scaleX = s * (scaleX < 0 ? -1 : 1)
             scaleY = s * (scaleY < 0 ? -1 : 1)
         }
 
-        // Don't let a shape collapse to nothing; flipping is fine, zero isn't.
-        if abs(scaleX) < 0.01 { scaleX = scaleX < 0 ? -0.01 : 0.01 }
-        if abs(scaleY) < 0.01 { scaleY = scaleY < 0 ? -0.01 : 0.01 }
-
-        for id in selectedIds {
-            applyScale(
-                to: id, scaleX: scaleX, scaleY: scaleY,
-                anchor: anchor, selectionTransform: bounds.transform,
-                isWidthOnly: !handle.scalesY
-            )
+        // Clamp the scale, not each dimension, so even subpixel aspect ratios survive.
+        func bounded(_ scale: Double) -> Double {
+            abs(scale) < 0.01 ? (scale < 0 ? -0.01 : 0.01) : scale
         }
+        func apply(_ fraction: Double) {
+            let x = bounded(1 + (scaleX - 1) * fraction)
+            let y = proportional ? (scaleY < 0 ? -abs(x) : abs(x)) : bounded(1 + (scaleY - 1) * fraction)
+            for id in selectedIds {
+                applyScale(
+                    to: id, scaleX: x, scaleY: y,
+                    anchor: anchor, selectionTransform: bounds.transform,
+                    isWidthOnly: !handle.scalesY
+                )
+            }
+        }
+        apply(1)
+        // An image handle may be outside the page. Constrain the actual non-image geometry
+        // instead of clamping that handle, including text reflow and minimum shape sizes.
+        guard selectionContainsImage, let limits = pageLimits,
+              let box = constrainedSelectionBounds, !limits.contains(box) else { return }
+        var low = 0.0, high = 1.0
+        for _ in 0..<12 {
+            document.restore(initial)
+            let mid = (low + high) / 2
+            apply(mid)
+            if let candidate = constrainedSelectionBounds, limits.contains(candidate) {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        document.restore(initial)
+        if low > 0 { apply(low) }
     }
 
     /// Scale one shape about `anchor`, expressed in the selection's space.
@@ -557,6 +579,21 @@ extension AnnoEditor {
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))
                 shape.kind = .highlight(props)
+            case var .image(props):
+                // Map the center so crossing the anchor moves the origin to the other side.
+                // Axis lengths, unlike summed projections, preserve unit scale at any rotation.
+                let center = toSelection.applyToPoint(Vec(props.w / 2, props.h / 2))
+                let mapped = selectionTransform.applyToPoint(Vec(
+                    anchor.x + (center.x - anchor.x) * scaleX,
+                    anchor.y + (center.y - anchor.y) * scaleY
+                ))
+                props.w *= hypot(scaleX * cosr, scaleY * sinr)
+                props.h *= hypot(scaleX * sinr, scaleY * cosr)
+                let offset = Mat.rotate(shape.rotation)
+                    .applyToPoint(Vec(props.w / 2, props.h / 2))
+                shape.x = mapped.x - offset.x
+                shape.y = mapped.y - offset.y
+                shape.kind = .image(props)
             case var .numbered(props):
                 // A callout stays a circle, so it takes the average of the two scales.
                 props.diameter = Swift.max(8, abs(props.diameter * (abs(sx) + abs(sy)) / 2))

@@ -224,6 +224,24 @@ struct PointerProps: Codable, Equatable {
     static let scaleRange: ClosedRange<Double> = 0.5...40
 }
 
+/// An image pasted on top of the screenshot.
+///
+/// The encoded bytes (PNG or JPEG, always upright) live in the shape so the edit document stays a
+/// single sidecar and undo snapshots stay cheap copy-on-write values. Decoded pixels are cached
+/// separately, by `assetID`, in `AnnoImageCache`.
+struct ImageProps: Codable, Equatable {
+    /// Identifies `data`. The bytes never change for a given ID, which keeps equality and the
+    /// decode cache from ever touching the payload.
+    var assetID: String = UUID().uuidString
+    var data: Data
+    var w: Double
+    var h: Double
+
+    static func == (lhs: ImageProps, rhs: ImageProps) -> Bool {
+        lhs.assetID == rhs.assetID && lhs.w == rhs.w && lhs.h == rhs.h
+    }
+}
+
 // MARK: - Shape
 
 enum AnnoShapeKind: Codable, Equatable {
@@ -235,6 +253,7 @@ enum AnnoShapeKind: Codable, Equatable {
     case highlight(HighlightProps)
     case numbered(NumberedProps)
     case pointer(PointerProps)
+    case image(ImageProps)
 }
 
 struct AnnoShape: Codable, Equatable, Identifiable {
@@ -272,7 +291,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .geo(p): p.strokeWidth
         case let .draw(p): p.strokeWidth
         case let .arrow(p): p.strokeWidth
-        case .text, .redaction, .highlight, .numbered, .pointer: 0
+        case .text, .redaction, .highlight, .numbered, .pointer, .image: 0
         }
     }
 
@@ -294,6 +313,8 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case .numbered: .numberedCircle
         // The pointer isn't drawn with a tool; its controls live in the Pointer section.
         case .pointer: .select
+        // A pasted image has no style of its own, so the inspector shows nothing for it.
+        case .image: .select
         }
     }
 
@@ -304,7 +325,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .arrow(p): p.swatch
         case let .text(p): p.swatch
         case let .numbered(p): p.swatch
-        case .redaction, .highlight, .pointer: nil
+        case .redaction, .highlight, .pointer, .image: nil
         }
     }
 
@@ -315,7 +336,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .draw(p): p.isClosed
         case .arrow: false
         // Text, redactions, the highlight and numbered callouts are solid objects.
-        case .text, .redaction, .highlight, .numbered, .pointer: true
+        case .text, .redaction, .highlight, .numbered, .pointer, .image: true
         }
     }
 
@@ -347,6 +368,11 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     var pointerProps: PointerProps? {
         if case let .pointer(p) = kind { return p }
         return nil
+    }
+
+    var isImage: Bool {
+        if case .image = kind { return true }
+        return false
     }
 
     var drawProps: DrawProps? {

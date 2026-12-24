@@ -18,7 +18,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         _ layout: AnnotationBackgroundLayout,
         _ imageRect: CGRect,
         _ imageClipPath: CGPath
-    ) -> Void
+    ) throws -> Void
     typealias CanvasOverlay = (_ context: CGContext, _ layout: AnnotationBackgroundLayout, _ imageRect: CGRect) -> Void
 
     static func compose(
@@ -33,15 +33,21 @@ nonisolated enum AnnotationBackgroundRenderer {
         )
     }
 
+    /// `contentExtent` is the area the layout frames, in `contentImage`'s pixels: the image itself
+    /// by default, or a larger rect that takes in pasted images. The screenshot's frame (corners,
+    /// shadow, border) stays on the image; overlays receive the image's rect.
     static func compose(
         contentImage: CGImage,
         settings: AnnotationBackgroundSettings,
         colorSpace: CGColorSpace,
+        contentExtent: CGRect? = nil,
         foregroundOverlay: ForegroundOverlay? = nil,
         canvasOverlay: CanvasOverlay? = nil
     ) throws -> CGImage {
-        let contentSize = CGSize(width: contentImage.width, height: contentImage.height)
-        let layout = AnnotationBackgroundLayout.make(contentSize: contentSize, settings: settings)
+        let screenshotSize = CGSize(width: contentImage.width, height: contentImage.height)
+        let extent = contentExtent ?? CGRect(origin: .zero, size: screenshotSize)
+        let contentSize = extent.size
+        let layout = AnnotationBackgroundLayout.make(contentSize: contentSize, screenshotSize: screenshotSize, settings: settings)
         let width = max(1, Int(ceil(layout.canvasSize.width)))
         let height = max(1, Int(ceil(layout.canvasSize.height)))
 
@@ -61,25 +67,32 @@ nonisolated enum AnnotationBackgroundRenderer {
         context.interpolationQuality = .high
         drawBackground(settings.style, in: canvasRect, context: context)
 
-        let borderWidth = settings.border.pixelThickness(for: contentSize)
+        let borderWidth = settings.border.pixelThickness(for: screenshotSize)
         let imageRect = pixelAlignedImageRect(
             flipped(layout.imageRect, canvasHeight: CGFloat(height)),
             contentSize: contentSize,
             canvasSize: canvasRect.size,
             minimumInset: borderWidth
         )
+        // `imageRect` is the whole content (y-up); the screenshot sits inside it.
+        let screenshotRect = CGRect(
+            x: imageRect.minX - extent.minX,
+            y: imageRect.maxY + extent.minY - screenshotSize.height,
+            width: screenshotSize.width,
+            height: screenshotSize.height
+        )
         let frameGeometry = AnnotationScreenshotFrameGeometry(
-            imageRect: imageRect,
-            cardRect: imageRect.insetBy(dx: -borderWidth, dy: -borderWidth),
+            imageRect: screenshotRect,
+            cardRect: screenshotRect.insetBy(dx: -borderWidth, dy: -borderWidth),
             settings: settings
         )
         let projection = settings.camera.hasEffect ? AnnotationCameraGeometry.projection(
             sourceRect: canvasRect,
-            imageRect: flipped(imageRect, canvasHeight: canvasRect.height),
+            imageRect: flipped(screenshotRect, canvasHeight: canvasRect.height),
             canvasSize: canvasRect.size,
             settings: settings.camera
         ) : nil
-        let frost = settings.border.frostRadius(for: contentSize, background: settings.style)
+        let frost = settings.border.frostRadius(for: screenshotSize, background: settings.style)
         if frost > 0, let background = context.makeImage(),
            let blurred = AnnotationMockupEffectsRenderer.frostedBackground(
                background, radius: frost, colorSpace: colorSpace
@@ -144,8 +157,8 @@ nonisolated enum AnnotationBackgroundRenderer {
                 castsShadow: true,
                 context: foregroundContext
             )
-            drawImage(displayedImage, in: imageRect, clippedTo: clipPath, context: foregroundContext)
-            foregroundOverlay?(foregroundContext, layout, imageRect, clipPath)
+            drawImage(displayedImage, in: screenshotRect, clippedTo: clipPath, context: foregroundContext)
+            try foregroundOverlay?(foregroundContext, layout, screenshotRect, clipPath)
 
             guard let foregroundImage = foregroundContext.makeImage() else {
                 throw CocoaError(.fileWriteUnknown)
@@ -166,8 +179,8 @@ nonisolated enum AnnotationBackgroundRenderer {
                 castsShadow: settings.isEnabled,
                 context: context
             )
-            drawImage(displayedImage, in: imageRect, clippedTo: clipPath, context: context)
-            foregroundOverlay?(context, layout, imageRect, clipPath)
+            drawImage(displayedImage, in: screenshotRect, clippedTo: clipPath, context: context)
+            try foregroundOverlay?(context, layout, screenshotRect, clipPath)
         }
 
         if usesSceneBlur {
