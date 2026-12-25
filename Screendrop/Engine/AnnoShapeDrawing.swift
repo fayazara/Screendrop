@@ -65,8 +65,8 @@ nonisolated enum AnnoShapeDrawing {
     }
 
     /// The document as it is painted, bottom to top.
-    static func steps(_ document: AnnoDocument, skipping skipped: AnnoShapeID? = nil) -> [Step] {
-        let shapes = document.shapes.filter { $0.id != skipped }
+    static func steps(_ document: AnnoDocument) -> [Step] {
+        let shapes = document.shapes
         let highlights = shapes.filter(\.isHighlight)
         return shapes.filter(\.isRedaction).map(Step.redaction)
             + (highlights.isEmpty ? [] : [.spotlight(highlights)])
@@ -104,7 +104,12 @@ nonisolated enum AnnoShapeDrawing {
 
         for element in elements {
             switch element.content {
-            case let .path(path), let .glyphs(path):
+            case let .glyphs(glyphs):
+                context.addPath(glyphs.outlines)
+                context.setFillColor((element.fill ?? .black).cgColor)
+                context.fillPath(using: .winding)
+                drawPictures(glyphs, in: context)
+            case let .path(path):
                 if let fill = element.fill {
                     context.addPath(path)
                     context.setFillColor(fill.cgColor)
@@ -150,33 +155,27 @@ nonisolated enum AnnoShapeDrawing {
 
         // The digits go through the same glyph-outline path text uses, so a rotated callout's
         // number rotates with it and needs no flipped graphics context.
-        let text = String(props.value)
-        var textProps = TextProps()
-        textProps.text = text
-        textProps.swatch = props.swatch
-        textProps.fontSize = props.diameter * numberedFontScale(digits: text.count)
-        textProps.fontFamily = .pro
-        textProps.isBold = true
-        textProps.align = .start
-
-        let path = TextMeasure.glyphPath(textProps)
-        let glyphBounds = path.boundingBoxOfPath
-        var transform = CGAffineTransform(
-            // Centre the visible outlines rather than their TextKit line box. The line box carries
-            // asymmetric ascent/descent padding, which makes digits appear slightly low.
-            translationX: props.diameter / 2 - glyphBounds.midX,
-            y: props.diameter / 2 - glyphBounds.midY
-        )
-        guard let positioned = path.copy(using: &transform) else { return }
-        context.addPath(positioned)
+        let origin = props.labelOrigin
+        context.saveGState()
+        context.translateBy(x: origin.x, y: origin.y)
+        context.addPath(TextMeasure.glyphPath(props.label))
         context.setFillColor(props.swatch.numberedCircleTextNSColor.cgColor)
         context.fillPath(using: .winding)
+        context.restoreGState()
     }
 
-    private static func numberedFontScale(digits: Int) -> Double {
-        if digits <= 2 { return 0.54 }
-        if digits == 3 { return 0.44 }
-        return 0.34
+    // MARK: - Emoji
+
+    private static func drawPictures(_ glyphs: TextMeasure.Glyphs, in context: CGContext) {
+        for picture in glyphs.pictures {
+            context.saveGState()
+            context.textMatrix = .identity
+            context.translateBy(x: picture.origin.x, y: picture.origin.y)
+            // Glyphs are drawn y-up from their baseline.
+            context.scaleBy(x: 1, y: -1)
+            CTFontDrawGlyphs(picture.font, [picture.glyph], [.zero], 1, context)
+            context.restoreGState()
+        }
     }
 
     // MARK: - Pointer

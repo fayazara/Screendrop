@@ -3,28 +3,25 @@ import SwiftUI
 
 /// The annotation layer: one `NSView` that draws every shape and the selection chrome.
 ///
-/// It is a pure renderer. Pointer input still arrives through `AnnotationCanvas`'s existing
-/// gesture, which already unprojects the camera transform and owns zoom and pan - so the engine
-/// gets clean page-space points without this view having to re-implement any of that.
-///
-/// Ported in spirit from the drawing-app's `UI/CanvasView.swift`, minus the parts that belong to
-/// Screendrop's chrome (grid, background, its own camera).
+/// It is a pure renderer. The pointer and the text caret belong to `AnnoCanvasInputView`, which
+/// lies over it.
 struct AnnoCanvasLayer: NSViewRepresentable {
     /// What one layer draws. A blurred scene is drawn with its shapes elsewhere, under a crisp
-    /// layer of selection chrome, so handles stay sharp and only one view owns the text caret.
+    /// layer of selection chrome, so handles stay sharp.
     enum Role {
-        /// Shapes and selection chrome, and the caret while text is being typed.
+        /// Shapes and selection chrome.
         case everything
-        /// The shapes alone; still the view that hosts the caret.
+        /// The shapes alone.
         case shapes
-        /// Nothing, while a blurred scene shows the shapes; still the view that hosts the caret.
+        /// Nothing, while a blurred scene shows the shapes. It keeps its place in the tree.
         case standby
         /// The selection chrome alone.
         case chrome
 
         var drawsShapes: Bool { self == .everything || self == .shapes }
         var drawsChrome: Bool { self == .everything || self == .chrome }
-        var hostsCaret: Bool { self != .chrome }
+        /// The one of a pair that stays when the other goes.
+        var isBase: Bool { self != .chrome }
     }
 
     let editor: AnnoEditor
@@ -75,8 +72,6 @@ final class AnnoCanvasNSView: NSView {
     private var imageSize: CGSize = .zero
     private var spotlightClip: CGPath?
 
-    private var textOverlay: AnnoTextEditorOverlay?
-
     private let below = AnnoCanvasPane()
     private let moving = AnnoCanvasPane()
     private let above = AnnoCanvasPane()
@@ -90,8 +85,6 @@ final class AnnoCanvasNSView: NSView {
         var imageFrame: CGRect
         var imageSize: CGSize
         var spotlightClip: CGPath?
-        /// Drawn by its text overlay instead.
-        var editingTextId: AnnoShapeID?
     }
 
     /// Everything the selection chrome depends on.
@@ -104,7 +97,9 @@ final class AnnoCanvasNSView: NSView {
         var selectedIds: Set<AnnoShapeID>
         var editingTextId: AnnoShapeID?
         var hintedBindingId: AnnoShapeID?
+        var hoveredId: AnnoShapeID?
         var brush: CGRect?
+        var guides: [SnapGuide]
     }
 
     private var shapeLayout: ShapeLayout?
@@ -154,9 +149,7 @@ final class AnnoCanvasNSView: NSView {
     required init?(coder: NSCoder) { nil }
 
     func releaseResources() {
-        textOverlay?.removeFromSuperview()
-        textOverlay = nil
-        if role.hostsCaret {
+        if role.isBase {
             editor?.redactionPreviews.releaseResources()
             AnnoShapeDrawing.clearCaches()
         }
@@ -175,12 +168,7 @@ final class AnnoCanvasNSView: NSView {
     /// Page space is y-down, like the image and like the engine.
     override var isFlipped: Bool { true }
 
-    /// Transparent to the pointer except where the text caret is: the drag gesture that drives the
-    /// engine lives in SwiftUI, and it only fires if this view declines the event.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let textOverlay else { return nil }
-        return textOverlay.frame.contains(convert(point, from: superview)) ? textOverlay : nil
-    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func configure(
         editor: AnnoEditor,
@@ -190,12 +178,12 @@ final class AnnoCanvasNSView: NSView {
         imageSize: CGSize,
         spotlightClip: CGPath?
     ) {
-        let isNewHost = role.hostsCaret && (self.editor !== editor || !self.role.hostsCaret)
         self.editor = editor
         self.role = role
-        if isNewHost {
-            editor.onEditingTextChanged = { [weak self] id in
-                self?.updateTextOverlay(for: id)
+        if role.drawsChrome {
+            editor.onOverlayChange = { [weak self] in
+                guard let self, let editor = self.editor else { return }
+                updateChrome(editor)
             }
         }
         self.sourceImage = sourceImage
@@ -206,15 +194,6 @@ final class AnnoCanvasNSView: NSView {
         // The editor's camera has to track the layout even when no pointer event has fired -
         // otherwise a window resize leaves the selection chrome drawing against a stale frame.
         editor.viewport = AnnoViewport(imageFrame: imageFrame, imageSize: imageSize)
-
-        // Attach or tear down the caret to match the engine, and keep it lined up with its shape
-        // as the document, the camera or the layout move underneath it.
-        if role.hostsCaret {
-            if textOverlay?.window != nil || editor.editingTextId != nil {
-                updateTextOverlay(for: editor.editingTextId)
-            }
-            textOverlay?.sync()
-        }
 
         updateChrome(editor)
         updateShapes(editor)
@@ -230,12 +209,15 @@ final class AnnoCanvasNSView: NSView {
             selectedIds: editor.selectedIds,
             editingTextId: editor.editingTextId,
             hintedBindingId: editor.hintedBindingId,
-            brush: editor.brush?.cgRect
+            hoveredId: editor.hoveredId,
+            brush: editor.brush?.cgRect,
+            guides: editor.snapGuides
         )
         guard state != chromeState else { return }
         chromeState = state
         chrome.isShown = role.drawsChrome
-            && (editor.hintedBindingId != nil || editor.brush != nil || !editor.selectedIds.isEmpty)
+            && (editor.hintedBindingId != nil || editor.brush != nil || editor.hoveredId != nil
+                || !editor.snapGuides.isEmpty || !editor.selectedIds.isEmpty)
         chrome.needsDisplay = true
     }
 
@@ -245,13 +227,12 @@ final class AnnoCanvasNSView: NSView {
             source: sourceImage.map(ObjectIdentifier.init),
             imageFrame: imageFrame,
             imageSize: imageSize,
-            spotlightClip: spotlightClip,
-            editingTextId: editor.editingTextId
+            spotlightClip: spotlightClip
         )
         let document = editor.document
         guard layout != shapeLayout || document.version != shownVersion else { return }
 
-        let steps = AnnoShapeDrawing.steps(document, skipping: editor.editingTextId)
+        let steps = AnnoShapeDrawing.steps(document)
         let order = steps.flatMap { $0.shapes.map(\.id) }
         defer {
             shapeLayout = layout
@@ -298,22 +279,6 @@ final class AnnoCanvasNSView: NSView {
         for pane in [below, moving, above] { pane.needsDisplay = true }
     }
 
-    /// Attach, detach or retarget the editing overlay to follow `editingTextId`.
-    private func updateTextOverlay(for id: AnnoShapeID?) {
-        guard let editor else { return }
-        if let id, textOverlay?.editedShapeId == id { return }
-
-        textOverlay?.removeFromSuperview()
-        textOverlay = nil
-        guard let id else { return }
-
-        let overlay = AnnoTextEditorOverlay(editor: editor, shapeId: id)
-        addSubview(overlay)
-        overlay.loadText()
-        window?.makeFirstResponder(overlay)
-        textOverlay = overlay
-    }
-
     // MARK: - Drawing
 
     private var pageToView: CGAffineTransform {
@@ -354,114 +319,136 @@ final class AnnoCanvasNSView: NSView {
             redactionPreviewCache: editor.redactionPreviews
         )
 
-        // The shape being typed into is drawn by its text overlay instead, so the two don't double
-        // up while the caret is live.
-        let steps = AnnoShapeDrawing.steps(editor.document, skipping: editor.editingTextId)
+        let steps = AnnoShapeDrawing.steps(editor.document)
         AnnoShapeDrawing.draw(choose(steps), of: editor.document, in: context, target: target)
     }
 
     // MARK: - Overlays
 
-    /// Selection, handles and the brush, drawn in view space so they keep a constant weight at any
-    /// zoom.
+    /// What is drawn over the shapes, in view space so it keeps a constant weight at any zoom.
     private func drawOverlays(editor: AnnoEditor, in context: CGContext) {
-        let accent = AnnoTheme.selectionStroke
-        let lineWidth = 1.5
-
-        if let hintedId = editor.hintedBindingId, let corners = editor.document.pageCorners(hintedId) {
-            let path = CGMutablePath()
-            path.addLines(between: corners.map { editor.pageToScreen($0).cgPoint })
-            path.closeSubpath()
-            context.addPath(path)
-            context.setStrokeColor(accent.cgColor)
-            context.setLineWidth(lineWidth)
-            context.strokePath()
-            context.addPath(path)
-            context.setFillColor(AnnoTheme.selectionFill.cgColor)
-            context.fillPath()
-        }
-
+        if let id = editor.hintedBindingId { drawHint(id, editor, in: context) }
+        if let id = editor.hoveredId, !editor.selectedIds.contains(id) { drawHover(id, editor, in: context) }
         if let brush = editor.brush {
-            let origin = editor.pageToScreen(Vec(brush.minX, brush.minY))
-            let end = editor.pageToScreen(Vec(brush.maxX, brush.maxY))
-            let rect = CGRect(x: origin.x, y: origin.y, width: end.x - origin.x, height: end.y - origin.y)
-            context.setFillColor(AnnoTheme.selectionFill.cgColor)
-            context.fill(rect)
-            context.setStrokeColor(accent.cgColor)
-            context.setLineWidth(lineWidth)
-            context.stroke(rect)
+            fillAndStroke(CGPath(rect: brush.cgRect.applying(pageToView), transform: nil), in: context)
         }
+        drawSelection(editor, in: context)
+        drawGuides(editor.snapGuides, in: context)
+    }
 
-        // While text is being typed the selection frame stays hidden - the text view is the only
-        // affordance.
-        guard editor.editingTextId == nil, editor.tool == .select, !editor.selectedIds.isEmpty else { return }
+    private static let lineWidth = 1.5
 
-        // A lone arrow shows its own handles, since resizing it as a box makes no sense.
-        if editor.selectedIds.count == 1, let shape = editor.selectedShapes.first, shape.isArrow,
-           let info = editor.document.arrowInfo(shape.id) {
-            let transform = shape.pageTransform
-            var combined = transform.cgAffineTransform.concatenating(pageToView)
-            if let guidePath = ArrowPath.handles(info).solidPath().copy(using: &combined) {
-                context.addPath(guidePath)
-                context.setStrokeColor(accent.withAlphaComponent(0.5).cgColor)
-                context.setLineWidth(1)
+    private func fillAndStroke(_ path: CGPath, in context: CGContext) {
+        context.addPath(path)
+        context.setFillColor(AnnoTheme.selectionFill.cgColor)
+        context.fillPath()
+        stroke(path, in: context)
+    }
+
+    private func stroke(_ path: CGPath, _ color: NSColor = AnnoTheme.selectionStroke, in context: CGContext) {
+        context.addPath(path)
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(Self.lineWidth)
+        context.strokePath()
+    }
+
+    /// The line a shape is, on screen.
+    private func outline(_ shape: AnnoShape, _ editor: AnnoEditor) -> CGPath {
+        var transform = shape.pageTransform.cgAffineTransform.concatenating(pageToView)
+        if shape.isArrow, let info = editor.document.arrowInfo(shape.id) {
+            return ArrowPath.body(info).solidPath().copy(using: &transform) ?? CGMutablePath()
+        }
+        let geometry = editor.document.geometry(shape), path = CGMutablePath()
+        path.addLines(between: geometry.vertices.map(\.cgPoint), transform: transform)
+        if geometry.isClosed { path.closeSubpath() }
+        return path
+    }
+
+    /// The shape an arrow is about to attach to.
+    private func drawHint(_ id: AnnoShapeID, _ editor: AnnoEditor, in context: CGContext) {
+        guard let shape = editor.document.shape(id) else { return }
+        let path = outline(shape, editor)
+        if shape.drawProps == nil { fillAndStroke(path, in: context) } else { stroke(path, in: context) }
+    }
+
+    /// The shape a click would pick up.
+    private func drawHover(_ id: AnnoShapeID, _ editor: AnnoEditor, in context: CGContext) {
+        guard let shape = editor.document.shape(id) else { return }
+        stroke(outline(shape, editor), in: context)
+    }
+
+    private func drawSelection(_ editor: AnnoEditor, in context: CGContext) {
+        guard editor.tool == .select || editor.editingTextId != nil, let bounds = editor.selectionBounds else { return }
+
+        if let arrow = editor.selectedArrow, let info = editor.document.arrowInfo(arrow.id) {
+            // Where an attached arrow is aimed, past its visible tip.
+            var transform = arrow.pageTransform.cgAffineTransform.concatenating(pageToView)
+            if let aim = ArrowPath.handles(info).solidPath().copy(using: &transform) {
                 context.setLineDash(phase: 0, lengths: [4, 4])
+                context.addPath(aim)
+                context.setStrokeColor(AnnoTheme.selectionStroke.withAlphaComponent(0.5).cgColor)
+                context.setLineWidth(1)
                 context.strokePath()
                 context.setLineDash(phase: 0, lengths: [])
             }
-
-            for point in [info.start.handle, info.middle, info.end.handle] {
-                drawRoundHandle(at: editor.pageToScreen(transform.applyToPoint(point)), in: context)
+            for handle in editor.arrowHandles(arrow) {
+                let point = editor.pageToScreen(handle.page)
+                drawHandle(CGPath(ellipseIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8), transform: nil), in: context)
             }
             return
         }
 
-        guard let bounds = editor.selectionBounds else { return }
+        let frame = CGMutablePath()
+        frame.addRect(bounds.box.cgRect, transform: bounds.transform.cgAffineTransform.concatenating(pageToView))
+        stroke(frame, in: context)
+        // While typing the frame shows what is being typed into, and there is nothing to grab.
+        guard editor.showsHandles else { return }
 
-        // Draw in the selection's own frame so the box and its corner squares follow a rotated
-        // shape. Sizes are divided by the scale to come out fixed on screen.
-        let transform = bounds.transform.cgAffineTransform.concatenating(pageToView)
-        let scale = imageFrame.width / imageSize.width
-        let box = bounds.box
-
-        let framePath = CGMutablePath()
-        framePath.addRect(box.cgRect, transform: transform)
-        context.addPath(framePath)
-        context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(lineWidth)
-        context.strokePath()
-
-        // Only the corners are drawn. The edge and rotate handles stay live for hit testing but are
-        // invisible, which is what keeps the selection quiet.
-        let handleSize = 8.0 / scale
-        let cornersPath = CGMutablePath()
-        for corner in box.corners {
-            cornersPath.addRect(
-                CGRect(
-                    x: corner.x - handleSize / 2,
-                    y: corner.y - handleSize / 2,
-                    width: handleSize,
-                    height: handleSize
-                ),
-                transform: transform
+        // Only the corners are drawn. The sides and the turning zones stay live but unseen, which
+        // is what keeps the selection quiet. On a small shape they shrink, to leave it visible.
+        let shortest = Swift.min(bounds.box.w, bounds.box.h) * editor.viewport.scale
+        let side = clamp(shortest / 2.5, 5, 8)
+        let turn = CGAffineTransform(rotationAngle: bounds.rotation)
+        for corner in bounds.pageCorners {
+            let center = editor.pageToScreen(corner)
+            let square = CGMutablePath()
+            square.addRect(
+                CGRect(x: -side / 2, y: -side / 2, width: side, height: side),
+                transform: turn.concatenating(CGAffineTransform(translationX: center.x, y: center.y))
             )
+            drawHandle(square, in: context)
         }
-        context.addPath(cornersPath)
-        context.setFillColor(AnnoTheme.handleFill.cgColor)
-        context.fillPath()
-        context.addPath(cornersPath)
-        context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(lineWidth)
-        context.strokePath()
     }
 
-    private func drawRoundHandle(at point: Vec, in context: CGContext) {
-        let rect = CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
+    private func drawHandle(_ path: CGPath, in context: CGContext) {
+        context.addPath(path)
         context.setFillColor(AnnoTheme.handleFill.cgColor)
-        context.fillEllipse(in: rect)
-        context.setStrokeColor(AnnoTheme.selectionStroke.cgColor)
-        context.setLineWidth(1.5)
-        context.strokeEllipse(in: rect)
+        context.fillPath()
+        stroke(path, in: context)
+    }
+
+    private func drawGuides(_ guides: [SnapGuide], in context: CGContext) {
+        guard !guides.isEmpty else { return }
+        context.setStrokeColor(AnnoTheme.snapGuide.cgColor)
+        context.setLineWidth(1)
+        for guide in guides {
+            func point(_ along: Double) -> CGPoint {
+                (guide.isVertical ? CGPoint(x: guide.position, y: along) : CGPoint(x: along, y: guide.position))
+                    .applying(pageToView)
+            }
+            let start = point(guide.start), end = point(guide.end)
+            context.move(to: start)
+            context.addLine(to: end)
+            // An equal gap is a line between two ticks.
+            if guide.gap != nil {
+                let tick = guide.isVertical ? CGVector(dx: 4, dy: 0) : CGVector(dx: 0, dy: 4)
+                for end in [start, end] {
+                    context.move(to: CGPoint(x: end.x - tick.dx, y: end.y - tick.dy))
+                    context.addLine(to: CGPoint(x: end.x + tick.dx, y: end.y + tick.dy))
+                }
+            }
+        }
+        context.strokePath()
     }
 }
 

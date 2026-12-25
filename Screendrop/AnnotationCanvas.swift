@@ -6,32 +6,6 @@
 import AppKit
 import SwiftUI
 
-private enum AnnotationCanvasCursor: Equatable {
-    case arrow
-    case placement
-    case openHand
-    case closedHand
-    case crosshair
-    case resize(CropHandle)
-
-    var nsCursor: NSCursor {
-        switch self {
-        case .arrow:
-            .arrow
-        case .placement:
-            .annotationPlus
-        case .openHand:
-            .openHand
-        case .closedHand:
-            .closedHand
-        case .crosshair:
-            .crosshair
-        case .resize(let handle):
-            .frameResize(position: handle.frameResizePosition, directions: .all)
-        }
-    }
-}
-
 extension CropHandle {
     var frameResizePosition: NSCursor.FrameResizePosition {
         switch self {
@@ -57,14 +31,8 @@ struct AnnotationCanvas: View {
     let onEditorInteraction: () -> Void
 
     @Environment(\.displayScale) private var displayScale
-    @State private var hasActiveInteraction = false
-    /// Resets however the gesture ends. A drag the system cancels never calls
-    /// `onEnded`, and would leave the interaction open.
-    @GestureState private var isPointerDown = false
-    /// The active drag began in crop mode, so it ends there too.
-    @State private var isCropGesture = false
-    @State private var hoveredLocation: CGPoint?
-    @State private var currentCursor: AnnotationCanvasCursor = .arrow
+    /// The pointer is over the canvas with no button down.
+    @State private var isPointerIdle = false
     @State private var clippedBlur = AnnotationProgressiveBlurPreview()
     @State private var liveScene = AnnotationLiveScene()
 
@@ -142,6 +110,15 @@ struct AnnotationCanvas: View {
                     .allowsHitTesting(false)
                 }
 
+                canvasInput(
+                    viewport: viewport,
+                    imageFrame: imageFrame,
+                    boundaryFrame: boundaryFrame,
+                    projection: effectiveCamera.hasEffect ? projection : nil,
+                    visibleCanvasFrame: displayLayout.canvasFrame
+                )
+                .frame(width: proxy.size.width, height: proxy.size.height)
+
                 // Not on a tilted screenshot, whose edges aren't where the
                 // layout has them.
                 if showsFrameHandles, model.backgroundSettings.isEnabled, !effectiveCamera.hasEffect,
@@ -150,7 +127,7 @@ struct AnnotationCanvas: View {
                         model: model,
                         viewport: viewport,
                         geometry: screenshotGeometry,
-                        isPointerOverCanvas: hoveredLocation != nil && !hasActiveInteraction,
+                        isPointerOverCanvas: isPointerIdle,
                         onEditorInteraction: onEditorInteraction
                     )
                 }
@@ -160,27 +137,6 @@ struct AnnotationCanvas: View {
             // this viewport. Fit padding belongs to the camera, not the view.
             .clipped()
             .coordinateSpace(.named(AnnotationCanvasCoordinateSpace.name))
-            .contentShape(Rectangle())
-            .background(
-                AnnotationCanvasInputHandler(
-                    onPan: { dx, dy in model.panBy(dx: dx, dy: dy) },
-                    onZoom: { factor, anchor in model.zoomBy(factor, anchor: anchor) },
-                    onBeginPinch: { anchor in
-                        model.beginCanvasPinch(at: anchor, visibleViewport: viewport)
-                    },
-                    onPinch: model.updateCanvasPinch,
-                    onEndPinch: model.endCanvasPinch
-                )
-            )
-            .gesture(interactionGesture(
-                imageFrame: imageFrame,
-                boundaryFrame: boundaryFrame,
-                projection: projection,
-                visibleCanvasFrame: effectiveCamera.hasEffect ? displayLayout.canvasFrame : nil
-            ))
-            .onChange(of: isPointerDown) { _, isDown in
-                if !isDown { finishCancelledInteraction(imageFrame: imageFrame, boundaryFrame: boundaryFrame) }
-            }
             .onChange(of: viewport.layout, initial: true) { _, layout in
                 if let layout { model.canvasViewport.configure(layout) }
             }
@@ -202,34 +158,8 @@ struct AnnotationCanvas: View {
                     model.autoscrollCropDrag(elapsed: min(elapsed, 0.05))
                 }
             }
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    if effectiveCamera.hasEffect && !displayLayout.canvasFrame.contains(location) {
-                        hoveredLocation = nil
-                        setCursor(.arrow)
-                        return
-                    }
-                    let mappedLocation = projection.unproject(location)
-                    hoveredLocation = mappedLocation
-                    updateCursor(at: mappedLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                case .ended:
-                    hoveredLocation = nil
-                    setCursor(.arrow)
-                }
-            }
-            .onChange(of: model.selectedTool) { _, _ in
-                refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
-            .onChange(of: model.revision) { _, _ in
-                refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
-            .onChange(of: model.selectionCount) { _, _ in
-                refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
             .onDisappear {
                 model.endCanvasPinch()
-                setCursor(.arrow)
                 clippedBlur.stop()
                 liveScene.stop()
                 Task { await AnnotationProgressiveBlurPreviewWorker.shared.releaseResources() }
@@ -426,11 +356,9 @@ struct AnnotationCanvas: View {
             // per-item SwiftUI views, which each owned their own geometry and could not agree
             // with the exporter.
             annotationLayer(role: annotationRole, geometry: screenshotGeometry, clipCorners: clipCorners)
-            // Hit testing is declined everywhere except the text caret, so the drag gesture that
-            // drives the engine still receives everything else.
             .frame(width: viewportSize.width, height: viewportSize.height)
 
-            if annotationRole.hostsCaret {
+            if annotationRole.isBase {
                 // Always mounted, so the box rides the image's move into and out
                 // of crop mode instead of appearing at its destination.
                 AnnotationCropOverlay(
@@ -592,111 +520,56 @@ struct AnnotationCanvas: View {
         )
     }
 
-    private func interactionGesture(
+    /// The pointer, the keys and the caret, over everything drawn.
+    private func canvasInput(
+        viewport: AnnotationCanvasViewport,
         imageFrame: CGRect,
         boundaryFrame: CGRect,
-        projection: AnnotationCameraProjection,
-        visibleCanvasFrame: CGRect?
-    ) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .updating($isPointerDown) { _, isDown, _ in isDown = true }
-            .onChanged { value in
-                // Crop mode has no camera effect, so viewport points are used as is.
-                if isCropGesture || (!hasActiveInteraction && model.isCropping) {
-                    if !hasActiveInteraction {
-                        hasActiveInteraction = true
-                        isCropGesture = true
-                        onEditorInteraction()
-                        model.beginCropDrag(at: value.startLocation)
-                    }
-                    model.updateCropDrag(to: value.location)
-                    updateCursor(at: value.location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                    return
-                }
-                guard hasActiveInteraction || visibleCanvasFrame?.contains(value.startLocation) != false else {
-                    return
-                }
-                let startLocation = projection.unproject(value.startLocation)
-                let location = projection.unproject(value.location)
-                if !hasActiveInteraction {
-                    hasActiveInteraction = true
-                    onEditorInteraction()
-                    model.beginInteraction(at: startLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                }
-
-                model.updateInteraction(to: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                updateCursor(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
-            .onEnded { value in
-                guard hasActiveInteraction else { return }
-                if isCropGesture {
-                    model.endCropDrag()
-                    isCropGesture = false
-                    hasActiveInteraction = false
-                    updateCursor(at: value.location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                    return
-                }
-                let location = projection.unproject(value.location)
-                model.endInteraction(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                hasActiveInteraction = false
-                updateCursor(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
+        projection: AnnotationCameraProjection?,
+        visibleCanvasFrame: CGRect
+    ) -> some View {
+        var input = AnnoCanvasInput(
+            editor: model.engine,
+            canvasFrame: viewport.frame,
+            imageFrame: imageFrame,
+            imageSize: model.imageSize,
+            boundaryFrame: boundaryFrame
+        )
+        if let projection {
+            input.unproject = { projection.unproject($0) }
+            input.activeRect = visibleCanvasFrame
+        }
+        input.crop = model.isCropping ? cropInput : nil
+        input.revision = model.revision
+        input.onPress = onEditorInteraction
+        input.onRelease = { model.syncStyleFromSelection() }
+        input.onIdleHover = { isPointerIdle = $0 }
+        input.onPan = { model.panBy(dx: $0, dy: $1) }
+        input.onZoom = { model.zoomBy($0, anchor: $1) }
+        input.onBeginPinch = { model.beginCanvasPinch(at: $0, visibleViewport: viewport) }
+        input.onPinch = { model.updateCanvasPinch(factor: $0) }
+        input.onEndPinch = { model.endCanvasPinch() }
+        return input
     }
 
-    /// Ends an interaction whose drag was cancelled, where it got to. After an
-    /// ordinary release `onEnded` has already done so and nothing is left.
-    private func finishCancelledInteraction(imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard hasActiveInteraction else { return }
-        if isCropGesture {
-            model.endCropDrag()
-        } else {
-            model.endInterruptedInteraction(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-        }
-        isCropGesture = false
-        hasActiveInteraction = false
-        refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-    }
-
-    private func refreshCursor(imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard let hoveredLocation else { return }
-        updateCursor(at: hoveredLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-    }
-
-    private func updateCursor(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
-        if model.isCropping {
-            setCursor(cropCursor(at: location))
-            return
-        }
-        guard model.containsInteractionPoint(location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) else {
-            setCursor(.arrow)
-            return
-        }
-
-        if hasActiveInteraction {
-            setCursor(model.isTransformingExistingAnnotation ? .closedHand : .placement)
-        } else if model.hoveredAnnotation(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) != nil {
-            setCursor(.openHand)
-        } else if model.selectedTool == .select {
-            setCursor(.arrow)
-        } else {
-            setCursor(.placement)
-        }
+    /// Crop mode has no camera effect, so its points are the viewport's as they are.
+    private var cropInput: AnnoCanvasInput.Crop {
+        AnnoCanvasInput.Crop(
+            begin: { model.beginCropDrag(at: $0) },
+            move: { model.updateCropDrag(to: $0) },
+            end: { model.endCropDrag() },
+            cursor: cropCursor
+        )
     }
 
     /// The drag's own cursor while dragging, so a fast pointer can't flicker
     /// it through other zones; otherwise whatever a press would grab.
-    private func cropCursor(at location: CGPoint) -> AnnotationCanvasCursor {
+    private func cropCursor(at location: CGPoint) -> NSCursor {
         switch model.cropDrag?.target ?? model.cropTarget(at: location) {
-        case .handle(let handle): .resize(handle)
+        case .handle(let handle): .frameResize(position: handle.frameResizePosition, directions: .all)
         case .move: model.isCropDragging ? .closedHand : .openHand
         case .newSelection: .crosshair
         }
-    }
-
-    private func setCursor(_ cursor: AnnotationCanvasCursor) {
-        guard currentCursor != cursor else { return }
-        currentCursor = cursor
-        cursor.nsCursor.set()
     }
 }
 

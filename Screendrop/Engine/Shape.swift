@@ -312,8 +312,8 @@ nonisolated struct AnnoShape: Codable, Equatable, Identifiable {
     var isFilled: Bool {
         switch kind {
         case let .geo(p): p.fill != .none
-        case let .draw(p): p.isClosed
-        case .arrow: false
+        // A closed stroke is still only a line.
+        case .draw, .arrow: false
         // Text, redactions, the highlight and numbered callouts are solid objects.
         case .text, .redaction, .highlight, .numbered, .pointer: true
         }

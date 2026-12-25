@@ -9,110 +9,13 @@ import Foundation
 /// goes through that - so panning, zooming and the background layout stay owned by the existing
 /// Screendrop chrome while the engine stays a pure model.
 
-/// Which part of the selection the pointer grabbed.
-enum AnnoSelectionHandle: Equatable {
-    case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-    case rotate(corner: Int)
-    /// An arrow's own handles.
-    case arrowStart, arrowMiddle, arrowEnd
-
-    var isCorner: Bool {
-        switch self {
-        case .topLeft, .topRight, .bottomRight, .bottomLeft: true
-        default: false
-        }
-    }
-
-    /// The point of the selection box that stays put while this handle is dragged, in 0...1.
-    var anchor: Vec? {
-        switch self {
-        case .topLeft: Vec(1, 1)
-        case .top: Vec(0.5, 1)
-        case .topRight: Vec(0, 1)
-        case .right: Vec(0, 0.5)
-        case .bottomRight: Vec(0, 0)
-        case .bottom: Vec(0.5, 0)
-        case .bottomLeft: Vec(1, 0)
-        case .left: Vec(1, 0.5)
-        default: nil
-        }
-    }
-
-    /// Which axes this handle scales.
-    var scalesX: Bool {
-        switch self {
-        case .top, .bottom: false
-        case .topLeft, .topRight, .bottomRight, .bottomLeft, .left, .right: true
-        default: false
-        }
-    }
-
-    var scalesY: Bool {
-        switch self {
-        case .left, .right: false
-        case .topLeft, .topRight, .bottomRight, .bottomLeft, .top, .bottom: true
-        default: false
-        }
-    }
-}
-
-/// The selection's frame: a box in some space, plus the transform from that space to the page.
-/// For a single shape that's the shape's own space, so a rotated shape gets a rotated frame.
-struct AnnoSelectionBounds {
-    var box: Box
-    var transform: Mat
-
-    var pageCorners: [Vec] { transform.applyToPoints(box.corners) }
-    var pageCenter: Vec { transform.applyToPoint(box.center) }
-
-    func pagePoint(_ normalized: Vec) -> Vec {
-        transform.applyToPoint(Vec(box.x + box.w * normalized.x, box.y + box.h * normalized.y))
-    }
-}
-
-/// The interaction state machine. Each case holds what the drag needs to keep going.
-enum AnnoInteraction {
-    case idle
-    case drawing(id: AnnoShapeID, origin: Vec)
-    case creatingGeo(id: AnnoShapeID, origin: Vec)
-    case creatingArrow(id: AnnoShapeID)
-    case brushing(origin: Vec)
-    case translating(origin: Vec, initial: [AnnoShapeID: Vec])
-    case resizing(handle: AnnoSelectionHandle, bounds: AnnoSelectionBounds, initial: AnnoDocument.Snapshot)
-    case rotating(center: Vec, startAngle: Double, initial: AnnoDocument.Snapshot)
-    case draggingArrowHandle(id: AnnoShapeID, handle: AnnoSelectionHandle)
-}
-
-/// What the canvas view knows about a pointer event.
-struct PointerInfo {
-    var screenPoint: Vec
-    var pagePoint: Vec
-    var pressure: Double = 0.5
-    var isPen = false
-    var shift = false
-    var alt = false
-    var command = false
-}
-
-/// Where the page sits on screen.
-struct AnnoViewport {
-    /// The image's frame in view coordinates.
-    var imageFrame: CGRect = .zero
-    /// The image's size in pixels - the extent of page space.
-    var imageSize: CGSize = .zero
-
-    /// View points per page unit.
-    var scale: Double {
-        guard imageSize.width > 0, imageFrame.width > 0 else { return 1 }
-        return Double(imageFrame.width / imageSize.width)
-    }
-}
-
 @MainActor
 final class AnnoEditor {
     private(set) var document = AnnoDocument()
     var selectedIds: Set<AnnoShapeID> = []
-    var viewport = AnnoViewport()
+    var viewport = AnnoViewport() {
+        didSet { if viewport != oldValue { onViewportChange?() } }
+    }
     /// Processed redactions, shared by every canvas layer that draws this document.
     let redactionPreviews = AnnoRedactionPreviewCache()
 
@@ -138,9 +41,14 @@ final class AnnoEditor {
     var currentArrowheadStart: Arrowhead = .none
     var currentArrowheadEnd: Arrowhead = .arrow
 
-    /// The text shape currently being typed into. The canvas puts a text view over it and skips
-    /// drawing it, so the two don't double up.
+    /// The shape being typed into: a text, or a callout's number. The canvas goes on drawing it;
+    /// the text view over it only adds the caret and the selected range.
     var editingTextId: AnnoShapeID?
+    /// What to select in it as it opens.
+    var textSelection = TextSelection.all
+    enum TextStyleKey { case bold, italic, underline }
+    /// ⌘B, ⌘I and ⌘U while typing.
+    var onTextStyleKey: ((TextStyleKey) -> Void)?
     var onEditingTextChanged: ((AnnoShapeID?) -> Void)?
 
     /// The part of page space an export contains: the image, or the whole
@@ -153,6 +61,17 @@ final class AnnoEditor {
     private(set) var brush: Box?
     /// The shape an arrow terminal would bind to if the pointer were released now.
     private(set) var hintedBindingId: AnnoShapeID?
+    /// The shape a click would pick up.
+    private(set) var hoveredId: AnnoShapeID?
+    /// What the drag is held against.
+    private(set) var snapGuides: [SnapGuide] = []
+
+    /// Whether the last press could be the first of a double click. One that drew something or
+    /// closed a text can't.
+    var lastPressCanDouble = false
+
+    /// An undo step a drag has open, and what was selected before it.
+    private var openStep: (selection: Set<AnnoShapeID>, tool: AnnotationTool)?
 
     private var undoStack: [AnnoDocument.Snapshot] = []
     private var redoStack: [AnnoDocument.Snapshot] = []
@@ -171,12 +90,23 @@ final class AnnoEditor {
 
     /// Called after every change, for the canvas to redraw itself.
     var onChange: (() -> Void)?
+    /// Called when only what is drawn over the shapes changed.
+    var onOverlayChange: (() -> Void)?
+    /// Called when the page moves under the view, for the caret to follow.
+    var onViewportChange: (() -> Void)?
 
     func notifyChanged() { onChange?() }
 
     func setInteraction(_ interaction: AnnoInteraction) { self.interaction = interaction }
     func setBrush(_ brush: Box?) { self.brush = brush }
     func setHintedBinding(_ id: AnnoShapeID?) { hintedBindingId = id }
+    func setSnapGuides(_ guides: [SnapGuide]) { snapGuides = guides }
+
+    func setHovered(_ id: AnnoShapeID?) {
+        guard hoveredId != id else { return }
+        hoveredId = id
+        onOverlayChange?()
+    }
 
     // MARK: - Camera
 
@@ -211,6 +141,12 @@ final class AnnoEditor {
         selectedIds.removeAll()
         editingTextId = nil
         interaction = .idle
+        openStep = nil
+        brush = nil
+        hintedBindingId = nil
+        hoveredId = nil
+        snapGuides = []
+        onEditingTextChanged?(nil)
         undoStack.removeAll()
         redoStack.removeAll()
         redoBeforeMark.removeAll()
@@ -243,23 +179,51 @@ final class AnnoEditor {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
-    func undo() {
-        guard let snapshot = undoStack.popLast() else { return }
-        redoStack.append(document.snapshot())
-        styleStream = nil
-        document.restore(snapshot)
-        selectedIds = selectedIds.filter { document.shape($0) != nil }
-        stopEditingText()
-        notifyChanged()
+    /// Opens the step a drag makes, so that Escape can take it back whole.
+    func beginStep() {
+        guard openStep == nil else { return }
+        openStep = (selectedIds, tool)
+        markUndo()
     }
 
-    func redo() {
-        guard let snapshot = redoStack.popLast() else { return }
-        undoStack.append(document.snapshot())
+    /// Closes the step, dropping it if the drag came to nothing.
+    func endStep() {
+        guard openStep != nil else { return }
+        openStep = nil
+        discardEmptyUndoStep()
+    }
+
+    /// Takes the open step back, as if the drag had never started.
+    func cancelStep() {
+        guard let step = openStep, let snapshot = undoStack.popLast() else { return }
+        openStep = nil
+        document.restore(snapshot)
+        redoStack = redoBeforeMark
+        redoBeforeMark = []
+        tool = step.tool
+        selectedIds = step.selection.filter { document.shape($0) != nil }
+    }
+
+    func undo() { stepHistory(from: \.undoStack, to: \.redoStack) }
+    func redo() { stepHistory(from: \.redoStack, to: \.undoStack) }
+
+    private func stepHistory(
+        from source: ReferenceWritableKeyPath<AnnoEditor, [AnnoDocument.Snapshot]>,
+        to destination: ReferenceWritableKeyPath<AnnoEditor, [AnnoDocument.Snapshot]>
+    ) {
+        // Mid-drag, undo means the drag.
+        if !interaction.isIdle {
+            cancelInteraction()
+            return
+        }
+        // What is being typed is a step like any other once it is closed.
+        stopEditingText()
+        guard let snapshot = self[keyPath: source].popLast() else { return }
+        self[keyPath: destination].append(document.snapshot())
         styleStream = nil
         document.restore(snapshot)
         selectedIds = selectedIds.filter { document.shape($0) != nil }
-        stopEditingText()
+        if let hoveredId, document.shape(hoveredId) == nil { self.hoveredId = nil }
         notifyChanged()
     }
 
@@ -276,117 +240,11 @@ final class AnnoEditor {
         guard !selected.isEmpty else { return nil }
         if selected.count == 1 {
             let shape = selected[0]
-            return AnnoSelectionBounds(box: document.geometry(shape).bounds, transform: shape.pageTransform)
+            return AnnoSelectionBounds(box: document.geometry(shape).bounds, transform: shape.pageTransform, rotation: shape.rotation)
         }
         let boxes = selected.compactMap { document.pageBounds($0.id) }
         guard !boxes.isEmpty else { return nil }
         return AnnoSelectionBounds(box: Box.common(boxes), transform: .identity)
-    }
-
-    /// The shape under a page point, topmost first, with a margin that grows as you zoom out so
-    /// thin strokes stay clickable.
-    func hitShape(at pagePoint: Vec) -> AnnoShape? {
-        let margin = Swift.max(4, pageDistance(forScreen: 8))
-        for shape in document.shapes.reversed() {
-            let localPoint = document.pointInShapeSpace(shape, pagePoint)
-            let geometry = document.geometry(shape)
-            if geometry.hitTestPoint(localPoint, margin: margin, hitInside: shape.isFilled) {
-                return shape
-            }
-        }
-        return nil
-    }
-
-    /// Shapes overlapping a page-space box, for brush selection.
-    func shapes(in box: Box) -> [AnnoShape] {
-        let polygon = box.corners
-        return document.shapes.filter { shape in
-            let localPolygon = shape.pageTransform.inverse.applyToPoints(polygon)
-            return document.geometry(shape).overlapsPolygon(localPolygon)
-        }
-    }
-
-    func selectAll() {
-        selectedIds = Set(document.shapes.map { $0.id })
-        tool = .select
-        notifyChanged()
-    }
-
-    func deleteSelected() {
-        guard !selectedIds.isEmpty else { return }
-        markUndo()
-        document.delete(selectedIds)
-        selectedIds.removeAll()
-        stopEditingText()
-        notifyChanged()
-    }
-
-    func nudgeSelected(dx: Double, dy: Double) {
-        guard !selectedIds.isEmpty else { return }
-        var dx = dx
-        var dy = dy
-        // Arrow keys stop at the boundary too.
-        if let limits = pageLimits {
-            let boxes = selectedIds.compactMap { document.pageBounds($0) }
-            if !boxes.isEmpty {
-                let box = Box.common(boxes)
-                dx = Swift.max(limits.minX - box.minX, Swift.min(dx, limits.maxX - box.maxX))
-                dy = Swift.max(limits.minY - box.minY, Swift.min(dy, limits.maxY - box.maxY))
-            }
-        }
-        guard dx != 0 || dy != 0 else { return }
-        markUndo()
-        for id in selectedIds {
-            document.update(id) { shape in
-                shape.x += dx
-                shape.y += dy
-            }
-        }
-        notifyChanged()
-    }
-
-    /// Which selection handle, if any, is under a screen point. Handles are tested in screen space
-    /// so they stay the same size to grab at every zoom level.
-    func handle(at screenPoint: Vec) -> AnnoSelectionHandle? {
-        guard let bounds = selectionBounds else { return nil }
-        let hitRadius = 9.0
-
-        // A lone arrow gets its own three handles instead of a resize frame.
-        if selectedIds.count == 1, let shape = selectedShapes.first, shape.isArrow,
-           let info = document.arrowInfo(shape.id) {
-            let transform = shape.pageTransform
-            let candidates: [(AnnoSelectionHandle, Vec)] = [
-                (.arrowStart, info.start.handle),
-                (.arrowMiddle, info.middle),
-                (.arrowEnd, info.end.handle),
-            ]
-            for (handle, localPoint) in candidates {
-                let screen = pageToScreen(transform.applyToPoint(localPoint))
-                if Vec.dist(screen, screenPoint) <= hitRadius { return handle }
-            }
-            return nil
-        }
-
-        let handles: [(AnnoSelectionHandle, Vec)] = [
-            (.topLeft, Vec(0, 0)), (.top, Vec(0.5, 0)), (.topRight, Vec(1, 0)),
-            (.right, Vec(1, 0.5)), (.bottomRight, Vec(1, 1)), (.bottom, Vec(0.5, 1)),
-            (.bottomLeft, Vec(0, 1)), (.left, Vec(0, 0.5)),
-        ]
-        for (handle, normalized) in handles {
-            let screen = pageToScreen(bounds.pagePoint(normalized))
-            if Vec.dist(screen, screenPoint) <= hitRadius { return handle }
-        }
-
-        // The rotate handles sit just outside each corner.
-        let corners = [Vec(0, 0), Vec(1, 0), Vec(1, 1), Vec(0, 1)]
-        let center = pageToScreen(bounds.pageCenter)
-        for (i, normalized) in corners.enumerated() {
-            let screen = pageToScreen(bounds.pagePoint(normalized))
-            let outward = Vec.sub(screen, center).uni
-            let rotatePoint = Vec.add(screen, Vec.mul(outward, 14))
-            if Vec.dist(rotatePoint, screenPoint) <= hitRadius { return .rotate(corner: i) }
-        }
-        return nil
     }
 
     // MARK: - Style
@@ -407,22 +265,33 @@ final class AnnoEditor {
 
     /// Controls that send a stream of values while they are dragged.
     enum StyleControl {
-        case strokeWidth, redactionDensity, fontSize
+        case strokeWidth, redactionDensity, fontSize, nudge
     }
 
     /// Restyles the selection. Values streaming from one `control` collapse into one undo step, so
     /// a slider drag neither takes fifty undos to reverse nor pushes real history off the stack.
     func applyStyleToSelection(from control: StyleControl? = nil, _ apply: (inout AnnoShape) -> Void) {
         guard !selectedIds.isEmpty else { return }
+        performStream(control) {
+            for shape in selectedShapes {
+                var next = shape
+                apply(&next)
+                // Text grows from where it is aligned to, whatever made it grow.
+                if let before = shape.textProps, let after = next.textProps { shiftToAlignment(&next, before, after) }
+                if next != shape { document.update(next) }
+            }
+        }
+    }
+
+    /// Runs a change as an undo step of its own, or as part of the one the same control just made.
+    func performStream(_ control: StyleControl?, _ change: () -> Void) {
         let now = ContinuousClock.now
         let continuesStream = styleStream.map {
             $0.control == control && $0.selection == selectedIds
                 && $0.documentVersion == document.version && now - $0.time < .milliseconds(700)
         } ?? false
         if !continuesStream { markUndo() }
-        for id in selectedIds {
-            document.update(id) { apply(&$0) }
-        }
+        change()
         styleStream = control.map {
             StyleStream(control: $0, selection: selectedIds, documentVersion: document.version, time: now)
         }

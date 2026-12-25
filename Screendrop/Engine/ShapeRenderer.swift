@@ -23,8 +23,8 @@ nonisolated struct RenderElement {
         case numbered(NumberedProps)
         /// The mouse pointer's artwork, filling the shape's box.
         case pointer(PointerProps)
-        /// Glyph outlines, already positioned in the shape's local space.
-        case glyphs(CGPath)
+        /// Text, already positioned in the shape's local space.
+        case glyphs(TextMeasure.Glyphs)
     }
 
     var content: Content
@@ -74,7 +74,7 @@ nonisolated enum AnnoShapeRenderer {
     private static func textElements(_ props: TextProps) -> [RenderElement] {
         guard !props.text.isEmpty else { return [] }
         return [RenderElement(
-            content: .glyphs(TextMeasure.glyphPath(props)),
+            content: .glyphs(TextMeasure.glyphs(props)),
             fill: props.swatch.nsColor,
             stroke: nil,
             // Non-zero, not even-odd. OpenType contours are wound so that counters (the hole in an

@@ -59,13 +59,18 @@ enum EditorLifetimeCheck {
         blur.w = 300
         blur.h = 200
         let shape = AnnoShape(x: 40, y: 40, kind: .redaction(blur))
-        model.engine.replaceDocument(shapes: [shape, AnnoShape(x: 200, y: 200, kind: .geo(GeoProps()))])
+        var text = TextProps()
+        text.text = "Words"
+        let words = AnnoShape(x: 60, y: 300, kind: .text(text))
+        model.engine.replaceDocument(shapes: [shape, AnnoShape(x: 200, y: 200, kind: .geo(GeoProps())), words])
         let views = await show(AnnotationCanvas(model: model, image: image, onEditorInteraction: {})) {
             for _ in 0..<20 {
                 model.engine.selectedIds = [shape.id]
                 model.engine.nudgeSelected(dx: 3, dy: 2)
                 try? await Task.sleep(for: .milliseconds(16))
             }
+            // Closed in the middle of typing.
+            model.engine.startEditingText(words.id)
         }
         model.releaseEditorResources()
         return views + [Weak("model", model), Weak("engine", model.engine)]
@@ -100,7 +105,7 @@ enum EditorLifetimeCheck {
         var views = [Weak("hosting view", host)]
         func collect(_ view: NSView) {
             let name = String(describing: type(of: view))
-            if ["AnnoCanvasNSView", "SurfaceHostView"].contains(name) || name.contains("Player") {
+            if ["AnnoCanvasNSView", "AnnoCanvasInputView", "AnnoTextEditorOverlay", "AnnoCaretView", "SurfaceHostView"].contains(name) || name.contains("Player") {
                 views.append(Weak(name, view))
             }
             view.subviews.forEach(collect)

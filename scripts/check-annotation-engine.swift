@@ -506,6 +506,8 @@ struct AnnotationEngineCheck {
         checkBoundArrow()
         checkRedactions()
         checkUndo()
+        checkInteraction()
+        writePictures()
         checkSaveOver()
         checkShadow()
         await checkLiveScene()

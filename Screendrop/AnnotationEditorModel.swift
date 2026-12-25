@@ -98,7 +98,8 @@ final class AnnotationEditorModel {
     @ObservationIgnored private var wallpaperCacheLease: BoundedCGImageCache.Lease?
     @ObservationIgnored private var smartRedactionTask: Task<Void, Never>?
     private var smartRedactionGeneration = UUID()
-    @ObservationIgnored private var lastInteractionLocation: CGPoint?
+    /// The selection the inspector's values were last taken from.
+    @ObservationIgnored private var syncedSelection: Set<AnnoShapeID> = []
 
     /// Every model with a screenshot loaded, so quitting can ask about edits
     /// that aren't saved. macOS doesn't ask a window before the app quits.
@@ -113,7 +114,18 @@ final class AnnotationEditorModel {
         // a background export of a shown pointer can draw it.
         AnnoPointerArtwork.prepare()
         engine.onChange = { [weak self] in
-            self?.revision &+= 1
+            guard let self else { return }
+            revision &+= 1
+            if selectedTool != engine.tool { selectedTool = engine.tool }
+            if engine.selectedIds != syncedSelection { syncStyleFromSelection() }
+        }
+        engine.onTextStyleKey = { [weak self] key in
+            guard let self else { return }
+            switch key {
+            case .bold: selectedTextIsBold.toggle()
+            case .italic: selectedTextIsItalic.toggle()
+            case .underline: selectedTextIsUnderline.toggle()
+            }
         }
     }
 
@@ -123,13 +135,6 @@ final class AnnotationEditorModel {
     var bindings: [ArrowBinding] { engine.document.bindings }
     var selectionCount: Int { engine.selectedIds.count }
     var editingTextID: AnnoShapeID? { engine.editingTextId }
-
-    var isTransformingExistingAnnotation: Bool {
-        switch engine.interaction {
-        case .translating, .resizing, .rotating, .draggingArrowHandle: true
-        default: false
-        }
-    }
 
     private var selectedShape: AnnoShape? {
         engine.selectedIds.count == 1 ? engine.selectedShapes.first : nil
@@ -353,98 +358,6 @@ final class AnnotationEditorModel {
         savedSnapshot = currentSnapshot()
     }
 
-    // MARK: - Pointer
-
-    /// Keep the engine's camera in step with where the canvas is drawing the image.
-    func updateViewport(imageFrame: CGRect) {
-        engine.viewport = AnnoViewport(imageFrame: imageFrame, imageSize: imageSize)
-    }
-
-    /// Tells the engine which part of the page an export contains, so moved
-    /// and resized shapes stay inside it.
-    private func updatePageLimits(boundaryFrame: CGRect) {
-        guard !boundaryFrame.isEmpty else {
-            engine.pageLimits = nil
-            return
-        }
-        let topLeft = engine.screenToPage(Vec(boundaryFrame.origin))
-        let bottomRight = engine.screenToPage(Vec(CGPoint(x: boundaryFrame.maxX, y: boundaryFrame.maxY)))
-        engine.pageLimits = Box(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y)
-    }
-
-    private func pointer(at location: CGPoint) -> PointerInfo {
-        let flags = NSEvent.modifierFlags
-        let screenPoint = Vec(location)
-        return PointerInfo(
-            screenPoint: screenPoint,
-            pagePoint: engine.screenToPage(screenPoint),
-            shift: flags.contains(.shift),
-            alt: flags.contains(.option),
-            command: flags.contains(.command)
-        )
-    }
-
-    func beginInteraction(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard !isCropping else { return }
-        lastInteractionLocation = location
-        updateViewport(imageFrame: imageFrame)
-        updatePageLimits(boundaryFrame: boundaryFrame)
-        // Drawing tools only start on the image (or its canvas), which is all
-        // an export contains. A press outside still ends text editing.
-        // Selecting is allowed everywhere so edge handles stay reachable.
-        if engine.tool != .select, !boundaryFrame.contains(location) {
-            engine.stopEditingText()
-            selectedTool = engine.tool
-            return
-        }
-        engine.pointerDown(pointer(at: location))
-        selectedTool = engine.tool
-        syncStyleFromSelection()
-    }
-
-    func updateInteraction(to location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard !isCropping else { return }
-        lastInteractionLocation = location
-        updateViewport(imageFrame: imageFrame)
-        engine.pointerMove(pointer(at: drawingLocation(location, in: boundaryFrame)))
-        selectedTool = engine.tool
-    }
-
-    func endInteraction(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard !isCropping else { return }
-        lastInteractionLocation = nil
-        updateViewport(imageFrame: imageFrame)
-        engine.pointerUp(pointer(at: drawingLocation(location, in: boundaryFrame)))
-        selectedTool = engine.tool
-        syncStyleFromSelection()
-    }
-
-    /// Closes an interaction whose release never arrived, where it got to.
-    func endInterruptedInteraction(imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard let lastInteractionLocation else { return }
-        endInteraction(at: lastInteractionLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-    }
-
-    /// A shape being drawn stops at the boundary rather than running off
-    /// the image. Moving and resizing existing shapes is left free.
-    private func drawingLocation(_ location: CGPoint, in boundaryFrame: CGRect) -> CGPoint {
-        guard engine.tool != .select, !boundaryFrame.isEmpty else { return location }
-        return CGPoint(
-            x: min(max(location.x, boundaryFrame.minX), boundaryFrame.maxX),
-            y: min(max(location.y, boundaryFrame.minY), boundaryFrame.maxY)
-        )
-    }
-
-    func hoveredAnnotation(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) -> AnnoShape? {
-        guard boundaryFrame.contains(location) else { return nil }
-        updateViewport(imageFrame: imageFrame)
-        return engine.hitShape(at: engine.screenToPage(Vec(location)))
-    }
-
-    func containsInteractionPoint(_ location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) -> Bool {
-        boundaryFrame.contains(location)
-    }
-
     // MARK: - Tools and style
 
     func selectTool(_ tool: AnnotationTool) {
@@ -500,7 +413,8 @@ final class AnnotationEditorModel {
     }
 
     /// Pull the inspector's values from whatever is selected, so selecting a shape shows its style.
-    private func syncStyleFromSelection() {
+    func syncStyleFromSelection() {
+        syncedSelection = engine.selectedIds
         guard let shape = selectedShape else { return }
         if let swatch = shape.swatch, shape.tool.supportsColorStyle {
             selectedSwatch = swatch
@@ -515,6 +429,12 @@ final class AnnotationEditorModel {
             engine.currentRedactionDensity = props.density
         }
         if let props = shape.textProps {
+            engine.currentFontFamily = props.fontFamily
+            engine.currentTextFontSize = props.fontSize
+            engine.currentTextIsBold = props.isBold
+            engine.currentTextIsItalic = props.isItalic
+            engine.currentTextIsUnderline = props.isUnderline
+            engine.currentTextAlign = props.align
             textFontFamily = props.fontFamily
             textFontSize = CGFloat(props.fontSize)
             textIsBold = props.isBold
@@ -531,16 +451,40 @@ final class AnnotationEditorModel {
     }
 
     func selectAllAnnotations() {
-        selectedTool = .select
         engine.selectAll()
+    }
+
+    /// Runs an editing key. False when it had nothing to act on, for the key to go on.
+    func perform(_ command: AnnotationEditCommand) -> Bool {
+        guard !isCropping else { return false }
+        let hasSelection = !engine.selectedIds.isEmpty
+        switch command {
+        case let .nudge(step):
+            guard hasSelection else { return false }
+            engine.nudgeSelected(dx: step.width, dy: step.height)
+        case .escape:
+            return engine.escape()
+        case .editText:
+            return engine.editSelectedText()
+        case .duplicate:
+            engine.duplicateSelected()
+        case .copy:
+            guard hasSelection else { return false }
+            engine.copySelected()
+        case .cut:
+            guard hasSelection else { return false }
+            engine.cutSelected()
+        case .paste:
+            guard AnnoEditor.canPaste() else { return false }
+            engine.paste()
+        case let .order(change):
+            engine.reorderSelected(change)
+        }
+        return true
     }
 
     func commitTextEditing() {
         engine.stopEditingText()
-    }
-
-    func setText(_ text: String, for id: AnnoShapeID) {
-        engine.updateEditingText(id, to: text)
     }
 
     var canUndo: Bool {

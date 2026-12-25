@@ -27,6 +27,9 @@ nonisolated enum AnnoTheme {
         }
     }
 
+    /// Lines showing what a drag is held against, apart from the selection's blue.
+    static let snapGuide = dynamic(light: "#f5317f", dark: "#ff4d94")
+
     /// What a selection handle is filled with, so handles read as holes punched in the frame.
     static let handleFill = dynamic(light: "#ffffff", dark: "#2a2a2c")
 }

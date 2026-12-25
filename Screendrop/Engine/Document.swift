@@ -158,6 +158,33 @@ nonisolated final class AnnoDocument {
         invalidate(stale)
     }
 
+    /// Moves shapes up or down among those painted in the same pass. Redactions, highlights and the
+    /// rest each keep to their own, so stepping past a shape of another kind would do nothing.
+    func reorder(_ ids: Set<AnnoShapeID>, _ change: AnnoEditor.OrderChange) {
+        var next = shapes
+        for pass in 0..<3 {
+            let slots = shapes.indices.filter { Self.pass(shapes[$0]) == pass }
+            var order = slots.map { shapes[$0] }
+            switch change {
+            case .front: order = order.filter { !ids.contains($0.id) } + order.filter { ids.contains($0.id) }
+            case .back: order = order.filter { ids.contains($0.id) } + order.filter { !ids.contains($0.id) }
+            case .forward:
+                for i in order.indices.dropLast().reversed()
+                where ids.contains(order[i].id) && !ids.contains(order[i + 1].id) { order.swapAt(i, i + 1) }
+            case .backward:
+                for i in order.indices.dropFirst()
+                where ids.contains(order[i].id) && !ids.contains(order[i - 1].id) { order.swapAt(i, i - 1) }
+            }
+            for (slot, shape) in zip(slots, order) { next[slot] = shape }
+        }
+        guard next != shapes else { return }
+        shapes = next
+        reindex()
+        invalidate(ids)
+    }
+
+    private static func pass(_ shape: AnnoShape) -> Int { shape.isRedaction ? 0 : shape.isHighlight ? 1 : 2 }
+
     func setBinding(_ binding: ArrowBinding) {
         bindings.removeAll { $0.arrowId == binding.arrowId && $0.terminal == binding.terminal }
         bindings.append(binding)
