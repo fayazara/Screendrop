@@ -88,7 +88,7 @@ struct ClassicRecordingStudioContent: View {
                         .labelStyle(.titleAndIcon)
                 }
                 .disabled(!model.isLoaded || model.isCroppingVideo || model.exportState.isExporting)
-                .help("Crop the finished video canvas")
+                .help("Crop the video (C)")
 
                 if model.isProject {
                     saveButton

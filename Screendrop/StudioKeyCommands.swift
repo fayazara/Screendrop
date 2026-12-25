@@ -13,7 +13,7 @@
 //    ↑  ↓         previous / next cut or marker
 //    Home  End    start / end
 //    S            split at the playhead (the selected audio clip, else the video)
-//    C            split the video under the pointer
+//    C            split the video under the pointer; off the timeline, crop
 //    V            mute or unmute the selected audio clip, else the video clip
 //    I  O         mark the start / end of a range; ⌫ deletes it
 //    M            add or remove a marker
@@ -160,8 +160,11 @@ struct StudioKeyCommands: NSViewRepresentable {
                     model.pause()
                 case "s": model.blade(at: model.currentTime)
                 case "c":
-                    guard let time = model.timelineHoverTime else { return false }
-                    model.splitClip(at: time)
+                    if let time = model.timelineHoverTime {
+                        model.splitClip(at: time)
+                    } else if !model.exportState.isExporting {
+                        model.beginVideoCrop()
+                    }
                 case "v": toggleMute(model)
                 case "n": perform?(.toggleSnapping)
                 case "i": model.markRange(.start)
