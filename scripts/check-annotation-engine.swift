@@ -266,6 +266,21 @@ struct AnnotationEngineCheck {
         require(older.removeValue(forKey: "crop") != nil, "the crop is not in the file")
         let opened = try? JSONDecoder().decode(AnnotationDocument.self, from: JSONSerialization.data(withJSONObject: older))
         require(opened?.crop == nil && opened?.shapes == shapes, "a file from before crops were kept does not open")
+        // Glass borders are light unless a dark one shows.
+        func saved(_ border: AnnotationScreenshotBorderSettings) -> AnnotationScreenshotBorderSettings.Tint {
+            let data = try! JSONEncoder().encode(StoredScreenshotBorder(border))
+            // As older versions wrote it, whether the border showed or not.
+            var json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+            json["tint"] = border.tint.rawValue
+            return try! JSONDecoder().decode(
+                StoredScreenshotBorder.self, from: JSONSerialization.data(withJSONObject: json)
+            ).settings.tint
+        }
+        require(AnnotationScreenshotBorderSettings(style: .glass).tint == .light, "a new glass border is not light")
+        require(saved(.init(style: .glass, tint: .dark)) == .light, "a border that was off comes on dark")
+        require(saved(.init(style: .solid, tint: .dark, isEnabled: true)) == .light, "a solid border turns into dark glass")
+        require(saved(.init(style: .glass, tint: .dark, isEnabled: true)) == .dark, "a dark glass border lost its tint")
+        require(saved(.init(style: .glass, tint: .custom)) == .custom, "a custom tint is lost")
         print("PASS: crops export as a cut picture does, and are saved")
     }
 

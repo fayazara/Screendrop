@@ -154,7 +154,7 @@ nonisolated struct StoredScreenshotBorder: Codable, Equatable {
 
     init(_ settings: AnnotationScreenshotBorderSettings) {
         style = settings.style
-        tint = settings.tint
+        tint = Self.tint(settings.tint, isShown: settings.isEnabled && settings.style == .glass)
         blur = Double(settings.blur)
         isEnabled = settings.isEnabled
         color = CodableSwatch(swatch: settings.color)
@@ -162,10 +162,32 @@ nonisolated struct StoredScreenshotBorder: Codable, Equatable {
         opacity = Double(settings.opacity)
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        style = try container.decodeIfPresent(AnnotationScreenshotBorderSettings.Style.self, forKey: .style)
+        blur = try container.decodeIfPresent(Double.self, forKey: .blur)
+        isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        color = try container.decode(CodableSwatch.self, forKey: .color)
+        thickness = try container.decode(Double.self, forKey: .thickness)
+        opacity = try container.decode(Double.self, forKey: .opacity)
+        tint = Self.tint(
+            try container.decodeIfPresent(AnnotationScreenshotBorderSettings.Tint.self, forKey: .tint) ?? .dark,
+            isShown: isEnabled && style == .glass
+        )
+    }
+
+    /// Dark used to be the default, and was saved with borders that were never
+    /// turned on. It is only kept where it shows, so a new glass border is light.
+    private static func tint(
+        _ tint: AnnotationScreenshotBorderSettings.Tint, isShown: Bool
+    ) -> AnnotationScreenshotBorderSettings.Tint {
+        tint == .dark && !isShown ? .light : tint
+    }
+
     var settings: AnnotationScreenshotBorderSettings {
         AnnotationScreenshotBorderSettings(
             style: style ?? .solid,
-            tint: tint ?? .dark,
+            tint: tint ?? .light,
             blur: CGFloat(min(max(blur ?? 0.45, 0), 1)),
             isEnabled: isEnabled,
             color: color.annotationSwatch,

@@ -62,7 +62,7 @@ nonisolated struct AnnotationScreenshotBorderSettings: Equatable {
     enum Tint: String, CaseIterable, Codable { case dark, light, custom }
 
     var style: Style = .solid
-    var tint: Tint = .dark
+    var tint: Tint = .light
     var blur: CGFloat = 0.45
 
     var frameColor: AnnotationSwatch {
