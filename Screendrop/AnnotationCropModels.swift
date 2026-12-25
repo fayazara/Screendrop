@@ -174,16 +174,28 @@ nonisolated enum CropGeometry {
         minimumSize: CGSize,
         fromCenter: Bool = false
     ) -> CGRect {
+        let isForward = (x: point.x >= anchor.x, y: point.y >= anchor.y)
+        // Begun at the bounds' edge and pulled out of them, it still needs
+        // room for the smallest selection.
+        var least = minimumSize
+        if let aspect, aspect > 0 {
+            least.height = max(least.height, least.width / aspect)
+            least.width = least.height * aspect
+        }
+        func start(_ value: CGFloat, _ lower: CGFloat, _ upper: CGFloat, room: CGFloat, isForward: Bool) -> CGFloat {
+            let before = fromCenter ? room / 2 : (isForward ? 0 : room)
+            return clamp(value, min: lower + before, max: max(lower + before, upper - (room - before)))
+        }
         let anchor = CGPoint(
-            x: clamp(anchor.x, min: bounds.minX, max: bounds.maxX),
-            y: clamp(anchor.y, min: bounds.minY, max: bounds.maxY)
+            x: start(anchor.x, bounds.minX, bounds.maxX, room: least.width, isForward: isForward.x),
+            y: start(anchor.y, bounds.minY, bounds.maxY, room: least.height, isForward: isForward.y)
         )
         let translation = CGSize(width: point.x - anchor.x, height: point.y - anchor.y)
         return resize(
             CGRect(origin: anchor, size: .zero),
             handle: .corner(
-                xDirection: translation.width < 0 ? -1 : 1,
-                yDirection: translation.height < 0 ? -1 : 1
+                xDirection: isForward.x ? 1 : -1,
+                yDirection: isForward.y ? 1 : -1
             ),
             by: translation,
             in: bounds,
@@ -214,12 +226,13 @@ nonisolated enum CropGeometry {
 
     /// `rect` reshaped to `aspect` about its centre, keeping its area where
     /// the bounds allow, so switching ratios keeps the selection's scale.
-    static func reshaped(_ rect: CGRect, aspect: CGFloat, in bounds: CGRect) -> CGRect {
+    static func reshaped(_ rect: CGRect, aspect: CGFloat, in bounds: CGRect, minimumSize: CGSize) -> CGRect {
         let rect = rect.standardized
         guard aspect > 0, rect.width > 0, rect.height > 0 else { return largest(aspect: aspect, in: bounds) }
         var width = (rect.width * rect.height * aspect).squareRoot()
         var height = width / aspect
-        let fit = min(1, bounds.width / width, bounds.height / height)
+        let least = max(1, minimumSize.width / width, minimumSize.height / height)
+        let fit = min(least, bounds.width / width, bounds.height / height)
         width *= fit
         height *= fit
         return move(
@@ -327,40 +340,30 @@ nonisolated struct CropDrag {
 }
 
 extension CropDrag {
-    /// The selection this drag makes with the pointer at `point` (pixels).
-    /// `lockedAspect` is a preset's ratio; without one, `holdsAspect` (Shift)
-    /// keeps the ratio the drag started with, or a square for a new selection.
-    func rect(
-        at point: CGPoint,
+    /// The selection this drag makes once it has moved by `translation`
+    /// pixels, before it is put on whole pixels.
+    func proposed(
+        by translation: CGSize,
         in bounds: CGRect,
-        lockedAspect: CGFloat?,
+        aspect: CGFloat?,
         minimumSize: CGSize,
-        holdsAspect: Bool,
         fromCenter: Bool
     ) -> CGRect {
-        let aspect = lockedAspect ?? {
-            guard holdsAspect else { return nil }
-            if target == .newSelection { return 1 }
-            return startRect.height > 0 ? startRect.width / startRect.height : nil
-        }()
-        let translation = CGSize(width: point.x - startPoint.x, height: point.y - startPoint.y)
-
-        let next: CGRect
         switch target {
         case .handle(let handle):
-            next = CropGeometry.resize(
+            CropGeometry.resize(
                 startRect, handle: handle, by: translation, in: bounds,
                 aspect: aspect, minimumSize: minimumSize, fromCenter: fromCenter
             )
         case .move:
-            next = CropGeometry.move(startRect, by: translation, in: bounds)
+            CropGeometry.move(startRect, by: translation, in: bounds)
         case .newSelection:
-            next = CropGeometry.span(
-                from: startPoint, to: point, in: bounds,
-                aspect: aspect, minimumSize: minimumSize, fromCenter: fromCenter
+            CropGeometry.span(
+                from: startPoint,
+                to: CGPoint(x: startPoint.x + translation.width, y: startPoint.y + translation.height),
+                in: bounds, aspect: aspect, minimumSize: minimumSize, fromCenter: fromCenter
             )
         }
-        return CropGeometry.snapped(next, in: bounds)
     }
 }
 
@@ -369,7 +372,7 @@ nonisolated enum CropHitTest {
     /// How far a corner's hit zone reaches outside and inside the selection.
     /// It reaches further in than out: the outside can be cut off by the
     /// viewport edge, the inside never is.
-    static let cornerReachOutside: CGFloat = 10
+    static let cornerReachOutside: CGFloat = 12
     static let cornerReachInside: CGFloat = 22
     /// The same for an edge's hit zone, which runs the edge's whole length.
     static let edgeReachOutside: CGFloat = 8

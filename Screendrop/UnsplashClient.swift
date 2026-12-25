@@ -157,6 +157,7 @@ nonisolated enum UnsplashClient {
     /// Downloads the photo into `directory`, named for its photographer so
     /// the background row credits them, and reports the download to
     /// Unsplash. A photo downloaded before is reused without either.
+    @concurrent
     static func download(_ photo: UnsplashPhoto, to directory: URL) async throws -> URL {
         let name = photo.user.name
             .components(separatedBy: CharacterSet(charactersIn: "/:\\"))

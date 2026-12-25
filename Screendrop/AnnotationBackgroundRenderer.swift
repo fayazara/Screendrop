@@ -40,60 +40,10 @@ nonisolated enum AnnotationBackgroundRenderer {
         foregroundOverlay: ForegroundOverlay? = nil,
         canvasOverlay: CanvasOverlay? = nil
     ) throws -> CGImage {
-        let contentSize = CGSize(width: contentImage.width, height: contentImage.height)
-        let layout = AnnotationBackgroundLayout.make(contentSize: contentSize, settings: settings)
-        let width = max(1, Int(ceil(layout.canvasSize.width)))
-        let height = max(1, Int(ceil(layout.canvasSize.height)))
-
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-
-        let canvasRect = CGRect(x: 0, y: 0, width: width, height: height)
-        context.interpolationQuality = .high
-        drawBackground(settings.style, in: canvasRect, context: context)
-
-        let borderWidth = settings.border.pixelThickness(for: contentSize)
-        let imageRect = pixelAlignedImageRect(
-            flipped(layout.imageRect, canvasHeight: CGFloat(height)),
-            contentSize: contentSize,
-            canvasSize: canvasRect.size,
-            minimumInset: borderWidth
+        let scene = Scene(
+            contentSize: CGSize(width: contentImage.width, height: contentImage.height), settings: settings
         )
-        let frameGeometry = AnnotationScreenshotFrameGeometry(
-            imageRect: imageRect,
-            cardRect: imageRect.insetBy(dx: -borderWidth, dy: -borderWidth),
-            settings: settings
-        )
-        let projection = settings.camera.hasEffect ? AnnotationCameraGeometry.projection(
-            sourceRect: canvasRect,
-            imageRect: flipped(imageRect, canvasHeight: canvasRect.height),
-            canvasSize: canvasRect.size,
-            settings: settings.camera
-        ) : nil
-        let frost = settings.border.frostRadius(for: contentSize, background: settings.style)
-        if frost > 0, let background = context.makeImage(),
-           let blurred = AnnotationMockupEffectsRenderer.frostedBackground(
-               background, radius: frost, colorSpace: colorSpace
-           ) {
-            context.saveGState()
-            context.addPath(frostPath(frameGeometry, canvas: canvasRect, projection: projection))
-            context.clip()
-            context.setAlpha(settings.border.opacity)
-            context.draw(blurred, in: canvasRect)
-            context.restoreGState()
-        }
-        let clipPath = frameGeometry.imagePath
-        let usesSceneBlur = settings.progressiveBlur.isActive
-            && settings.progressiveBlur.edgeMode == .bleed
+        let context = try scene.makeBackdrop(colorSpace: colorSpace)
         let displayedImage = if settings.progressiveBlur.edgeMode == .clipped {
             try AnnotationMockupEffectsRenderer.progressiveBlur(
                 contentImage,
@@ -104,93 +54,193 @@ nonisolated enum AnnotationBackgroundRenderer {
             contentImage
         }
 
-        if let projection {
-            // Perspective can bring pixels outside the original canvas back
-            // into view. Keep the shadow's full falloff in the source bitmap;
-            // clipping it here exposes a hard, transformed canvas edge.
-            let casterRect = settings.border.isVisible && frameGeometry.borderWidth > 0
-                ? frameGeometry.cardRect
-                : frameGeometry.imageRect
-            var foregroundBounds = canvasRect
-            if let shadow = settings.shadowStyle.layer(
-                strength: settings.shadow,
-                referenceEdge: min(casterRect.width, casterRect.height)
-            ) {
-                let falloff = ceil(shadow.radius * 3) + 2
-                let shadowBounds = casterRect
-                    .offsetBy(dx: 0, dy: -shadow.yOffset)
-                    .insetBy(dx: -falloff, dy: -falloff)
-                foregroundBounds = foregroundBounds.union(shadowBounds).integral
-            }
-            guard let foregroundContext = CGContext(
-                data: nil,
-                width: Int(foregroundBounds.width),
-                height: Int(foregroundBounds.height),
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else {
+        if let projection = scene.projection {
+            let foreground = try scene.makeForeground(displayedImage, colorSpace: colorSpace)
+            foregroundOverlay?(foreground, scene.layout, scene.imageRect, scene.clipPath)
+            guard let foregroundImage = foreground.makeImage() else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            foregroundContext.translateBy(
-                x: -foregroundBounds.minX,
-                y: -foregroundBounds.minY
-            )
-
-            drawScreenshotFrameBacking(
-                settings,
-                geometry: frameGeometry,
-                castsShadow: true,
-                context: foregroundContext
-            )
-            drawImage(displayedImage, in: imageRect, clippedTo: clipPath, context: foregroundContext)
-            foregroundOverlay?(foregroundContext, layout, imageRect, clipPath)
-
-            guard let foregroundImage = foregroundContext.makeImage() else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-
             try AnnotationMockupEffectsRenderer.drawProjectedForeground(
                 foregroundImage,
-                sourceRect: flipped(foregroundBounds, canvasHeight: CGFloat(height)),
+                sourceRect: scene.foregroundSourceRect,
                 projection: projection,
-                canvasSize: canvasRect.size,
+                canvasSize: scene.canvasRect.size,
                 colorSpace: colorSpace,
                 into: context
             )
         } else {
-            drawScreenshotFrameBacking(
-                settings,
-                geometry: frameGeometry,
-                castsShadow: settings.isEnabled,
-                context: context
-            )
-            drawImage(displayedImage, in: imageRect, clippedTo: clipPath, context: context)
-            foregroundOverlay?(context, layout, imageRect, clipPath)
+            scene.drawCard(displayedImage, in: context)
+            foregroundOverlay?(context, scene.layout, scene.imageRect, scene.clipPath)
         }
 
-        if usesSceneBlur {
+        if scene.usesSceneBlur {
             guard let sceneImage = context.makeImage() else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            context.clear(canvasRect)
+            context.clear(scene.canvasRect)
             try AnnotationMockupEffectsRenderer.drawProgressivelyBlurredScene(
                 sceneImage,
-                canvasSize: canvasRect.size,
+                canvasSize: scene.canvasRect.size,
                 colorSpace: colorSpace,
                 progressiveBlurSettings: settings.progressiveBlur,
                 into: context
             )
         }
 
-        canvasOverlay?(context, layout, imageRect)
+        canvasOverlay?(context, scene.layout, scene.imageRect)
 
         guard let renderedImage = context.makeImage() else {
             throw CocoaError(.fileWriteUnknown)
         }
         return renderedImage
     }
+
+    /// Where everything goes for one content size and one set of settings, and
+    /// the parts of the picture that stay the same while the shapes, the
+    /// camera or the blur change. An export stacks them once; the editor's
+    /// live scene (`AnnotationLiveSceneRenderer`) keeps them between frames.
+    struct Scene {
+        let settings: AnnotationBackgroundSettings
+        let contentSize: CGSize
+        let layout: AnnotationBackgroundLayout
+        /// The whole picture, in pixels.
+        let canvasRect: CGRect
+        /// Where the content's pixels go, with the y axis pointing up.
+        let imageRect: CGRect
+        /// Set when a camera tilts or moves the card.
+        let projection: AnnotationCameraProjection?
+        /// The canvas, or more of it when a camera could bring a shadow from
+        /// outside it into view: clipping one shows as a hard, tilted edge.
+        let foregroundBounds: CGRect
+        private let geometry: AnnotationScreenshotFrameGeometry
+
+        init(contentSize: CGSize, settings: AnnotationBackgroundSettings) {
+            self.settings = settings
+            self.contentSize = contentSize
+            layout = AnnotationBackgroundLayout.make(contentSize: contentSize, settings: settings)
+            let canvasRect = CGRect(
+                x: 0, y: 0,
+                width: max(1, ceil(layout.canvasSize.width)),
+                height: max(1, ceil(layout.canvasSize.height))
+            )
+            let borderWidth = settings.border.pixelThickness(for: contentSize)
+            let imageRect = AnnotationBackgroundRenderer.pixelAlignedImageRect(
+                AnnotationBackgroundRenderer.flipped(layout.imageRect, canvasHeight: canvasRect.height),
+                contentSize: contentSize,
+                canvasSize: canvasRect.size,
+                minimumInset: borderWidth
+            )
+            let geometry = AnnotationScreenshotFrameGeometry(
+                imageRect: imageRect,
+                cardRect: imageRect.insetBy(dx: -borderWidth, dy: -borderWidth),
+                settings: settings
+            )
+            self.canvasRect = canvasRect
+            self.imageRect = imageRect
+            self.geometry = geometry
+            projection = settings.camera.hasEffect ? AnnotationCameraGeometry.projection(
+                sourceRect: canvasRect,
+                imageRect: AnnotationBackgroundRenderer.flipped(imageRect, canvasHeight: canvasRect.height),
+                canvasSize: canvasRect.size,
+                settings: settings.camera
+            ) : nil
+
+            var bounds = canvasRect
+            if projection != nil {
+                let caster = settings.border.isVisible && geometry.borderWidth > 0
+                    ? geometry.cardRect
+                    : geometry.imageRect
+                if let shadow = settings.shadowStyle.layer(
+                    strength: settings.shadow,
+                    referenceEdge: min(caster.width, caster.height)
+                ) {
+                    let falloff = ceil(shadow.radius * 3) + 2
+                    bounds = bounds.union(
+                        caster
+                            .offsetBy(dx: 0, dy: -shadow.yOffset)
+                            .insetBy(dx: -falloff, dy: -falloff)
+                    ).integral
+                }
+            }
+            foregroundBounds = bounds
+        }
+
+        var clipPath: CGPath { geometry.imagePath }
+
+        var usesSceneBlur: Bool {
+            settings.progressiveBlur.isActive && settings.progressiveBlur.edgeMode == .bleed
+        }
+
+        /// `foregroundBounds` with the y axis pointing down, as the camera has it.
+        var foregroundSourceRect: CGRect {
+            AnnotationBackgroundRenderer.flipped(foregroundBounds, canvasHeight: canvasRect.height)
+        }
+
+        /// How far the background is blurred behind a frosted border; 0 for none.
+        var frost: CGFloat {
+            settings.border.frostRadius(for: contentSize, background: settings.style)
+        }
+
+        /// A bitmap of the canvas with the background on it, and the frosted
+        /// part of it where a glass border goes.
+        func makeBackdrop(colorSpace: CGColorSpace) throws -> CGContext {
+            let context = try AnnotationBackgroundRenderer.makeBitmap(canvasRect, colorSpace: colorSpace)
+            context.interpolationQuality = .high
+            AnnotationBackgroundRenderer.drawBackground(settings.style, in: canvasRect, context: context)
+            if frost > 0, let background = context.makeImage(),
+               let blurred = AnnotationMockupEffectsRenderer.frostedBackground(
+                   background, radius: frost, colorSpace: colorSpace
+               ) {
+                context.saveGState()
+                context.addPath(AnnotationBackgroundRenderer.frostPath(
+                    geometry, canvas: canvasRect, projection: projection
+                ))
+                context.clip()
+                context.setAlpha(settings.border.opacity)
+                context.draw(blurred, in: canvasRect)
+                context.restoreGState()
+            }
+            return context
+        }
+
+        /// The card by itself, for the camera to place over the backdrop.
+        func makeForeground(_ content: CGImage, colorSpace: CGColorSpace) throws -> CGContext {
+            let context = try AnnotationBackgroundRenderer.makeBitmap(foregroundBounds, colorSpace: colorSpace)
+            drawCard(content, in: context)
+            return context
+        }
+
+        /// The shadow, the frame and the content.
+        func drawCard(_ content: CGImage, in context: CGContext) {
+            AnnotationBackgroundRenderer.drawScreenshotFrameBacking(
+                settings,
+                geometry: geometry,
+                castsShadow: projection != nil || settings.isEnabled,
+                context: context
+            )
+            AnnotationBackgroundRenderer.drawImage(content, in: imageRect, clippedTo: clipPath, context: context)
+        }
+    }
+
+    /// A clear bitmap of `bounds`, whose coordinates it is drawn in.
+    static func makeBitmap(_ bounds: CGRect, colorSpace: CGColorSpace) throws -> CGContext {
+        guard let context = CGContext(
+            data: nil,
+            width: Int(bounds.width),
+            height: Int(bounds.height),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        context.translateBy(x: -bounds.minX, y: -bounds.minY)
+        return context
+    }
+
+    /// Gives back decoded wallpapers; whatever still needs one decodes it again.
+    static func releaseMemory() { wallpaperCache.evict() }
 
     private static func drawImage(
         _ image: CGImage,
@@ -521,12 +571,8 @@ nonisolated enum AnnotationBackgroundRenderer {
         context.stroke(rect.insetBy(dx: 8, dy: 8))
     }
 
-    /// Paints the shadow without laying any ink: the caster is parked just
-    /// outside the clip and the shadow offset carries its spill back under the
-    /// card, so no solid black ever reaches the bitmap. The card interior is
-    /// then clipped away with its exact path. A clipped black caster left a
-    /// dark antialiased fringe around rounded borders; clipping only the soft
-    /// shadow leaves nothing darker than the shadow itself.
+    /// The soft shadow around the card; its inside is clipped away with the
+    /// exact path, so nothing is darker than the shadow itself.
     private static func drawShadow(
         path: CGPath,
         strength: CGFloat,
@@ -540,35 +586,9 @@ nonisolated enum AnnotationBackgroundRenderer {
         ) else {
             return
         }
-
-        context.saveGState()
-
-        let clipBounds = context.boundingBoxOfClipPath
-        let exterior = CGMutablePath()
-        exterior.addRect(clipBounds)
-        exterior.addPath(path)
-        context.addPath(exterior)
-        context.clip(using: .evenOdd)
-
-        // Shadow offsets live in device space while paths follow the CTM. The
-        // export contexts only ever translate, so both use the same units.
-        let casterShift = ceil(rect.maxX - clipBounds.minX) + 1
-        var parked = CGAffineTransform(translationX: -casterShift, y: 0)
-        guard let caster = path.copy(using: &parked) else {
-            context.restoreGState()
-            return
-        }
-
-        context.setShadow(
-            offset: CGSize(width: casterShift, height: -layer.yOffset),
-            blur: layer.coreGraphicsBlur,
-            color: NSColor.black.withAlphaComponent(layer.alpha).cgColor
+        SoftShadow.draw(
+            around: path, blur: layer.coreGraphicsBlur, drop: layer.yOffset, alpha: layer.alpha, in: context
         )
-        context.setFillColor(NSColor.black.cgColor)
-        context.addPath(caster)
-        context.fillPath()
-
-        context.restoreGState()
     }
 
     private static func flipped(_ rect: CGRect, canvasHeight: CGFloat) -> CGRect {

@@ -31,6 +31,8 @@ nonisolated struct DampedSpring: Sendable {
             velocity = 0
             return
         }
+        // Nothing pulls on a spring at rest. Most of a timeline is that.
+        if velocity == 0, position == target { return }
         var remaining = dt
         while remaining > 0 {
             let step = constant.clampsOvershoot ? min(remaining, 0.001) : remaining

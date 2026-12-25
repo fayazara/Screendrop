@@ -9,7 +9,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-enum ScreendropPreferences {
+nonisolated enum ScreendropPreferences {
     static let autoSaveKey = "autoSaveScreenshots"
     static let saveButtonUsesFolderKey = "saveButtonUsesConfiguredFolder"
     static let autoCopyKey = "autoCopyScreenshotsToClipboard"
@@ -33,6 +33,7 @@ enum ScreendropPreferences {
     /// Studio without a sidebar: one glass row of tools under the picture.
     /// Off until it has been tried out; read as a window opens.
     static let usesNewStudioKey = "labs.newStudio"
+    static let cropSnapsToEdgesKey = "cropSnapsToEdges"
     /// The screenshot editor laid out the same way. Read as a window opens.
     static let usesNewScreenshotEditorKey = "labs.newScreenshotEditor"
     /// The new screenshot editor's Look card, left as it was last.
@@ -239,14 +240,14 @@ enum ScreendropPreferences {
         return UserDefaults.standard.bool(forKey: showMenuBarIconKey)
     }
 
-    /// Whether Screendrop's own windows and floating controls are visible in
-    /// screenshots and screen recordings. Defaults to off for capture privacy.
     /// Keeps the app `.accessory` even while its windows are open, so the
     /// Dock icon never appears. Defaults to off.
     static var hideDockIcon: Bool {
         UserDefaults.standard.bool(forKey: hideDockIconKey)
     }
 
+    /// Whether Screendrop's own windows and floating controls are visible in
+    /// screenshots and screen recordings. Defaults to off for capture privacy.
     static var includeAppWindowsInCaptures: Bool {
         UserDefaults.standard.bool(forKey: includeAppWindowsInCapturesKey)
     }
@@ -308,6 +309,11 @@ enum ScreendropPreferences {
         UserDefaults.standard.bool(forKey: usesNewScreenshotEditorKey)
     }
 
+    /// Whether a dragged crop edge is pulled to lines in the picture.
+    static var cropSnapsToEdges: Bool {
+        UserDefaults.standard.object(forKey: cropSnapsToEdgesKey) as? Bool ?? true
+    }
+
     static var usesNewStudio: Bool {
         UserDefaults.standard.bool(forKey: usesNewStudioKey)
     }
@@ -361,7 +367,7 @@ enum ScreendropPreferences {
 
 }
 
-enum PreviewOverlayPosition: String, CaseIterable, Identifiable {
+nonisolated enum PreviewOverlayPosition: String, CaseIterable, Identifiable {
     case left
     case right
 
@@ -375,7 +381,7 @@ enum PreviewOverlayPosition: String, CaseIterable, Identifiable {
     }
 }
 
-enum ScreenshotExportFormat: String, CaseIterable, Identifiable {
+nonisolated enum ScreenshotExportFormat: String, CaseIterable, Identifiable {
     case png
     case jpeg
     case heic
@@ -420,199 +426,9 @@ enum ScreenshotExportFormat: String, CaseIterable, Identifiable {
     }
 }
 
-enum ScreenshotFileActions {
-    static func copyImageToClipboard(from url: URL) throws {
-        let contentType = UTType(filenameExtension: url.pathExtension)
-        let dataType: NSPasteboard.PasteboardType = if contentType?.conforms(to: .jpeg) == true {
-            NSPasteboard.PasteboardType(UTType.jpeg.identifier)
-        } else {
-            .png
-        }
-
-        try copyImageToClipboard(from: url, dataType: dataType)
-    }
-
-    static func copyPNGToClipboard(from url: URL) throws {
-        try copyImageToClipboard(from: url, dataType: .png)
-    }
-
-    private static func copyImageToClipboard(from url: URL, dataType: NSPasteboard.PasteboardType) throws {
-        let imageData = try Data(contentsOf: url, options: .mappedIfSafe)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-
-        // Write several representations on a single pasteboard item so that
-        // every kind of paste target can find a flavor it understands:
-        //
-        // - `.fileURL`: terminals and apps that "paste a file" (e.g. opencode's
-        //   terminal, editors, Slack) read the file reference from disk.
-        // - image data / `.tiff`: rich-text and web targets (Gmail, Notes, Mail,
-        //   image editors) read raw pixels directly.
-        //
-        // Only providing image data is why pasting worked in Gmail but not in
-        // terminal apps - those read the file URL flavor instead.
-        let item = NSPasteboardItem()
-        item.setString(url.absoluteString, forType: .fileURL)
-        item.setData(imageData, forType: dataType)
-        if let tiffData = NSBitmapImageRep(data: imageData)?.tiffRepresentation
-            ?? NSImage(data: imageData)?.tiffRepresentation {
-            item.setData(tiffData, forType: .tiff)
-        }
-
-        pasteboard.writeObjects([item])
-    }
-    
-    @discardableResult
-    static func saveToDefaultLocation(from url: URL) throws -> URL {
-        let destinationDirectory = ScreendropPreferences.exportDirectory
-        try FileManager.default.createDirectory(
-            at: destinationDirectory,
-            withIntermediateDirectories: true
-        )
-        
-        let destinationURL = uniqueDestinationURL(
-            for: exportFileName(for: url),
-            in: destinationDirectory
-        )
-        try save(from: url, to: destinationURL)
-        return destinationURL
-    }
-    
-    static func save(from sourceURL: URL, to destinationURL: URL) throws {
-        if ScreendropPreferences.exportFormat == .png {
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try FileManager.default.removeItem(at: destinationURL)
-            }
-            
-            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-        } else {
-            try exportImage(from: sourceURL, to: destinationURL, contentType: ScreendropPreferences.exportFormat.contentType)
-        }
-    }
-
-    /// Updates an already-associated export without changing its file format.
-    /// The replacement is staged beside the destination and atomically swapped
-    /// in only after encoding succeeds, so the last good export is never deleted
-    /// first. Pixel dimensions are preserved; PNG-to-PNG updates copy bytes.
-    static func replaceExistingExport(from sourceURL: URL, at destinationURL: URL) throws {
-        guard let destinationType = exportContentType(for: destinationURL) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-
-        let stagingURL = destinationURL
-            .deletingLastPathComponent()
-            .appendingPathComponent(".Screendrop-\(UUID().uuidString)-\(destinationURL.lastPathComponent)")
-        defer { try? FileManager.default.removeItem(at: stagingURL) }
-
-        if destinationType == .png, actualImageContentType(at: sourceURL) == .png {
-            try FileManager.default.copyItem(at: sourceURL, to: stagingURL)
-        } else {
-            try exportImage(from: sourceURL, to: stagingURL, contentType: destinationType)
-        }
-
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: stagingURL)
-        } else {
-            try FileManager.default.moveItem(at: stagingURL, to: destinationURL)
-        }
-    }
-    
-    static func exportFileName(for sourceURL: URL) -> String {
-        return sourceURL
-            .deletingPathExtension()
-            .appendingPathExtension(ScreendropPreferences.exportFormat.fileExtension)
-            .lastPathComponent
-    }
-    
-    static var exportContentType: UTType {
-        ScreendropPreferences.exportFormat.contentType
-    }
-    
-    private static func exportImage(from sourceURL: URL, to destinationURL: URL, contentType: UTType) throws {
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            try FileManager.default.removeItem(at: destinationURL)
-        }
-        
-        guard let source = CGImageSourceCreateWithURL(
-            sourceURL as CFURL,
-            [kCGImageSourceShouldCache: false] as CFDictionary
-        ) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        
-        guard let destination = CGImageDestinationCreateWithURL(
-            destinationURL as CFURL,
-            contentType.identifier as CFString,
-            1,
-            nil
-        ) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        
-        let options: [CFString: Any] = contentType == .png ? [:] : [
-            kCGImageDestinationLossyCompressionQuality: ScreendropPreferences.compressionQuality
-        ]
-        
-        CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
-        
-        guard CGImageDestinationFinalize(destination) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-    }
-
-    private static func exportContentType(for url: URL) -> UTType? {
-        guard let type = UTType(filenameExtension: url.pathExtension) else { return nil }
-        if type.conforms(to: .png) { return .png }
-        if type.conforms(to: .jpeg) { return .jpeg }
-        if type.conforms(to: .heic) { return .heic }
-        return nil
-    }
-
-    private static func actualImageContentType(at url: URL) -> UTType? {
-        guard let source = CGImageSourceCreateWithURL(
-            url as CFURL,
-            [kCGImageSourceShouldCache: false] as CFDictionary
-        ), let identifier = CGImageSourceGetType(source) else {
-            return nil
-        }
-
-        guard let type = UTType(identifier as String) else { return nil }
-        if type.conforms(to: .png) { return .png }
-        if type.conforms(to: .jpeg) { return .jpeg }
-        if type.conforms(to: .heic) { return .heic }
-        return type
-    }
-    
-    private static func uniqueDestinationURL(for fileName: String, in directory: URL) -> URL {
-        let originalURL = directory.appendingPathComponent(fileName)
-        
-        guard FileManager.default.fileExists(atPath: originalURL.path) else {
-            return originalURL
-        }
-        
-        let baseName = originalURL.deletingPathExtension().lastPathComponent
-        let pathExtension = originalURL.pathExtension
-        
-        for index in 1...10_000 {
-            let numberedName = "\(baseName) \(index)"
-            let candidateURL = directory
-                .appendingPathComponent(numberedName)
-                .appendingPathExtension(pathExtension)
-            
-            if !FileManager.default.fileExists(atPath: candidateURL.path) {
-                return candidateURL
-            }
-        }
-        
-        return directory
-            .appendingPathComponent("\(baseName) \(UUID().uuidString)")
-            .appendingPathExtension(pathExtension)
-    }
-}
-
 // MARK: - Library analysis
 
-extension ScreendropPreferences {
+nonisolated extension ScreendropPreferences {
     /// The master switch for reading and sorting captures in the background.
     static let libraryAnalyzeCapturesKey = "libraryAnalyzeCaptures"
     /// Whether captures from before `libraryAutoSortSince` are sorted by the
@@ -640,7 +456,7 @@ extension ScreendropPreferences {
     }
 }
 
-extension ScreendropPreferences {
+nonisolated extension ScreendropPreferences {
     /// Set once the welcome flow is finished or closed. Installs that
     /// already had captures when it shipped are marked done without seeing it.
     static let onboardingCompletedKey = "onboardingCompleted"
@@ -672,7 +488,7 @@ extension ScreendropPreferences {
     }
 }
 
-extension ScreendropPreferences {
+nonisolated extension ScreendropPreferences {
     /// Whether Studio transcribes a narrated recording as it opens, so the
     /// Script is ready by the time it's looked at. Defaults to on.
     static let studioAutoTranscribeKey = "studioAutoTranscribe"

@@ -102,6 +102,9 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
         }
     }
 
+    /// `@concurrent`, so the blocking reads below stay off the main actor its
+    /// callers are on.
+    @concurrent
     func export(
         _ configuration: Configuration,
         progress: @escaping @Sendable (Double) -> Void

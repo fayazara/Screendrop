@@ -5,7 +5,7 @@
 
 import Foundation
 
-enum VideoCompressionQuality: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum VideoCompressionQuality: String, CaseIterable, Identifiable, Codable, Sendable {
     case high = "High"
     case medium = "Medium"
     case low = "Low"
@@ -13,7 +13,7 @@ enum VideoCompressionQuality: String, CaseIterable, Identifiable, Codable, Senda
     var id: String { rawValue }
 }
 
-enum VideoCompressionSpeed: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum VideoCompressionSpeed: String, CaseIterable, Identifiable, Codable, Sendable {
     case ultrafast = "Ultrafast"
     case fast = "Fast"
     case medium = "Medium"
@@ -22,14 +22,14 @@ enum VideoCompressionSpeed: String, CaseIterable, Identifiable, Codable, Sendabl
     var id: String { rawValue }
 }
 
-enum VideoCompressionCodec: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum VideoCompressionCodec: String, CaseIterable, Identifiable, Codable, Sendable {
     case h264 = "H.264"
     case hevc = "HEVC"
 
     var id: String { rawValue }
 }
 
-enum VideoCompressionResolution: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum VideoCompressionResolution: String, CaseIterable, Identifiable, Codable, Sendable {
     case original = "Original"
     case p1080 = "1080p"
     case p720 = "720p"
@@ -40,7 +40,7 @@ enum VideoCompressionResolution: String, CaseIterable, Identifiable, Codable, Se
 
 /// Delivery container for exported recordings. The encoded video and audio
 /// are identical either way - only the wrapper differs.
-enum VideoExportContainer: String, CaseIterable, Identifiable, Codable, Sendable {
+nonisolated enum VideoExportContainer: String, CaseIterable, Identifiable, Codable, Sendable {
     /// What capture already writes, so a plain recording exports as a
     /// copy-on-write clone with no rewrite at all.
     case mov = "MOV"

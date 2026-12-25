@@ -65,7 +65,7 @@ struct AnnotationStyleStrip: View {
 
                 Spacer(minLength: 4)
 
-                Text("Style")
+                Text("Preset")
                     .font(.inspectorLabel)
                     .foregroundStyle(.tertiary)
 
@@ -86,8 +86,8 @@ struct AnnotationStyleStrip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .help("Saved styles")
-        .accessibilityLabel("Style")
+        .help("Saved presets")
+        .accessibilityLabel("Preset")
         .accessibilityValue(appliedPreset?.name ?? "Custom")
         .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
             picker
@@ -97,7 +97,7 @@ struct AnnotationStyleStrip: View {
             thumbnail = await Self.thumbnail(for: model.sourceURL)
         }
         .alert(
-            "Delete Style?",
+            "Delete Preset?",
             isPresented: Binding(
                 get: { presetPendingDeletion != nil },
                 set: { if !$0 { presetPendingDeletion = nil } }
@@ -115,7 +115,7 @@ struct AnnotationStyleStrip: View {
                 presetPendingDeletion = nil
             }
         } message: { preset in
-            Text("“\(preset.name)” will be removed from your styles. This screenshot won’t change.")
+            Text("“\(preset.name)” will be removed from your presets. This screenshot won’t change.")
         }
         .alert(item: $transferAlert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
@@ -132,7 +132,7 @@ struct AnnotationStyleStrip: View {
     private var picker: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("Styles")
+                Text("Presets")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 0)
                 headerMenu
@@ -164,7 +164,7 @@ struct AnnotationStyleStrip: View {
 
     private var headerMenu: some View {
         Menu {
-            Button("Import Styles…") {
+            Button("Import Presets…") {
                 isPickerPresented = false
                 importPresets()
             }
@@ -185,7 +185,7 @@ struct AnnotationStyleStrip: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Import or export styles")
+        .help("Import or export presets")
     }
 
     private func tile(for preset: AnnotationBackgroundPreset) -> some View {
@@ -272,8 +272,8 @@ struct AnnotationStyleStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Save this look as a style")
-            .accessibilityLabel("Save Style")
+            .help("Save this look as a preset")
+            .accessibilityLabel("Save Preset")
             .popover(isPresented: $isNameEditorPresented, arrowEdge: .bottom) {
                 nameEditor
             }
@@ -304,7 +304,7 @@ struct AnnotationStyleStrip: View {
 
     private var nameEditor: some View {
         InspectorPopover(
-            title: "New Style",
+            title: "New Preset",
             message: "Saves the background, frame, camera, blur, border and watermark. New screenshots start with it.",
             confirmTitle: "Save",
             isConfirmDisabled: !canSaveName,
@@ -313,7 +313,7 @@ struct AnnotationStyleStrip: View {
             onConfirm: savePreset
         ) {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Style name", text: $draftName)
+                TextField("Preset name", text: $draftName)
                     .inspectorTextField()
                     .focused($isNameFieldFocused)
                     .onSubmit(savePreset)
@@ -332,7 +332,7 @@ struct AnnotationStyleStrip: View {
                     .font(.inspectorLabel)
                     .foregroundStyle(Palette.record)
                 } else if duplicateNamePreset != nil {
-                    Label("A style with this name already exists.", systemImage: "exclamationmark.circle.fill")
+                    Label("A preset with this name already exists.", systemImage: "exclamationmark.circle.fill")
                         .font(.inspectorLabel)
                         .foregroundStyle(Palette.record)
                 }
@@ -376,7 +376,7 @@ struct AnnotationStyleStrip: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.title = "Import Screenshot Styles"
+        panel.title = "Import Screenshot Presets"
         panel.prompt = "Import"
 
         panel.begin { response in
@@ -425,7 +425,7 @@ struct AnnotationStyleStrip: View {
             panel.allowedContentTypes = [.screendropPreset]
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
-            panel.title = "Export Screenshot Style"
+            panel.title = "Export Screenshot Preset"
             panel.prompt = "Export"
             panel.nameFieldStringValue = "\(Self.safeFilename(for: preset.name)).\(AnnotationBackgroundPresetTransferFile.filenameExtension)"
 
@@ -438,9 +438,9 @@ struct AnnotationStyleStrip: View {
                         try data.write(to: url, options: .atomic)
                         let omittedWallpaper = transferFile.presets.first?.omitted.contains(.wallpaper) == true
                         transferAlert = PresetTransferAlert(
-                            title: "Style Exported",
+                            title: "Preset Exported",
                             message: omittedWallpaper
-                                ? "The local wallpaper was not included. The imported style will use no background."
+                                ? "The local wallpaper was not included. The imported preset will use no background."
                                 : "“\(preset.name)” is ready to share."
                         )
                     } catch {
@@ -471,7 +471,7 @@ struct AnnotationStyleStrip: View {
             )
         }
 
-        let presetNoun = importedCount == 1 ? "style" : "styles"
+        let presetNoun = importedCount == 1 ? "preset" : "presets"
         var messages = ["Imported \(importedCount) \(presetNoun)."]
         if omittedWallpaperCount > 0 {
             let wallpaperNoun = omittedWallpaperCount == 1 ? "wallpaper was" : "wallpapers were"
@@ -483,7 +483,7 @@ struct AnnotationStyleStrip: View {
             messages.append("Some files could not be imported:\n\(failures.joined(separator: "\n"))")
         }
         return PresetTransferAlert(
-            title: importedCount == 1 ? "Style Imported" : "Styles Imported",
+            title: importedCount == 1 ? "Preset Imported" : "Presets Imported",
             message: messages.joined(separator: "\n\n")
         )
     }
@@ -492,7 +492,7 @@ struct AnnotationStyleStrip: View {
         let forbiddenCharacters = CharacterSet(charactersIn: "/:\n\r")
         let components = presetName.components(separatedBy: forbiddenCharacters)
         let sanitized = components.filter { !$0.isEmpty }.joined(separator: "-")
-        return sanitized.isEmpty ? "Screenshot Style" : sanitized
+        return sanitized.isEmpty ? "Screenshot Preset" : sanitized
     }
 }
 

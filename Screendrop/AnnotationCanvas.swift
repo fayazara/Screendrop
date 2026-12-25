@@ -6,47 +6,6 @@
 import AppKit
 import SwiftUI
 
-private enum AnnotationCanvasCursor: Equatable {
-    case arrow
-    case placement
-    case openHand
-    case closedHand
-    case crosshair
-    case resize(CropHandle)
-
-    var nsCursor: NSCursor {
-        switch self {
-        case .arrow:
-            .arrow
-        case .placement:
-            .annotationPlus
-        case .openHand:
-            .openHand
-        case .closedHand:
-            .closedHand
-        case .crosshair:
-            .crosshair
-        case .resize(let handle):
-            .frameResize(position: handle.frameResizePosition, directions: .all)
-        }
-    }
-}
-
-extension CropHandle {
-    var frameResizePosition: NSCursor.FrameResizePosition {
-        switch self {
-        case .topLeft: .topLeft
-        case .top: .top
-        case .topRight: .topRight
-        case .left: .left
-        case .right: .right
-        case .bottomLeft: .bottomLeft
-        case .bottom: .bottom
-        case .bottomRight: .bottomRight
-        }
-    }
-}
-
 struct AnnotationCanvas: View {
     @Bindable var model: AnnotationEditorModel
     let image: NSImage
@@ -57,14 +16,10 @@ struct AnnotationCanvas: View {
     let onEditorInteraction: () -> Void
 
     @Environment(\.displayScale) private var displayScale
-    @State private var hasActiveInteraction = false
-    /// The active drag began in crop mode, so it ends there too.
-    @State private var isCropGesture = false
-    @State private var hoveredLocation: CGPoint?
-    @State private var currentCursor: AnnotationCanvasCursor = .arrow
-    @State private var progressivelyBlurredImage: NSImage?
-    @State private var progressivelyBlurredSourceID: ObjectIdentifier?
-    @State private var settledScene: AnnotationSceneSettleResult?
+    /// The pointer is over the canvas with no button down.
+    @State private var isPointerIdle = false
+    @State private var clippedBlur = AnnotationProgressiveBlurPreview()
+    @State private var liveScene = AnnotationLiveScene()
 
     var body: some View {
         GeometryReader { proxy in
@@ -84,7 +39,7 @@ struct AnnotationCanvas: View {
                 settings: model.backgroundSettings
             )
             let clipCorners = swiftUICornerRadii(screenshotGeometry.imageCornerRadii)
-            let effectiveCamera = model.isCropping || model.editingTextID != nil
+            let effectiveCamera = model.isCanvasFlat || model.editingTextID != nil
                 ? AnnotationCameraSettings()
                 : model.backgroundSettings.camera
             let projection = AnnotationCameraGeometry.projection(
@@ -111,19 +66,9 @@ struct AnnotationCanvas: View {
             let displayedImage = model.backgroundSettings.progressiveBlur.isActive
                 && model.backgroundSettings.progressiveBlur.edgeMode == .clipped
                 && !model.isCropping
-                && progressivelyBlurredSourceID == ObjectIdentifier(image)
-                ? progressivelyBlurredImage ?? image
+                ? clippedBlur.image(for: image) ?? image
                 : image
-            let sceneSettleKey = AnnotationSceneSettleKey(
-                sourceID: ObjectIdentifier(image),
-                shapes: model.shapes,
-                settings: model.backgroundSettings,
-                contentPixelWidth: previewPixelWidth,
-                isEligible: usesSceneBlur
-                    && !hasActiveInteraction
-                    && !model.isTransformingExistingAnnotation
-                    && model.selectionCount == 0
-            )
+            let liveSceneRequest = usesSceneBlur ? liveSceneRequest(contentPixelWidth: previewPixelWidth) : nil
 
             ZStack(alignment: .topLeading) {
                 sceneStage(
@@ -137,12 +82,7 @@ struct AnnotationCanvas: View {
                     displayedImage: displayedImage,
                     projection: projection,
                     clipsForegroundToCanvas: effectiveCamera.hasEffect || usesSceneBlur,
-                    sceneBlurSettings: usesSceneBlur
-                        ? model.backgroundSettings.progressiveBlur
-                        : nil,
-                    settledSceneImage: settledScene.flatMap {
-                        $0.key == sceneSettleKey ? $0.image : nil
-                    }
+                    usesSceneBlur: usesSceneBlur
                 )
 
                 if model.backgroundSettings.watermark.isVisible {
@@ -155,6 +95,15 @@ struct AnnotationCanvas: View {
                     .allowsHitTesting(false)
                 }
 
+                canvasInput(
+                    viewport: viewport,
+                    imageFrame: imageFrame,
+                    boundaryFrame: boundaryFrame,
+                    projection: effectiveCamera.hasEffect ? projection : nil,
+                    visibleCanvasFrame: displayLayout.canvasFrame
+                )
+                .frame(width: proxy.size.width, height: proxy.size.height)
+
                 // Not on a tilted screenshot, whose edges aren't where the
                 // layout has them.
                 if showsFrameHandles, model.backgroundSettings.isEnabled, !effectiveCamera.hasEffect,
@@ -163,7 +112,7 @@ struct AnnotationCanvas: View {
                         model: model,
                         viewport: viewport,
                         geometry: screenshotGeometry,
-                        isPointerOverCanvas: hoveredLocation != nil && !hasActiveInteraction,
+                        isPointerOverCanvas: isPointerIdle,
                         onEditorInteraction: onEditorInteraction
                     )
                 }
@@ -173,38 +122,31 @@ struct AnnotationCanvas: View {
             // this viewport. Fit padding belongs to the camera, not the view.
             .clipped()
             .coordinateSpace(.named(AnnotationCanvasCoordinateSpace.name))
-            .contentShape(Rectangle())
-            .background(
-                AnnotationCanvasInputHandler(
-                    onPan: { dx, dy in model.panBy(dx: dx, dy: dy) },
-                    onZoom: { factor, anchor in model.zoomBy(factor, anchor: anchor) },
-                    onBeginPinch: { anchor in
-                        model.beginCanvasPinch(at: anchor, visibleViewport: viewport)
-                    },
-                    onPinch: model.updateCanvasPinch,
-                    onEndPinch: model.endCanvasPinch
-                )
-            )
-            .gesture(interactionGesture(
-                imageFrame: imageFrame,
-                boundaryFrame: boundaryFrame,
-                projection: projection,
-                visibleCanvasFrame: effectiveCamera.hasEffect ? displayLayout.canvasFrame : nil
-            ))
+            // The window's own animations around a crop, such as its panel
+            // leaving, must not take hold of a picture placed to stay still.
+            .transaction(value: model.canvasRevealID) { $0.animation = nil }
             .onChange(of: viewport.layout, initial: true) { _, layout in
                 if let layout { model.canvasViewport.configure(layout) }
             }
             // The model has placed the image where it already shows; this
-            // update rendered that, so the fit animates from it.
-            .onChange(of: model.canvasRevealID) { _, _ in
-                withAnimation(.canvasMoveIfAllowed) { model.fitCanvas() }
+            // update rendered that, so the fit animates from it. It starts
+            // once that is on screen: an animation is timed from the event
+            // behind it, and would skip ahead by however long the crop took.
+            .onChange(of: model.canvasRevealID) { _, revealID in
+                Task {
+                    guard model.canvasRevealID == revealID else { return }
+                    withAnimation(.canvasMoveIfAllowed) {
+                        model.fitCanvas()
+                        model.isCanvasFlat = model.isCropping
+                    }
+                }
             }
             // Auto-scroll for a crop drag held near the viewport's edge.
-            .task(id: model.isCropDragging) {
-                guard model.isCropDragging else { return }
+            .task(id: model.crop?.isDragging) {
+                guard model.crop?.isDragging == true else { return }
                 let clock = ContinuousClock()
                 var last = clock.now
-                while !Task.isCancelled, model.isCropDragging {
+                while !Task.isCancelled, model.crop?.isDragging == true {
                     try? await Task.sleep(for: .milliseconds(16))
                     let now = clock.now
                     let elapsed = (now - last) / .seconds(1)
@@ -212,47 +154,22 @@ struct AnnotationCanvas: View {
                     model.autoscrollCropDrag(elapsed: min(elapsed, 0.05))
                 }
             }
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    if effectiveCamera.hasEffect && !displayLayout.canvasFrame.contains(location) {
-                        hoveredLocation = nil
-                        setCursor(.arrow)
-                        return
-                    }
-                    let mappedLocation = projection.unproject(location)
-                    hoveredLocation = mappedLocation
-                    updateCursor(at: mappedLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                case .ended:
-                    hoveredLocation = nil
-                    setCursor(.arrow)
-                }
-            }
-            .onChange(of: model.selectedTool) { _, _ in
-                refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
-            .onChange(of: model.revision) { _, _ in
-                refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
-            .onChange(of: model.selectionCount) { _, _ in
-                refreshCursor(imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
             .onDisappear {
                 model.endCanvasPinch()
-                setCursor(.arrow)
-                progressivelyBlurredImage = nil
-                progressivelyBlurredSourceID = nil
-                settledScene = nil
+                clippedBlur.stop()
+                liveScene.stop()
+                Task { await AnnotationProgressiveBlurPreviewWorker.shared.releaseResources() }
             }
-            .task(id: blurPreviewKey) {
-                await updateProgressiveBlurPreview(
-                    for: image,
+            .onChange(of: blurPreviewKey, initial: true) {
+                clippedBlur.update(
+                    source: image,
+                    pixels: model.previewCGImage,
                     settings: model.backgroundSettings.progressiveBlur,
-                    contentPixelWidth: blurPreviewKey.contentPixelWidth
+                    contentPixelWidth: previewPixelWidth
                 )
             }
-            .task(id: sceneSettleKey) {
-                await updateSceneSettlePreview(for: image, key: sceneSettleKey)
+            .onChange(of: liveSceneRequest, initial: true) { _, request in
+                liveScene.update(request)
             }
         }
     }
@@ -271,7 +188,6 @@ struct AnnotationCanvas: View {
         return viewport
     }
 
-    @ViewBuilder
     private func sceneStage(
         viewportSize: CGSize,
         canvasFrame: CGRect,
@@ -283,74 +199,14 @@ struct AnnotationCanvas: View {
         displayedImage: NSImage,
         projection: AnnotationCameraProjection,
         clipsForegroundToCanvas: Bool,
-        sceneBlurSettings: AnnotationProgressiveBlurSettings?,
-        settledSceneImage: NSImage? = nil
+        usesSceneBlur: Bool
     ) -> some View {
-        if let sceneBlurSettings {
-            let blurRadius = max(
-                0.5,
-                sceneBlurSettings.strength * min(canvasFrame.width, canvasFrame.height) / 1000
-            )
+        // The sharp scene stands in until the first blurred frame is ready.
+        let showsLiveScene = usesSceneBlur && liveScene.isShowing
 
-            ZStack(alignment: .topLeading) {
-                sceneContent(
-                    viewportSize: viewportSize,
-                    canvasFrame: canvasFrame,
-                    backgroundStyle: backgroundStyle,
-                    showsBackground: showsBackground,
-                    screenshotGeometry: screenshotGeometry,
-                    allowedBounds: allowedBounds,
-                    clipCorners: clipCorners,
-                    displayedImage: displayedImage,
-                    projection: projection,
-                    clipsForegroundToCanvas: true
-                )
-
-                ForEach(0..<3, id: \.self) { level in
-                    sceneContent(
-                        viewportSize: viewportSize,
-                        canvasFrame: canvasFrame,
-                        backgroundStyle: backgroundStyle,
-                        showsBackground: showsBackground,
-                        screenshotGeometry: screenshotGeometry,
-                        allowedBounds: allowedBounds,
-                        clipCorners: clipCorners,
-                        displayedImage: displayedImage,
-                        projection: projection,
-                        clipsForegroundToCanvas: true
-                    )
-                    .compositingGroup()
-                    .blur(radius: blurRadius * CGFloat(level + 1) / 3)
-                    .mask {
-                        progressiveBlurBlendMask(
-                            settings: sceneBlurSettings,
-                            canvasFrame: canvasFrame,
-                            level: level,
-                            levelCount: 3
-                        )
-                    }
-                    .allowsHitTesting(false)
-                }
-
-                // Export-exact frame rendered off-main once editing settles.
-                // The gradient-band approximation above stays live underneath
-                // so interaction never waits on a Core Image render.
-                if let settledSceneImage {
-                    Image(nsImage: settledSceneImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: canvasFrame.width, height: canvasFrame.height)
-                        .position(x: canvasFrame.midX, y: canvasFrame.midY)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-            }
-            .mask {
-                Rectangle()
-                    .frame(width: canvasFrame.width, height: canvasFrame.height)
-                    .position(x: canvasFrame.midX, y: canvasFrame.midY)
-            }
-        } else {
+        return ZStack(alignment: .topLeading) {
+            // Keeps its place in the tree whether or not the scene is
+            // blurred, so turning the blur on doesn't rebuild the canvas.
             sceneContent(
                 viewportSize: viewportSize,
                 canvasFrame: canvasFrame,
@@ -361,8 +217,23 @@ struct AnnotationCanvas: View {
                 clipCorners: clipCorners,
                 displayedImage: displayedImage,
                 projection: projection,
-                clipsForegroundToCanvas: clipsForegroundToCanvas
+                clipsForegroundToCanvas: clipsForegroundToCanvas,
+                annotationRole: !usesSceneBlur ? .everything : showsLiveScene ? .standby : .shapes
             )
+            // A see-through background must not show the sharp scene behind it.
+            .opacity(showsLiveScene ? 0 : 1)
+
+            if usesSceneBlur {
+                AnnotationLiveSceneView(scene: liveScene)
+                    .frame(width: canvasFrame.width, height: canvasFrame.height)
+                    .position(x: canvasFrame.midX, y: canvasFrame.midY)
+                    .allowsHitTesting(false)
+
+                // Handles and frames stay sharp over the blurred scene.
+                annotationLayer(role: .chrome, geometry: screenshotGeometry, clipCorners: clipCorners)
+                    .frame(width: viewportSize.width, height: viewportSize.height)
+                    .projectionEffect(projection.swiftUITransform)
+            }
         }
     }
 
@@ -376,7 +247,8 @@ struct AnnotationCanvas: View {
         clipCorners: RectangleCornerRadii,
         displayedImage: NSImage,
         projection: AnnotationCameraProjection,
-        clipsForegroundToCanvas: Bool
+        clipsForegroundToCanvas: Bool,
+        annotationRole: AnnoCanvasLayer.Role
     ) -> some View {
         ZStack(alignment: .topLeading) {
             if showsBackground {
@@ -415,7 +287,8 @@ struct AnnotationCanvas: View {
                 displayedImage: displayedImage,
                 projection: projection,
                 canvasFrame: canvasFrame,
-                clipsToCanvas: clipsForegroundToCanvas
+                clipsToCanvas: clipsForegroundToCanvas,
+                annotationRole: annotationRole
             )
         }
         .frame(width: viewportSize.width, height: viewportSize.height, alignment: .topLeading)
@@ -429,14 +302,16 @@ struct AnnotationCanvas: View {
         displayedImage: NSImage,
         projection: AnnotationCameraProjection,
         canvasFrame: CGRect,
-        clipsToCanvas: Bool
+        clipsToCanvas: Bool,
+        annotationRole: AnnoCanvasLayer.Role
     ) -> some View {
         cameraForeground(
             viewportSize: viewportSize,
             screenshotGeometry: screenshotGeometry,
             allowedBounds: allowedBounds,
             clipCorners: clipCorners,
-            displayedImage: displayedImage
+            displayedImage: displayedImage,
+            annotationRole: annotationRole
         )
         .projectionEffect(projection.swiftUITransform)
         .mask {
@@ -450,27 +325,13 @@ struct AnnotationCanvas: View {
         }
     }
 
-    private func progressiveBlurBlendMask(
-        settings: AnnotationProgressiveBlurSettings,
-        canvasFrame: CGRect,
-        level: Int,
-        levelCount: Int
-    ) -> some View {
-        AnnotationProgressiveBlurBlendMask(
-            settings: settings,
-            level: level,
-            levelCount: levelCount
-        )
-        .frame(width: canvasFrame.width, height: canvasFrame.height)
-        .position(x: canvasFrame.midX, y: canvasFrame.midY)
-    }
-
     private func cameraForeground(
         viewportSize: CGSize,
         screenshotGeometry: AnnotationScreenshotFrameGeometry,
         allowedBounds: CGRect,
         clipCorners: RectangleCornerRadii,
-        displayedImage: NSImage
+        displayedImage: NSImage,
+        annotationRole: AnnoCanvasLayer.Role
     ) -> some View {
         let imageFrame = screenshotGeometry.imageRect
 
@@ -490,31 +351,41 @@ struct AnnotationCanvas: View {
             // then the spotlight, then the vector shapes and the selection chrome. Replaces the
             // per-item SwiftUI views, which each owned their own geometry and could not agree
             // with the exporter.
-            AnimatedAnnoCanvasLayer(
-                editor: model.engine,
-                sourceImage: model.previewCGImage,
-                imageFrame: imageFrame,
-                imageSize: model.imageSize,
-                revision: model.revision
-            )
-            // Hit testing is declined everywhere except the text caret, so the drag gesture that
-            // drives the engine still receives everything else.
+            annotationLayer(role: annotationRole, geometry: screenshotGeometry, clipCorners: clipCorners)
             .frame(width: viewportSize.width, height: viewportSize.height)
 
-            // Always mounted, so the box rides the image's move into and out
-            // of crop mode instead of appearing at its destination.
-            AnnotationCropOverlay(
-                model: model,
-                imageFrame: imageFrame,
-                visibleRect: CGRect(
-                    x: 0, y: 0,
-                    width: viewportSize.width,
-                    height: max(0, viewportSize.height - bottomReserve)
+            if annotationRole.isBase, let crop = model.crop {
+                // The picture hasn't moved yet when the box appears, so it
+                // rides the move from its first frame. Nothing fades.
+                CropOverlay(
+                    session: crop,
+                    imageFrame: imageFrame,
+                    visibleRect: CGRect(
+                        x: 0, y: 0,
+                        width: viewportSize.width,
+                        height: max(0, viewportSize.height - bottomReserve)
+                    )
                 )
-            )
-            .animation(.canvasMoveIfAllowed) { $0.opacity(model.isCropping ? 1 : 0) }
+                .transition(.identity)
+            }
         }
         .frame(width: viewportSize.width, height: viewportSize.height, alignment: .topLeading)
+    }
+
+    private func annotationLayer(
+        role: AnnoCanvasLayer.Role,
+        geometry: AnnotationScreenshotFrameGeometry,
+        clipCorners: RectangleCornerRadii
+    ) -> some View {
+        AnimatedAnnoCanvasLayer(
+            editor: model.engine,
+            role: role,
+            sourceImage: model.previewCGImage,
+            imageFrame: geometry.imageRect,
+            imageSize: model.imageSize,
+            clipCorners: clipCorners,
+            revision: model.revision
+        )
     }
 
     private func screenshot(
@@ -529,60 +400,11 @@ struct AnnotationCanvas: View {
             .position(x: imageFrame.midX, y: imageFrame.midY)
     }
 
-    @MainActor
-    private func updateProgressiveBlurPreview(
-        for sourceImage: NSImage,
-        settings: AnnotationProgressiveBlurSettings,
-        contentPixelWidth: CGFloat
-    ) async {
-        guard settings.isActive, settings.edgeMode == .clipped else {
-            progressivelyBlurredImage = nil
-            progressivelyBlurredSourceID = nil
-            return
-        }
-
-        // Coalesce high-frequency focus-pad and slider updates before entering
-        // the serialized Core Image worker.
-        do {
-            try await Task.sleep(for: .milliseconds(12))
-        } catch {
-            return
-        }
-        guard !Task.isCancelled,
-              let source = sourceImage.cgImage(
-                forProposedRect: nil,
-                context: nil,
-                hints: nil
-              ) else {
-            return
-        }
-
-        let colorSpace = source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.render(
-            source: source,
-            settings: settings,
-            contentPixelWidth: contentPixelWidth,
-            colorSpace: colorSpace
-        ) else {
-            if !Task.isCancelled {
-                progressivelyBlurredImage = nil
-                progressivelyBlurredSourceID = nil
-            }
-            return
-        }
-        guard !Task.isCancelled else {
-            return
-        }
-
-        progressivelyBlurredImage = NSImage(cgImage: output, size: sourceImage.size)
-        progressivelyBlurredSourceID = ObjectIdentifier(sourceImage)
-    }
-
-    /// Pixel width for preview renders (settled scene and clipped blur):
+    /// Pixel width for preview renders (blurred scene and clipped blur):
     /// exactly the pixels the image occupies on screen, including any
     /// enlargement from the camera projection, so rendered previews are
     /// indistinguishable from the live view. A generous budget only guards
-    /// pathological canvas sizes; renders are debounced, never per frame.
+    /// pathological canvas sizes.
     private func previewContentPixelWidth(
         imageFrame: CGRect,
         canvasFrame: CGRect,
@@ -622,55 +444,18 @@ struct AnnotationCanvas: View {
         return max(1, (imageFrame.width * renderScale * budgetScale).rounded())
     }
 
-    @MainActor
-    private func updateSceneSettlePreview(
-        for sourceImage: NSImage,
-        key: AnnotationSceneSettleKey
-    ) async {
-        guard key.isEligible else {
-            settledScene = nil
-            return
-        }
-
-        // Let slider and focus-pad streams go quiet before paying for an
-        // export-exact render; every keystroke restarts this task.
-        do {
-            try await Task.sleep(for: .milliseconds(200))
-        } catch {
-            return
-        }
-        guard !Task.isCancelled,
-              let source = sourceImage.cgImage(
-                forProposedRect: nil,
-                context: nil,
-                hints: nil
-              ) else {
-            return
-        }
-
-        let colorSpace = source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
+    private func liveSceneRequest(contentPixelWidth: CGFloat) -> AnnotationLiveSceneRequest? {
+        guard let source = model.previewCGImage else { return nil }
+        var settings = model.backgroundSettings
+        // A background tried on by hovering over it.
+        if settings.isEnabled { settings.style = model.displayedBackgroundStyle }
+        return AnnotationLiveSceneRequest(
             source: source,
-            shapes: key.shapes,
-            settings: key.settings,
-            contentPixelWidth: key.contentPixelWidth,
-            colorSpace: colorSpace
-        ), !Task.isCancelled else {
-            return
-        }
-
-        withAnimation(.fade) {
-            settledScene = AnnotationSceneSettleResult(
-                key: key,
-                image: NSImage(
-                    cgImage: output,
-                    size: NSSize(
-                        width: CGFloat(output.width) / displayScale,
-                        height: CGFloat(output.height) / displayScale
-                    )
-                )
-            )
-        }
+            shapes: model.shapes,
+            bindings: model.bindings,
+            settings: settings,
+            contentPixelWidth: contentPixelWidth
+        )
     }
 
     @ViewBuilder
@@ -731,96 +516,49 @@ struct AnnotationCanvas: View {
         )
     }
 
-    private func interactionGesture(
+    /// The pointer, the keys and the caret, over everything drawn.
+    private func canvasInput(
+        viewport: AnnotationCanvasViewport,
         imageFrame: CGRect,
         boundaryFrame: CGRect,
-        projection: AnnotationCameraProjection,
-        visibleCanvasFrame: CGRect?
-    ) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .onChanged { value in
-                // Crop mode has no camera effect, so viewport points are used as is.
-                if isCropGesture || (!hasActiveInteraction && model.isCropping) {
-                    if !hasActiveInteraction {
-                        hasActiveInteraction = true
-                        isCropGesture = true
-                        onEditorInteraction()
-                        model.beginCropDrag(at: value.startLocation)
-                    }
-                    model.updateCropDrag(to: value.location)
-                    updateCursor(at: value.location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                    return
-                }
-                guard hasActiveInteraction || visibleCanvasFrame?.contains(value.startLocation) != false else {
-                    return
-                }
-                let startLocation = projection.unproject(value.startLocation)
-                let location = projection.unproject(value.location)
-                if !hasActiveInteraction {
-                    hasActiveInteraction = true
-                    onEditorInteraction()
-                    model.beginInteraction(at: startLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                }
+        projection: AnnotationCameraProjection?,
+        visibleCanvasFrame: CGRect
+    ) -> some View {
+        var input = AnnoCanvasInput(
+            editor: model.engine,
+            canvasFrame: viewport.frame,
+            imageFrame: imageFrame,
+            imageSize: model.imageSize,
+            boundaryFrame: boundaryFrame
+        )
+        if let projection {
+            input.unproject = { projection.unproject($0) }
+            input.activeRect = visibleCanvasFrame
+        }
+        input.crop = model.isCropping ? cropInput : nil
+        input.revision = model.revision
+        input.onPress = onEditorInteraction
+        input.onRelease = { model.syncStyleFromSelection() }
+        input.onIdleHover = { isPointerIdle = $0 }
+        input.onPan = { model.panBy(dx: $0, dy: $1) }
+        input.onZoom = { model.zoomBy($0, anchor: $1) }
+        input.onBeginPinch = { model.beginCanvasPinch(at: $0, visibleViewport: viewport) }
+        input.onPinch = { model.updateCanvasPinch(factor: $0) }
+        input.onEndPinch = { model.endCanvasPinch() }
+        return input
+    }
 
-                model.updateInteraction(to: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                updateCursor(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
+    /// Crop mode has no camera effect, so its points are the viewport's as they are.
+    private var cropInput: AnnoCanvasInput.Crop {
+        AnnoCanvasInput.Crop(
+            begin: { model.beginCropDrag(at: $0) },
+            move: { model.updateCropDrag(to: $0) },
+            end: { model.crop?.endDrag() },
+            cursor: { point in
+                guard let crop = model.crop, let frame = model.displayedImageFrame else { return .arrow }
+                return crop.cursor(at: point, in: frame)
             }
-            .onEnded { value in
-                guard hasActiveInteraction else { return }
-                if isCropGesture {
-                    model.endCropDrag()
-                    isCropGesture = false
-                    hasActiveInteraction = false
-                    updateCursor(at: value.location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                    return
-                }
-                let location = projection.unproject(value.location)
-                model.endInteraction(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-                hasActiveInteraction = false
-                updateCursor(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-            }
-    }
-
-    private func refreshCursor(imageFrame: CGRect, boundaryFrame: CGRect) {
-        guard let hoveredLocation else { return }
-        updateCursor(at: hoveredLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
-    }
-
-    private func updateCursor(at location: CGPoint, imageFrame: CGRect, boundaryFrame: CGRect) {
-        if model.isCropping {
-            setCursor(cropCursor(at: location))
-            return
-        }
-        guard model.containsInteractionPoint(location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) else {
-            setCursor(.arrow)
-            return
-        }
-
-        if hasActiveInteraction {
-            setCursor(model.isTransformingExistingAnnotation ? .closedHand : .placement)
-        } else if model.hoveredAnnotation(at: location, imageFrame: imageFrame, boundaryFrame: boundaryFrame) != nil {
-            setCursor(.openHand)
-        } else if model.selectedTool == .select {
-            setCursor(.arrow)
-        } else {
-            setCursor(.placement)
-        }
-    }
-
-    /// The drag's own cursor while dragging, so a fast pointer can't flicker
-    /// it through other zones; otherwise whatever a press would grab.
-    private func cropCursor(at location: CGPoint) -> AnnotationCanvasCursor {
-        switch model.cropDrag?.target ?? model.cropTarget(at: location) {
-        case .handle(let handle): .resize(handle)
-        case .move: model.isCropDragging ? .closedHand : .openHand
-        case .newSelection: .crosshair
-        }
-    }
-
-    private func setCursor(_ cursor: AnnotationCanvasCursor) {
-        guard currentCursor != cursor else { return }
-        currentCursor = cursor
-        cursor.nsCursor.set()
+        )
     }
 }
 
@@ -829,9 +567,11 @@ struct AnnotationCanvas: View {
 /// and draws the annotations with the image instead of at its destination.
 private struct AnimatedAnnoCanvasLayer: View, Animatable {
     let editor: AnnoEditor
+    let role: AnnoCanvasLayer.Role
     let sourceImage: CGImage?
     var imageFrame: CGRect
     let imageSize: CGSize
+    let clipCorners: RectangleCornerRadii
     let revision: Int
 
     var animatableData: CGRect.AnimatableData {
@@ -842,10 +582,13 @@ private struct AnimatedAnnoCanvasLayer: View, Animatable {
     var body: some View {
         AnnoCanvasLayer(
             editor: editor,
+            role: role,
             sourceImage: sourceImage,
             imageFrame: imageFrame,
             imageSize: imageSize,
-            spotlightClip: nil,
+            // The dimming follows the screenshot's rounded corners, as it does in the export.
+            spotlightClip: UnevenRoundedRectangle(cornerRadii: clipCorners, style: .continuous)
+                .path(in: imageFrame).cgPath,
             revision: revision
         )
     }

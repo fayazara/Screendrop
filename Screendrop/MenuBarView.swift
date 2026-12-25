@@ -157,12 +157,11 @@ struct MenuBarView: View {
     }
 
     private func showHistoryPreview(_ item: ScreenshotHistoryItem) {
-        if item.isVideo {
-            CaptureShelf.shared.show(existing: item.url, kind: .video)
-        } else {
-            CaptureShelf.shared.show(existing: item.url, kind: .image)
-        }
-        CaptureShelfPresenter.shared.show(displayID: ActiveDisplayResolver.activeDisplayID(preferPointer: false))
+        CaptureShelf.shared.show(
+            existing: item.url,
+            kind: item.kind,
+            displayID: ActiveDisplayResolver.activeDisplayID(preferPointer: false)
+        )
     }
 
     private func openSettings(tab: SettingsTab) {

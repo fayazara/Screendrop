@@ -42,13 +42,12 @@ struct AnnotationFocusPadScene {
         guard let source = await MainActor.run(body: {
             image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }) else { return nil }
-        nonisolated(unsafe) let unsafeSource = source
         return await Task.detached(priority: .utility) {
-            let longest = CGFloat(max(unsafeSource.width, unsafeSource.height))
+            let longest = CGFloat(max(source.width, source.height))
             let scale = min(1, 520 / max(longest, 1))
-            guard scale < 1 else { return unsafeSource }
-            let colorSpace = unsafeSource.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-            return try? AnnotationScenePreviewRenderer.downscaled(unsafeSource, scale: scale, colorSpace: colorSpace)
+            guard scale < 1 else { return source }
+            let colorSpace = source.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            return try? AnnotationImageScaling.downscaled(source, scale: scale, colorSpace: colorSpace)
         }.value
     }
 }

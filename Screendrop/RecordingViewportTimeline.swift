@@ -159,7 +159,7 @@ nonisolated struct ViewportFrame: Sendable, Equatable {
 
 /// Original subject coordinates, before viewport bounds or camera clearance
 /// change where that subject can appear on the output canvas.
-nonisolated struct ViewportTarget: Sendable {
+nonisolated struct ViewportTarget: Equatable, Sendable {
     let magnification: Double
     let point: CGPoint
     let boundsBias: Double
@@ -323,7 +323,8 @@ nonisolated struct ViewportTimeline: Sendable {
         steadiesPointer: Bool = true
     ) -> ViewportTimeline {
         let visible = VisibleFraction(visibleFraction)
-        let duration = clipTimeline.duration
+        let clips = RecordingClipLookup(clipTimeline)
+        let duration = clips.duration
         guard duration.isFinite, duration > 0 else { return .identity }
 
         // Cuts to footage from another moment: the camera lands on them
@@ -331,7 +332,7 @@ nonisolated struct ViewportTimeline: Sendable {
         let hardCutFrames = Set(clipTimeline.hardCuts.map { Int(($0 * stepRate).rounded(.up)) })
         let pointerSamples = mergedPointerSamples(from: capture)
         let activitySamples = pointerSamples.filter {
-            isRetainedSourceEvent($0.time, in: clipTimeline)
+            clips.keepsSourceEvent(at: $0.time)
         }
         let restingVisible = visibleFractionAtTime.map { VisibleFraction($0(0, 1)) } ?? visible
         let restingTargets = activityTargets(
@@ -352,7 +353,7 @@ nonisolated struct ViewportTimeline: Sendable {
         // Anticipation is in playback seconds, so speeding or cutting footage
         // cannot desynchronize the camera's lead-in from the displayed cursor.
         let pressEvents = activitySamples.filter { $0.kind == .press }.compactMap { sample -> PointerSample? in
-            guard let time = clipTimeline.editorTime(forSourceTime: sample.time) else { return nil }
+            guard let time = clips.editorTime(forSourceTime: sample.time) else { return nil }
             return PointerSample(time: time, point: sample.point, kind: sample.kind)
         }.sorted { $0.time < $1.time }
         let frameCount = max(2, Int((duration * stepRate).rounded(.up)) + 1)
@@ -367,11 +368,14 @@ nonisolated struct ViewportTimeline: Sendable {
         var previousActive: ZoomCue?
         var latestPressIndex = -1
         var steadier = PointerSteadier()
+        var cueSelector = CueSelector(cues)
 
         var frames: [ViewportFrame] = []
-        frames.reserveCapacity(frameCount)
         var zoomProgress: [Double] = []
-        zoomProgress.reserveCapacity(frameCount)
+        if smoothsMotion {
+            frames.reserveCapacity(frameCount)
+            zoomProgress.reserveCapacity(frameCount)
+        }
         var snapFrames: [Bool] = []
         snapFrames.reserveCapacity(frameCount)
         var targets: [ViewportTarget] = []
@@ -381,12 +385,12 @@ nonisolated struct ViewportTimeline: Sendable {
 
         for frameIndex in 0..<frameCount {
             let editorTime = min(Double(frameIndex) * dt, duration)
-            let time = clipTimeline.sourceTime(at: editorTime)
+            let time = clips.sourceTime(at: editorTime)
             while latestPressIndex + 1 < pressEvents.count,
                   pressEvents[latestPressIndex + 1].time <= editorTime {
                 latestPressIndex += 1
             }
-            let active = activeCue(at: time, cues: cues)
+            let active = cueSelector.cue(at: time)
             let targetMagnification = max(1, active?.zoom ?? 1)
             let visible = visibleFractionAtTime.map {
                 VisibleFraction($0(editorTime, targetMagnification))
@@ -429,12 +433,20 @@ nonisolated struct ViewportTimeline: Sendable {
             } else {
                 steadier.reset()
             }
+            let activeChanged = active?.id != previousActive?.id
+            let shouldSnap = hardCutFrames.contains(frameIndex)
+                || (activeChanged
+                    && (active?.skipsEasing == true
+                        || previousActive?.skipsEasing == true))
+            snapFrames.append(shouldSnap)
+            previousActive = active
             if !smoothsMotion {
                 targets.append(ViewportTarget(
                     magnification: targetMagnification,
                     point: normalized(rawTarget),
                     boundsBias: active?.anchorMode == .pinnedAnchor ? 0 : active?.boundsBias ?? 0
                 ))
+                continue
             }
             let targetAnchor = boundedAnchor(
                 rawTarget,
@@ -447,13 +459,7 @@ nonisolated struct ViewportTimeline: Sendable {
             let targetX = (0.5 - targetAnchor.x) * targetMagnification
             let targetY = (0.5 - targetAnchor.y) * targetMagnification
 
-            let activeChanged = active?.id != previousActive?.id
-            let shouldSnap = hardCutFrames.contains(frameIndex)
-                || (activeChanged
-                    && (active?.skipsEasing == true
-                        || previousActive?.skipsEasing == true))
-
-            if shouldSnap || !smoothsMotion {
+            if shouldSnap {
                 scaleSpring.snap(to: targetMagnification)
                 translationXSpring.snap(to: targetX)
                 translationYSpring.snap(to: targetY)
@@ -474,7 +480,6 @@ nonisolated struct ViewportTimeline: Sendable {
                 bounds: sourceBounds
             )
             frames.append(ViewportFrame(magnification: magnification, anchor: anchor))
-            snapFrames.append(shouldSnap)
             if targetMagnification > 1 {
                 progressReference = targetMagnification
             }
@@ -485,47 +490,12 @@ nonisolated struct ViewportTimeline: Sendable {
             // the zoom has landed, and reacting layers can hold still.
             if progress > 0.995 { progress = 1 } else if progress < 0.005 { progress = 0 }
             zoomProgress.append(progress)
-            previousActive = active
         }
 
         var timeline = ViewportTimeline(frames: frames, zoomProgress: zoomProgress, duration: duration)
         timeline.snapFrames = snapFrames
         timeline.targets = targets
         return timeline
-    }
-
-    // MARK: Cue selection
-
-    /// User-authored intent wins over generic behavior. Within the same class,
-    /// the most recently started active cue wins deterministically.
-    private static func activeCue(
-        at time: TimeInterval,
-        cues: [ZoomCue]
-    ) -> ZoomCue? {
-        var selected: ZoomCue?
-        var selectedPrecedence = Int.min
-
-        for cue in cues where cue.isEnabled
-            && time >= cue.start
-            && time <= cue.end {
-            let precedence = cuePriority(cue)
-            if selected == nil
-                || precedence > selectedPrecedence
-                || (precedence == selectedPrecedence && cue.start >= selected!.start) {
-                selected = cue
-                selectedPrecedence = precedence
-            }
-        }
-        return selected
-    }
-
-    private static func cuePriority(_ cue: ZoomCue) -> Int {
-        if cue.isImplicit { return 0 }
-        switch cue.anchorMode {
-        case .pointerAnchor: return 1
-        case .smartAnchor: return 2
-        case .pinnedAnchor: return 3
-        }
     }
 
     // MARK: Target resolution
@@ -649,17 +619,6 @@ nonisolated struct ViewportTimeline: Sendable {
         return samples[max(0, low - 1)].point
     }
 
-    /// Match the pointer timeline's half-open event-boundary contract so an
-    /// outgoing clip-end click cannot become a Smart target in the next clip.
-    private static func isRetainedSourceEvent(
-        _ time: TimeInterval,
-        in clipTimeline: RecordingClipTimeline
-    ) -> Bool {
-        clipTimeline.segments.contains {
-            time >= $0.sourceStart && time < $0.sourceEnd
-        }
-    }
-
     private static func mergedPointerSamples(from capture: PointerCaptureFile) -> [PointerSample] {
         var merged: [(sample: PointerSample, sourceOrder: Int, originalIndex: Int)] = []
         merged.reserveCapacity(capture.travel.count + capture.presses.count)
@@ -763,6 +722,55 @@ nonisolated struct ViewportTimeline: Sendable {
 }
 
 // MARK: - Helpers
+
+/// Which zoom is on at a moment. User-authored intent wins over generic
+/// behavior; within the same class, the most recently started active cue
+/// wins deterministically. The answer only changes where a cue starts or
+/// ends, so it is kept until time leaves the stretch it was found in.
+nonisolated private struct CueSelector {
+    private let cues: [ZoomCue]
+    private var selected: ZoomCue?
+    /// Open interval around the last answer with no cue edge inside.
+    private var validAfter = Double.infinity
+    private var validBefore = -Double.infinity
+
+    init(_ cues: [ZoomCue]) {
+        self.cues = cues.filter(\.isEnabled)
+    }
+
+    mutating func cue(at time: TimeInterval) -> ZoomCue? {
+        if time > validAfter, time < validBefore { return selected }
+
+        selected = nil
+        validAfter = -.infinity
+        validBefore = .infinity
+        var selectedPrecedence = Int.min
+        for cue in cues {
+            if cue.start <= time { validAfter = max(validAfter, cue.start) }
+            if cue.start >= time { validBefore = min(validBefore, cue.start) }
+            if cue.end <= time { validAfter = max(validAfter, cue.end) }
+            if cue.end >= time { validBefore = min(validBefore, cue.end) }
+            guard time >= cue.start, time <= cue.end else { continue }
+            let precedence = Self.precedence(of: cue)
+            if selected == nil
+                || precedence > selectedPrecedence
+                || (precedence == selectedPrecedence && cue.start >= selected!.start) {
+                selected = cue
+                selectedPrecedence = precedence
+            }
+        }
+        return selected
+    }
+
+    private static func precedence(of cue: ZoomCue) -> Int {
+        if cue.isImplicit { return 0 }
+        switch cue.anchorMode {
+        case .pointerAnchor: return 1
+        case .smartAnchor: return 2
+        case .pinnedAnchor: return 3
+        }
+    }
+}
 
 /// Hands shake when they close in on a target: the pointer trembles around
 /// the spot it is trying to settle on, and a camera following every sample

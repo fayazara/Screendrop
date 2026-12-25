@@ -57,7 +57,7 @@ extension AnnotationEditorModel {
         textFontSize = clamped
         engine.currentTextFontSize = Double(clamped)
         saveAnnotationPreset()
-        updateSelectedText { $0.fontSize = Double(clamped) }
+        updateSelectedText(from: .fontSize) { $0.fontSize = Double(clamped) }
     }
 
     func setTextFontFamily(_ family: AnnoFontFamily) {
@@ -95,9 +95,12 @@ extension AnnotationEditorModel {
         updateSelectedText { $0.align = TextAlign(alignment) }
     }
 
-    private func updateSelectedText(_ mutate: (inout TextProps) -> Void) {
+    private func updateSelectedText(
+        from control: AnnoEditor.StyleControl? = nil,
+        _ mutate: (inout TextProps) -> Void
+    ) {
         guard selectedTextShape != nil else { return }
-        engine.applyStyleToSelection { shape in
+        engine.applyStyleToSelection(from: control) { shape in
             guard case var .text(props) = shape.kind else { return }
             mutate(&props)
             shape.kind = .text(props)

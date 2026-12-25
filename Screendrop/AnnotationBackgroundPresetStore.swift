@@ -10,7 +10,7 @@ import Observation
 /// camera, focus blur, screenshot border, and watermark settings.
 /// `StoredBackground` is shared with editable `.screendrop` documents so both
 /// persistence paths round-trip identically.
-struct AnnotationBackgroundPreset: Identifiable, Codable, Equatable {
+nonisolated struct AnnotationBackgroundPreset: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
     var background: StoredBackground
@@ -53,7 +53,7 @@ struct AnnotationBackgroundPresetImportResult {
     var omittedWallpaperCount: Int
 }
 
-extension AnnotationBackgroundSettings {
+nonisolated extension AnnotationBackgroundSettings {
     fileprivate var presetComparable: AnnotationBackgroundSettings {
         var comparable = self
         switch comparable.style {

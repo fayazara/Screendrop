@@ -159,7 +159,7 @@ extension AnnotationTool {
     /// The single-key shortcut AnnotationKeyboard maps to this tool.
     var shortcutKey: String? {
         switch self {
-        case .select: "H"
+        case .select: "V"
         case .rectangle: "R"
         case .ellipse: "O"
         case .text: "T"
@@ -168,6 +168,7 @@ extension AnnotationTool {
         case .pixelate: "P"
         case .blur: "B"
         case .numberedCircle: "1"
+        case .freehand: "D"
         default: nil
         }
     }

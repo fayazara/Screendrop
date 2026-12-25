@@ -11,7 +11,7 @@ import Foundation
 /// Screendrop's non-vector tools ride the same list: a redaction, a spotlight hole and a numbered
 /// callout are `Content` cases rather than paths, so one draw loop covers every tool and they all
 /// inherit the same transform, z-order and caching.
-struct RenderElement {
+nonisolated struct RenderElement {
     enum Content {
         /// A vector path: filled, stroked, or both.
         case path(CGPath)
@@ -23,8 +23,8 @@ struct RenderElement {
         case numbered(NumberedProps)
         /// The mouse pointer's artwork, filling the shape's box.
         case pointer(PointerProps)
-        /// Glyph outlines, already positioned in the shape's local space.
-        case glyphs(CGPath)
+        /// Text, already positioned in the shape's local space.
+        case glyphs(TextMeasure.Glyphs)
     }
 
     var content: Content
@@ -47,7 +47,7 @@ struct RenderElement {
 }
 
 /// Turns shapes into render elements, in the shape's own local space.
-enum AnnoShapeRenderer {
+nonisolated enum AnnoShapeRenderer {
     static func elements(for shape: AnnoShape, in document: AnnoDocument) -> [RenderElement] {
         switch shape.kind {
         case let .geo(props):
@@ -74,7 +74,7 @@ enum AnnoShapeRenderer {
     private static func textElements(_ props: TextProps) -> [RenderElement] {
         guard !props.text.isEmpty else { return [] }
         return [RenderElement(
-            content: .glyphs(TextMeasure.glyphPath(props)),
+            content: .glyphs(TextMeasure.glyphs(props)),
             fill: props.swatch.nsColor,
             stroke: nil,
             // Non-zero, not even-odd. OpenType contours are wound so that counters (the hole in an

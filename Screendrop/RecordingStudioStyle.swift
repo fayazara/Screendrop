@@ -11,7 +11,7 @@ import CoreGraphics
 import Foundation
 
 /// The talking-head camera composited with the recording.
-struct RecordingCameraBubbleSettings: Equatable {
+nonisolated struct RecordingCameraBubbleSettings: Equatable {
     var isVisible = true
     /// Corner rounding of rectangular cameras as a fraction of their
     /// shorter side; 0.5 rounds them into a pill.
@@ -30,7 +30,7 @@ struct RecordingCameraBubbleSettings: Equatable {
     static let zoomShrinkAmountRange: ClosedRange<CGFloat> = 0.05...0.4
 }
 
-struct RecordingEditDocument: Codable, Equatable {
+nonisolated struct RecordingEditDocument: Codable, Equatable {
     var formatVersion = 5
     var style: StoredRecordingStudioStyle
     var zoomEnabled: Bool
@@ -365,13 +365,13 @@ struct RecordingEditDocument: Codable, Equatable {
     }
 }
 
-private extension Array {
+private nonisolated extension Array {
     var only: Element? {
         count == 1 ? first : nil
     }
 }
 
-struct StoredRecordingStudioStyle: Codable, Equatable {
+nonisolated struct StoredRecordingStudioStyle: Codable, Equatable {
     var background: StoredBackgroundStyle
     var padding: Double
     var cornerRadius: Double
@@ -496,7 +496,7 @@ struct StoredRecordingStudioStyle: Codable, Equatable {
     }
 }
 
-struct RecordingStudioStyle: Equatable {
+nonisolated struct RecordingStudioStyle: Equatable {
     static let defaultCursorScale: CGFloat = 1.7
 
     static var defaultBackground: AnnotationBackgroundStyle {
@@ -545,7 +545,7 @@ struct RecordingStudioStyle: Equatable {
 /// one recording to the next: the last look and toggles set in any recording
 /// are where the next new recording starts. Per-recording project files
 /// still win whenever a video has already been edited.
-enum RecordingStudioDefaults {
+nonisolated enum RecordingStudioDefaults {
     private static let styleKey = "recordingStudio.lastUsedStyle.v1"
     /// The background-only memory that came before the whole look was kept.
     /// Still read so an upgrade keeps the remembered background.

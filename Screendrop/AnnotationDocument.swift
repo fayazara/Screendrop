@@ -16,13 +16,17 @@ import SwiftUI
 /// Version 2 stores engine shapes. Version 1 stored the old normalized-rect annotation items,
 /// which had no rotation and no shared geometry; there is no faithful conversion, so a v1 sidecar
 /// is ignored and its screenshot opens as a flat image.
-struct AnnotationDocument: Codable, Equatable {
+nonisolated struct AnnotationDocument: Codable, Equatable {
     static let currentVersion = 2
 
     /// Schema version, for forward-compatible migrations.
     var version: Int
     /// File name of the untouched base image stored in the same directory.
     var baseImageFileName: String
+    /// The part of the base image shown, in its pixels, and what the shapes
+    /// lie on. Nil for all of it, and in files from before crops were kept
+    /// apart, whose base image was already cut.
+    var crop: CGRect?
     var shapes: [AnnoShape]
     var bindings: [ArrowBinding]
     var background: StoredBackground
@@ -31,11 +35,13 @@ struct AnnotationDocument: Codable, Equatable {
         shapes: [AnnoShape],
         bindings: [ArrowBinding] = [],
         background: AnnotationBackgroundSettings,
+        crop: CGRect? = nil,
         baseImageFileName: String = "",
         version: Int = AnnotationDocument.currentVersion
     ) {
         self.version = version
         self.baseImageFileName = baseImageFileName
+        self.crop = crop
         self.shapes = shapes
         self.bindings = bindings
         self.background = StoredBackground(background)
@@ -45,6 +51,7 @@ struct AnnotationDocument: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         baseImageFileName = try container.decodeIfPresent(String.self, forKey: .baseImageFileName) ?? ""
+        crop = version >= 2 ? try container.decodeIfPresent(CGRect.self, forKey: .crop) : nil
         background = try container.decode(StoredBackground.self, forKey: .background)
         // A v1 document's annotations can't be expressed in the shape model, so only its
         // background survives.
@@ -59,7 +66,7 @@ struct AnnotationDocument: Codable, Equatable {
 
 // MARK: - Background
 
-struct StoredBackground: Codable, Equatable {
+nonisolated struct StoredBackground: Codable, Equatable {
     var style: StoredBackgroundStyle
     var padding: Double
     var cornerRadius: Double
@@ -136,7 +143,7 @@ struct StoredBackground: Codable, Equatable {
     }
 }
 
-struct StoredScreenshotBorder: Codable, Equatable {
+nonisolated struct StoredScreenshotBorder: Codable, Equatable {
     var style: AnnotationScreenshotBorderSettings.Style?
     var tint: AnnotationScreenshotBorderSettings.Tint?
     var blur: Double?
@@ -168,7 +175,7 @@ struct StoredScreenshotBorder: Codable, Equatable {
     }
 }
 
-struct StoredCameraSettings: Codable, Equatable {
+nonisolated struct StoredCameraSettings: Codable, Equatable {
     var projectionVersion: Int?
     var panX: Double
     var panY: Double
@@ -209,7 +216,7 @@ struct StoredCameraSettings: Codable, Equatable {
     }
 }
 
-struct StoredProgressiveBlurSettings: Codable, Equatable {
+nonisolated struct StoredProgressiveBlurSettings: Codable, Equatable {
     var isEnabled: Bool
     var edgeMode: String?
     var mode: String
@@ -251,14 +258,14 @@ struct StoredProgressiveBlurSettings: Codable, Equatable {
     }
 }
 
-enum StoredBackgroundStyle: Codable, Equatable {
+nonisolated enum StoredBackgroundStyle: Codable, Equatable {
     case none
     case solid(StoredColor)
     case gradient(StoredGradient)
     case customWallpaper(path: String)
 }
 
-struct StoredColor: Codable, Equatable {
+nonisolated struct StoredColor: Codable, Equatable {
     var id: String
     var title: String
     var red: Double
@@ -287,7 +294,7 @@ struct StoredColor: Codable, Equatable {
     }
 }
 
-struct StoredGradient: Codable, Equatable {
+nonisolated struct StoredGradient: Codable, Equatable {
     var id: String
     var title: String
     var colors: [StoredColor]
@@ -317,7 +324,7 @@ struct StoredGradient: Codable, Equatable {
     }
 }
 
-struct StoredWatermark: Codable, Equatable {
+nonisolated struct StoredWatermark: Codable, Equatable {
     var isEnabled: Bool
     var text: String
     var density: Double
@@ -349,7 +356,7 @@ struct StoredWatermark: Codable, Equatable {
     }
 }
 
-struct StoredWatermarkColor: Codable, Equatable {
+nonisolated struct StoredWatermarkColor: Codable, Equatable {
     var red: Double
     var green: Double
     var blue: Double

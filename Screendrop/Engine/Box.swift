@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// An axis-aligned bounding box.
-struct Box: Equatable {
+nonisolated struct Box: Equatable {
     var x: Double
     var y: Double
     var w: Double
@@ -60,4 +60,7 @@ struct Box: Equatable {
         other.minX >= minX && other.minY >= minY && other.maxX <= maxX && other.maxY <= maxY
     }
 
+    func contains(_ point: Vec) -> Bool {
+        point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY
+    }
 }

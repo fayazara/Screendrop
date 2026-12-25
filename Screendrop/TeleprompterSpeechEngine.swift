@@ -84,7 +84,7 @@ nonisolated final class TeleprompterSpeechEngine: @unchecked Sendable {
             return
         }
 
-        let task = Task { [matcher, onProgress] in
+        let task = Task { [weak self, matcher, onProgress] in
             // Finalized segments accumulate; the volatile tail is replaced on
             // every update. Matching reruns over the whole history so revised
             // guesses converge instead of compounding.
@@ -114,6 +114,8 @@ nonisolated final class TeleprompterSpeechEngine: @unchecked Sendable {
                 // Recognition died; the prompter stays put and the recording
                 // is unaffected.
             }
+            // Nothing reads the microphone any more, so stop queueing it.
+            self?.finish()
         }
         // Published under the lock so a concurrent finish() always sees the
         // task; if it already ran, nobody else will cancel it.
@@ -127,7 +129,12 @@ nonisolated final class TeleprompterSpeechEngine: @unchecked Sendable {
             return
         }
 
-        try await analyzer.start(inputSequence: inputSequence)
+        do {
+            try await analyzer.start(inputSequence: inputSequence)
+        } catch {
+            finish()
+            throw error
+        }
     }
 
     /// Called on the recording's audio sample queue for every microphone

@@ -120,6 +120,10 @@ nonisolated final class RecordingOverlayImage: @unchecked Sendable {
     /// Longest side frames are decoded at. Overlays rarely cover more than
     /// a fraction of the canvas, and a long GIF's frames add up.
     private static let maximumPixelSize = 1600
+    /// Every frame of an animated image is held decoded. One long or large
+    /// enough to pass this is decoded smaller instead, down to a floor.
+    private static let maximumDecodedBytes = 512 * 1024 * 1024
+    private static let minimumAnimatedPixelSize = 480
 
     init?(url: URL) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
@@ -128,7 +132,7 @@ nonisolated final class RecordingOverlayImage: @unchecked Sendable {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Self.maximumPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: Self.pixelSize(for: source, frameCount: count),
             kCGImageSourceShouldCacheImmediately: true
         ]
         var frames: [CGImage] = []
@@ -145,6 +149,21 @@ nonisolated final class RecordingOverlayImage: @unchecked Sendable {
         frameEnds = ends
         loopDuration = elapsed
         aspect = Double(first.width) / Double(first.height)
+    }
+
+    /// The longest side to decode frames at, so that all of them together
+    /// stay within `maximumDecodedBytes`.
+    private static func pixelSize(for source: CGImageSource, frameCount: Int) -> Int {
+        guard frameCount > 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0 else { return maximumPixelSize }
+        let longest = min(max(width, height), Double(maximumPixelSize))
+        let scale = longest / max(width, height)
+        let bytes = width * scale * height * scale * 4 * Double(frameCount)
+        guard bytes > Double(maximumDecodedBytes) else { return maximumPixelSize }
+        return max(minimumAnimatedPixelSize, Int(longest * (Double(maximumDecodedBytes) / bytes).squareRoot()))
     }
 
     /// The frame showing `local` seconds after the image first appears.
@@ -233,13 +252,12 @@ nonisolated enum RecordingImageOverlayRenderer {
         let radius = min(CGFloat(overlay.cornerRadius) * unit, rect.width / 2, rect.height / 2)
         let strength = CGFloat(min(max(overlay.shadow, 0), 1))
 
-        // Shadows are measured in device units. Converting before the
+        // Shadows are measured in base units. Converting before the
         // rotation keeps the look the same at the preview's size and the
         // export's, and keeps the shadow falling straight down whichever
         // way the image is turned or the context is flipped.
-        let shadowOffset = context.convertToDeviceSpace(CGSize(width: 0, height: 12 * unit * strength))
-        let shadowBlurVector = context.convertToDeviceSpace(CGSize(width: 40 * unit * strength, height: 0))
-        let shadowBlur = hypot(shadowBlurVector.width, shadowBlurVector.height)
+        let shadowOffset = context.shadowOffset(CGSize(width: 0, height: 12 * unit * strength))
+        let shadowBlur = context.shadowBlur(40 * unit * strength)
 
         context.saveGState()
         defer { context.restoreGState() }
@@ -254,12 +272,19 @@ nonisolated enum RecordingImageOverlayRenderer {
         }
 
         if radius > 0 {
-            // Rounded corners clip the image, so a matching card underneath
-            // casts the shadow.
+            // Rounded corners clip the image, so a matching card casts the
+            // shadow. Only what falls outside the card is drawn: the card
+            // itself would show through a transparent image, and darken one
+            // that is fading.
             if strength > 0 {
                 context.saveGState()
+                let card = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                let reach = max(canvasSize.width, canvasSize.height)
+                context.addRect(rect.insetBy(dx: -reach, dy: -reach))
+                context.addPath(card)
+                context.clip(using: .evenOdd)
                 castShadow()
-                context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                context.addPath(card)
                 context.setFillColor(CGColor(gray: 0, alpha: 1))
                 context.fillPath()
                 context.restoreGState()

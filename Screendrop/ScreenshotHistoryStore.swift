@@ -9,6 +9,7 @@ import AppKit
 import AVFoundation
 @preconcurrency import CoreMedia
 import Observation
+import os
 
 nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
@@ -110,19 +111,22 @@ nonisolated struct ScreenshotHistoryItem: Identifiable, Codable, Equatable, Send
 final class ScreenshotHistoryStore {
     static let shared = ScreenshotHistoryStore()
 
-    nonisolated static var applicationSupportDirectory: URL {
+    private static let logger = Logger(subsystem: "com.fayazahmed.Screendrop", category: "History")
+
+    nonisolated static let applicationSupportDirectory: URL = {
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return baseURL.appendingPathComponent("Screendrop", isDirectory: true)
-    }
+    }()
 
-    nonisolated static var historyDirectory: URL {
+    nonisolated static let historyDirectory =
         applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
-    }
 
-    private nonisolated static var metadataURL: URL {
-        applicationSupportDirectory.appendingPathComponent("history.json")
-    }
+    private static let historyDirectoryPath = historyDirectory.standardizedFileURL.path
+
+    private let file = ScreenshotHistoryFile(
+        url: applicationSupportDirectory.appendingPathComponent("history.json")
+    )
 
     /// Location of the editable annotation sidecar document for a display image,
     /// e.g. `Screendrop_2026.png` -> `Screendrop_2026.png.screendrop`.
@@ -167,7 +171,7 @@ final class ScreenshotHistoryStore {
 
     private init() {
         // Callers expect the history to be ready as soon as the store exists.
-        items = Self.readItems()
+        items = file.load() ?? []
     }
 
     @discardableResult
@@ -176,12 +180,7 @@ final class ScreenshotHistoryStore {
             try FileManager.default.createDirectory(at: Self.historyDirectory, withIntermediateDirectories: true)
             let destinationURL = uniqueHistoryURL(for: sourceURL, source: source)
 
-            if sourceURL != destinationURL {
-                if FileManager.default.fileExists(atPath: destinationURL.path) {
-                    try FileManager.default.removeItem(at: destinationURL)
-                }
-                try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-            }
+            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
 
             let imageSize = ScreenshotImageLoader.imageSize(at: destinationURL) ?? .zero
             let item = ScreenshotHistoryItem(
@@ -198,7 +197,7 @@ final class ScreenshotHistoryStore {
             saveMetadata()
             return destinationURL
         } catch {
-            print("Failed to import screenshot into history: \(error)")
+            Self.logger.error("Couldn't import a screenshot: \(error)")
             return sourceURL
         }
     }
@@ -291,7 +290,7 @@ final class ScreenshotHistoryStore {
         replacements.append((temporaryDocument, Self.editDocumentURL(for: displayURL)))
         try ScreenshotEditFileTransaction.apply(replacements: replacements)
 
-        if let index = items.firstIndex(where: { $0.fileName == displayURL.lastPathComponent }) {
+        if let index = index(for: displayURL) {
             let imageSize = ScreenshotImageLoader.imageSize(at: displayURL) ?? .zero
             items[index].updatedAt = Date()
             items[index].pixelWidth = Int(imageSize.width)
@@ -316,7 +315,7 @@ final class ScreenshotHistoryStore {
             replacements: [(baseDestination, displayURL)],
             removing: [baseDestination, documentURL]
         )
-        if let index = items.firstIndex(where: { $0.fileName == displayURL.lastPathComponent }) {
+        if let index = index(for: displayURL) {
             let imageSize = ScreenshotImageLoader.imageSize(at: displayURL) ?? .zero
             items[index].updatedAt = Date()
             items[index].pixelWidth = Int(imageSize.width)
@@ -343,7 +342,7 @@ final class ScreenshotHistoryStore {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-                print("Failed to delete history file: \(error)")
+                Self.logger.error("Couldn't delete a capture's file: \(error)")
             }
         }
 
@@ -372,26 +371,38 @@ final class ScreenshotHistoryStore {
 
     @discardableResult
     func delete(url: URL) -> Bool {
-        let standardizedURL = url.standardizedFileURL
-        guard let item = items.first(where: { $0.url.standardizedFileURL == standardizedURL }) else {
-            return false
-        }
+        guard let item = item(for: url) else { return false }
 
         delete(item)
         return true
     }
 
+    /// The row a capture's file belongs to. A recording is found by its
+    /// package or any file inside it: which file is its current deliverable
+    /// changes once it has been rendered.
+    func item(for url: URL) -> ScreenshotHistoryItem? {
+        index(for: url).map { items[$0] }
+    }
+
+    private func index(for url: URL) -> Int? {
+        let url = url.standardizedFileURL
+        let folder = url.deletingLastPathComponent()
+        let packageExtension = RecordingSession.directoryExtension
+        if let package = [url, folder].first(where: { $0.pathExtension == packageExtension }) {
+            return items.firstIndex { $0.recordingSessionPath == package.path }
+        }
+        guard folder.path == Self.historyDirectoryPath else { return nil }
+        let name = url.lastPathComponent
+        return items.firstIndex { $0.recordingSessionPath == nil && $0.fileName == name }
+    }
+
     /// Where the pointer was when the screenshot at `url` was taken.
     func capturedPointer(for url: URL) -> CapturedPointer? {
-        let standardized = url.standardizedFileURL
-        return items.first(where: { $0.url.standardizedFileURL == standardized })?.pointer
+        item(for: url)?.pointer
     }
 
     func setCloudURL(for fileURL: URL, cloudURL: String) {
-        let standardized = fileURL.standardizedFileURL
-        guard let index = items.firstIndex(where: { $0.url.standardizedFileURL == standardized }) else {
-            return
-        }
+        guard let index = index(for: fileURL) else { return }
         items[index].cloudURL = cloudURL
         items[index].updatedAt = Date()
         saveMetadata()
@@ -401,9 +412,7 @@ final class ScreenshotHistoryStore {
     /// package. Every editor entry point uses this so overlay cards, History,
     /// and after-capture actions cannot accidentally open different editors.
     func editorURL(for mediaURL: URL) -> URL {
-        let standardizedURL = mediaURL.standardizedFileURL
-        return items.first(where: { $0.url.standardizedFileURL == standardizedURL })?.editorURL
-            ?? mediaURL
+        item(for: mediaURL)?.editorURL ?? mediaURL
     }
 
     /// Re-reads history.json and prunes rows whose files are gone. The disk work
@@ -413,10 +422,9 @@ final class ScreenshotHistoryStore {
         reloadTask?.cancel()
         let generation = mutationGeneration
         reloadTask = Task { [weak self] in
-            let loaded = await Task.detached(priority: .userInitiated) {
-                Self.readItems()
-            }.value
-            guard let self, !Task.isCancelled, generation == mutationGeneration else { return }
+            // An unreadable file must not empty a history already in memory.
+            guard let file = self?.file, let loaded = await file.load(),
+                  let self, !Task.isCancelled, generation == mutationGeneration else { return }
             if loaded != items { items = loaded }
         }
     }
@@ -511,71 +519,23 @@ final class ScreenshotHistoryStore {
         saveMetadata()
     }
 
-    /// Decodes one history row without letting a damaged row fail the rest.
-    private nonisolated struct LossyItem: Decodable {
-        let item: ScreenshotHistoryItem?
-        init(from decoder: any Decoder) throws {
-            item = try? ScreenshotHistoryItem(from: decoder)
-        }
-    }
-
-    private nonisolated static func readItems() -> [ScreenshotHistoryItem] {
-        guard let data = try? Data(contentsOf: Self.metadataURL) else {
-            return []
-        }
-        guard let rows = try? JSONDecoder().decode([LossyItem].self, from: data) else {
-            keepUnreadableMetadata()
-            return []
-        }
-        let decoded = rows.compactMap(\.item)
-        if decoded.count != rows.count { keepUnreadableMetadata() }
-
-        return decoded
-            .filter { FileManager.default.fileExists(atPath: $0.url.path) }
-            .sorted { $0.createdAt > $1.createdAt }
-    }
-
-    /// The next save rewrites history.json, so a file that could not be read
-    /// (fully or in part) is copied aside first rather than lost.
-    private nonisolated static func keepUnreadableMetadata() {
-        let backupURL = Self.metadataURL.appendingPathExtension("corrupt")
-        try? FileManager.default.removeItem(at: backupURL)
-        try? FileManager.default.copyItem(at: Self.metadataURL, to: backupURL)
-    }
-
     private func saveMetadata() {
         mutationGeneration += 1
-        do {
-            try FileManager.default.createDirectory(at: Self.applicationSupportDirectory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(items)
-            try data.write(to: Self.metadataURL, options: .atomic)
-        } catch {
-            print("Failed to save screenshot history: \(error)")
-        }
+        file.save(items)
+    }
+
+    /// Waits for pending changes to reach the disk, before the app quits.
+    func flush() {
+        file.flush()
     }
 
     private func uniqueHistoryURL(for sourceURL: URL, source: CaptureSource? = nil) -> URL {
         let pathExtension = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension
-        let fileName = ScreenshotFileNaming.fileName(source: source, extension: pathExtension)
-        let initialURL = Self.historyDirectory.appendingPathComponent(fileName)
-
-        guard FileManager.default.fileExists(atPath: initialURL.path) else {
-            return initialURL
-        }
-
-        let baseName = initialURL.deletingPathExtension().lastPathComponent
-        for index in 1...10_000 {
-            let candidateURL = Self.historyDirectory
-                .appendingPathComponent("\(baseName)-\(index)")
-                .appendingPathExtension(pathExtension)
-            if !FileManager.default.fileExists(atPath: candidateURL.path) {
-                return candidateURL
-            }
-        }
-
-        return Self.historyDirectory
-            .appendingPathComponent("Screendrop_\(UUID().uuidString)")
-            .appendingPathExtension(pathExtension)
+        return FileReplacement.uniqueURL(
+            for: ScreenshotFileNaming.fileName(source: source, extension: pathExtension),
+            in: Self.historyDirectory,
+            separator: "-"
+        )
     }
 
     private func videoMetadata(at url: URL) async -> (width: Int, height: Int, duration: Double?) {
@@ -607,7 +567,7 @@ final class ScreenshotHistoryStore {
     }
 
     private func isHistoryURL(_ url: URL) -> Bool {
-        url.standardizedFileURL.path.hasPrefix(Self.historyDirectory.standardizedFileURL.path + "/")
+        url.standardizedFileURL.path.hasPrefix(Self.historyDirectoryPath + "/")
     }
 
 }

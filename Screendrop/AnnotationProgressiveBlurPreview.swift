@@ -5,7 +5,6 @@
 
 import AppKit
 import CoreGraphics
-import os
 import SwiftUI
 
 struct AnnotationProgressiveBlurBlendMask: View {
@@ -160,10 +159,34 @@ struct AnnotationProgressiveBlurPreviewKey: Hashable {
 actor AnnotationProgressiveBlurPreviewWorker {
     static let shared = AnnotationProgressiveBlurPreviewWorker()
 
-    private let signposter = OSSignposter(
-        subsystem: "com.fayazahmed.Screendrop",
-        category: "SceneBlurPreview"
-    )
+    /// The last source brought down to the size it has on screen. Settings
+    /// change far more often than the image or the zoom does.
+    private var displaySized: (source: CGImage, width: Int, image: CGImage)?
+
+    func releaseResources() {
+        displaySized = nil
+    }
+
+    /// The image at the resolution it occupies on screen. The blur geometry
+    /// is proportional, so the result looks the same as at full resolution
+    /// while each render costs several times less on a large screenshot.
+    private func displaySizedImage(
+        _ source: CGImage,
+        pixelWidth: CGFloat,
+        colorSpace: CGColorSpace
+    ) -> CGImage {
+        let scale = min(1, pixelWidth / CGFloat(source.width))
+        guard scale < 1 else { return source }
+        let width = max(1, Int((CGFloat(source.width) * scale).rounded()))
+        if let displaySized, displaySized.source === source, displaySized.width == width {
+            return displaySized.image
+        }
+        guard let image = try? AnnotationImageScaling.downscaled(
+            source, scale: scale, colorSpace: colorSpace
+        ) else { return source }
+        displaySized = (source, width, image)
+        return image
+    }
 
     func render(
         source: CGImage,
@@ -172,102 +195,87 @@ actor AnnotationProgressiveBlurPreviewWorker {
         colorSpace: CGColorSpace
     ) -> CGImage? {
         guard !Task.isCancelled else { return nil }
-
-        // Blur at the resolution the image occupies on screen, not full
-        // source resolution: the geometry is proportional, so the result is
-        // visually identical while the per-tick cost drops several-fold on
-        // large screenshots.
-        let scale = min(1, contentPixelWidth / CGFloat(source.width))
-        let input: CGImage
-        if scale < 1,
-           let downscaled = try? AnnotationScenePreviewRenderer.downscaled(
-            source,
-            scale: scale,
-            colorSpace: colorSpace
-           ) {
-            input = downscaled
-        } else {
-            input = source
-        }
-
         return try? AnnotationMockupEffectsRenderer.progressiveBlur(
-            input,
+            displaySizedImage(source, pixelWidth: contentPixelWidth, colorSpace: colorSpace),
             settings: settings,
             colorSpace: colorSpace
         )
     }
+}
 
-    func renderScene(
-        source: CGImage,
-        shapes: [AnnoShape],
-        settings: AnnotationBackgroundSettings,
-        contentPixelWidth: CGFloat,
-        colorSpace: CGColorSpace
-    ) -> CGImage? {
-        guard !Task.isCancelled else { return nil }
-        let state = signposter.beginInterval("settleRender")
-        defer { signposter.endInterval("settleRender", state) }
-        return try? AnnotationScenePreviewRenderer.render(
-            source: source,
-            shapes: shapes,
-            settings: settings,
-            contentPixelWidth: contentPixelWidth,
-            colorSpace: colorSpace
-        )
+/// Keeps the blurred screenshot of the clipped mode up to date while its
+/// settings are dragged.
+///
+/// One render runs at a time and the next always takes the newest settings, so
+/// the picture follows a drag as fast as the renderer allows. Restarting on
+/// every change instead would show nothing new until the drag paused.
+@MainActor
+@Observable
+final class AnnotationProgressiveBlurPreview {
+    private struct Request {
+        let source: CGImage
+        let size: NSSize
+        let sourceID: ObjectIdentifier
+        let settings: AnnotationProgressiveBlurSettings
+        let contentPixelWidth: CGFloat
     }
-}
 
-/// Identity of one settled scene render. The canvas shows a settled frame only
-/// while the key it was rendered for still matches the live editing state, so
-/// any change hides the frame instantly instead of showing stale output.
-struct AnnotationSceneSettleKey: Equatable {
-    let sourceID: ObjectIdentifier
-    let shapes: [AnnoShape]
-    let settings: AnnotationBackgroundSettings
-    let contentPixelWidth: CGFloat
-    let isEligible: Bool
-}
+    private var result: (sourceID: ObjectIdentifier, image: NSImage)?
+    @ObservationIgnored private var pending: Request?
+    @ObservationIgnored private var renderer: Task<Void, Never>?
 
-struct AnnotationSceneSettleResult {
-    let key: AnnotationSceneSettleKey
-    let image: NSImage
-}
+    func image(for source: NSImage) -> NSImage? {
+        result?.sourceID == ObjectIdentifier(source) ? result?.image : nil
+    }
 
-/// Renders the exact export composition at display resolution for the settled
-/// scene preview. The background layout and blur geometry are proportional to
-/// their extent, so this matches the full-resolution export apart from scale.
-nonisolated enum AnnotationScenePreviewRenderer {
-    static func render(
-        source: CGImage,
-        shapes: [AnnoShape],
-        settings: AnnotationBackgroundSettings,
-        contentPixelWidth: CGFloat,
-        colorSpace: CGColorSpace
-    ) throws -> CGImage {
-        let scale = min(1, contentPixelWidth / CGFloat(source.width))
-        let contentImage = scale < 1
-            ? try downscaled(source, scale: scale, colorSpace: colorSpace)
-            : source
-
-        return try AnnotationBackgroundRenderer.compose(
-            contentImage: contentImage,
+    func update(
+        source: NSImage,
+        pixels: CGImage?,
+        settings: AnnotationProgressiveBlurSettings,
+        contentPixelWidth: CGFloat
+    ) {
+        guard settings.isActive, settings.edgeMode == .clipped, let pixels else {
+            stop()
+            return
+        }
+        pending = Request(
+            source: pixels,
+            size: source.size,
+            sourceID: ObjectIdentifier(source),
             settings: settings,
-            colorSpace: colorSpace,
-            foregroundOverlay: { context, layout, imageRect, imageClipPath in
-                AnnotationRenderer.drawAnnotations(
-                    shapes,
-                    in: imageRect,
-                    // Shapes are in the *source* image's pixels; this render may be downscaled.
-                    pageSize: CGSize(width: source.width, height: source.height),
-                    canvasSize: layout.canvasSize,
-                    context: context,
-                    colorSpace: colorSpace,
-                    highlightClipPath: imageClipPath
+            contentPixelWidth: contentPixelWidth
+        )
+        guard renderer == nil else { return }
+        renderer = Task { [weak self] in
+            while !Task.isCancelled, let request = self?.takePending() {
+                let output = await AnnotationProgressiveBlurPreviewWorker.shared.render(
+                    source: request.source,
+                    settings: request.settings,
+                    contentPixelWidth: request.contentPixelWidth,
+                    colorSpace: request.source.colorSpace ?? CGColorSpaceCreateDeviceRGB()
                 )
+                guard !Task.isCancelled, let self else { return }
+                self.result = output.map { (request.sourceID, NSImage(cgImage: $0, size: request.size)) }
             }
-        )
+        }
     }
 
+    /// The next request, or `nil` once there is none and the loop is over.
+    private func takePending() -> Request? {
+        defer { pending = nil }
+        if pending == nil { renderer = nil }
+        return pending
+    }
+
+    func stop() {
+        renderer?.cancel()
+        renderer = nil
+        pending = nil
+        if result != nil { result = nil }
+    }
+}
+
+nonisolated enum AnnotationImageScaling {
     static func downscaled(
         _ source: CGImage,
         scale: CGFloat,

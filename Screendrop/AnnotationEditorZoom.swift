@@ -19,20 +19,23 @@ extension AnnotationEditorModel {
             .imageFrame
     }
 
-    /// Leaving crop mode: shows the current image at `imageRect` under the
-    /// layout without the crop handle margin, then asks the canvas to animate
-    /// to the fit. A crop thereby grows out of the box it was cut from.
-    func revealCanvasLeavingCrop(imageAt imageRect: CGRect?) {
+    /// Entering or leaving crop mode, or undoing a crop: shows the current
+    /// image at `imageRect` under the layout the canvas now has, then asks the
+    /// canvas to animate to the fit. A crop thereby grows out of the box it
+    /// was cut from.
+    func revealCanvas(imageAt imageRect: CGRect?) {
         let background = AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings)
         guard let imageRect, var layout = canvasViewport.layout,
               background.imageRect.width > 0 else {
             resetZoom()
+            isCanvasFlat = isCropping
             return
         }
+        // Only a layout for crop mode has overscroll.
+        let margin = (isCropping ? Self.cropHandleMargin : 0) - (layout.overscroll > 0 ? Self.cropHandleMargin : 0)
         layout.canvasSize = background.canvasSize
-        layout.fitInsets = CGSize(width: layout.fitInsets.width - Self.cropHandleMargin,
-                                  height: layout.fitInsets.height - Self.cropHandleMargin)
-        layout.overscroll = 0
+        layout.fitInsets = CGSize(width: layout.fitInsets.width + margin, height: layout.fitInsets.height + margin)
+        layout.overscroll = isCropping ? Self.cropHandleMargin : 0
         let scale = imageRect.width / background.imageRect.width
         canvasViewport.show(CGRect(
             x: imageRect.minX - background.imageRect.minX * scale,
@@ -42,6 +45,7 @@ extension AnnotationEditorModel {
         ), in: layout)
         canvasRevealID &+= 1
     }
+
     func fitCanvas() { canvasViewport.fit() }
     func zoomIn() { canvasViewport.zoom(by: 1.25) }
     func zoomOut() { canvasViewport.zoom(by: 0.8) }

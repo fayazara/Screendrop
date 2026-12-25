@@ -9,7 +9,7 @@
 
 import Foundation
 
-enum ScreenshotFileNaming {
+nonisolated enum ScreenshotFileNaming {
     /// The name every screenshot had before templates existed:
     /// `Screendrop_2026-12-08-14-03-22`.
     static let defaultTemplate = "Screendrop_{date}-{time}"
@@ -26,12 +26,6 @@ enum ScreenshotFileNaming {
         Token(placeholder: "{app}", title: "App"),
         Token(placeholder: "{window}", title: "Window Title"),
     ]
-
-    /// A temporary name, independent of the template: the file is renamed
-    /// when it is imported into History.
-    static func fileName(date: Date = Date(), extension pathExtension: String = "png") -> String {
-        "Screendrop_\(timestampFormatter.string(from: date)).\(pathExtension)"
-    }
 
     /// The file name for a new capture, from the user's template.
     static func fileName(
@@ -80,7 +74,6 @@ enum ScreenshotFileNaming {
         return replaced.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    private static let timestampFormatter = formatter("yyyy-MM-dd-HH-mm-ss")
     private static let dateFormatter = formatter("yyyy-MM-dd")
     private static let timeFormatter = formatter("HH-mm-ss")
 

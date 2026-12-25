@@ -119,17 +119,21 @@ final class ScreenRecordingManager {
     var onFinishRecording: ((RecordingSession, CGDirectDisplayID?) -> Void)?
 
     private let capture = ScreenRecordingCapture()
-    private let writer = ScreenRecordingWriter()
+    private let writer = RecordingMovieWriter(label: "com.screendrop.screen-recording.writer")
     private let pointerActivityRecorder = PointerActivityRecorder()
     private let keystrokeRecorder = RecordingKeystrokeRecorder()
     private var displayID: CGDirectDisplayID?
     private var session: RecordingSession?
     var activeSessionDirectoryURL: URL? { isActive ? session?.directoryURL : nil }
     private var manifest = CaptureManifest()
-    private var startedAt: Date?
-    private var pausedAt: Date?
-    private var accumulatedPauseDuration: TimeInterval = 0
+    /// When recording began, on the host clock, and the pauses since.
+    private var startedUptime: TimeInterval?
+    private var ledger = RecordingPauseLedger()
+    /// A writer that failed before the recording was live reports it once,
+    /// so it is held until there is a recording to stop.
+    private var earlyWriterFailure: Error?
     private var timer: Timer?
+    @ObservationIgnored private var checkpointTask: Task<Void, Never>?
     private var finishAction: ScreenRecordingFinishAction = .preview
     private var isStopping = false
     private var currentSource: ScreenRecordingSource?
@@ -202,34 +206,34 @@ final class ScreenRecordingManager {
                 guard isStarting(session: session) else { return }
                 let target = try Self.captureTarget(for: source, content: content, options: options)
 
-                try writer.setupWriter(
-                    outputURL: session.screenURL,
-                    videoWidth: target.width,
-                    videoHeight: target.height,
-                    includesSystemAudio: options.capturesSystemAudio,
-                    includesMicrophone: options.microphoneDeviceID != nil
-                )
+                var audioKinds: [ScreenRecordingAudioKind] = []
+                if options.capturesSystemAudio { audioKinds.append(.system) }
+                if options.microphoneDeviceID != nil { audioKinds.append(.microphone) }
+                try writer.start(outputURL: session.screenURL, configuration: .init(
+                    width: target.width,
+                    height: target.height,
+                    bitRate: max(20_000_000, target.width * target.height * 4),
+                    expectedFrameRate: 60,
+                    maxKeyFrameInterval: 60,
+                    audioKinds: audioKinds
+                ))
 
                 capture.onVideoFrame = { [writer, pointerActivityRecorder] sampleBuffer in
                     pointerActivityRecorder.recordFrameGeometry(sampleBuffer)
-                    writer.writeVideoSample(sampleBuffer)
+                    writer.appendVideo(sampleBuffer)
                 }
                 let teleprompterEngine = TeleprompterController.shared.activeEngine
                 capture.onAudioSample = { [writer] sampleBuffer, kind in
                     if kind == .microphone {
                         teleprompterEngine?.ingest(sampleBuffer)
                     }
-                    writer.writeAudioSample(sampleBuffer, kind: kind)
+                    writer.appendAudio(sampleBuffer, kind: kind)
                 }
-                capture.onError = { [weak self] error in
-                    Task { @MainActor in
-                        self?.handleCaptureError(error)
-                    }
+                capture.onError = { error in
+                    Task { @MainActor in ScreenRecordingManager.shared.handleCaptureError(error) }
                 }
-                writer.onFailure = { [weak self] error in
-                    Task { @MainActor in
-                        self?.handleWriterFailure(error)
-                    }
+                writer.onFailure = { error in
+                    Task { @MainActor in ScreenRecordingManager.shared.handleWriterFailure(error) }
                 }
 
                 var cameraStarted = false
@@ -285,13 +289,14 @@ final class ScreenRecordingManager {
                     manifest.cameraLeadIn = nil
                 }
 
-                startedAt = Date()
-                pausedAt = nil
-                accumulatedPauseDuration = 0
+                startedUptime = RecordingPauseLedger.now
+                ledger = RecordingPauseLedger()
                 elapsedTime = 0
                 state = .recording
                 beginActivity()
                 startTimer()
+                startCheckpoints(for: session)
+                if let earlyWriterFailure { handleWriterFailure(earlyWriterFailure) }
             } catch {
                 // The user may have cancelled (and a new recording begun)
                 // while this start was still in flight; that recording's
@@ -328,12 +333,13 @@ final class ScreenRecordingManager {
     func pauseRecording() {
         guard state == .recording else { return }
 
-        writer.pause()
-        pointerActivityRecorder.pause()
-        keystrokeRecorder.pause()
-        CameraRecordingManager.shared.pause()
+        let uptime = RecordingPauseLedger.now
+        ledger.pause(at: uptime)
+        writer.pause(at: uptime)
+        pointerActivityRecorder.pause(at: uptime)
+        keystrokeRecorder.pause(at: uptime)
+        CameraRecordingManager.shared.pause(at: uptime)
         TeleprompterController.shared.setPaused(true)
-        pausedAt = Date()
         state = .paused
         updateElapsedTime()
     }
@@ -341,15 +347,12 @@ final class ScreenRecordingManager {
     func resumeRecording() {
         guard state == .paused else { return }
 
-        if let pausedAt {
-            accumulatedPauseDuration += Date().timeIntervalSince(pausedAt)
-        }
-
-        self.pausedAt = nil
-        writer.resume()
-        pointerActivityRecorder.resume()
-        keystrokeRecorder.resume()
-        CameraRecordingManager.shared.resume()
+        let uptime = RecordingPauseLedger.now
+        ledger.resume(at: uptime)
+        writer.resume(at: uptime)
+        pointerActivityRecorder.resume(at: uptime)
+        keystrokeRecorder.resume(at: uptime)
+        CameraRecordingManager.shared.resume(at: uptime)
         TeleprompterController.shared.setPaused(false)
         state = .recording
         updateElapsedTime()
@@ -440,26 +443,33 @@ final class ScreenRecordingManager {
     private func stopCaptureAndFinish() {
         guard !isStopping else { return }
 
+        // Everything ends here: what the stream delivers while it winds down
+        // (the Stop click's own animation, say) is not part of the video.
+        let stoppedAt = RecordingPauseLedger.now
         isStopping = true
         state = .finishing
         timer?.invalidate()
+        checkpointTask?.cancel()
         pointerActivityRecorder.stop()
         keystrokeRecorder.stop()
 
+        let checkpoints = checkpointTask
         Task {
             do {
                 try await capture.stopCapture()
             } catch {
-                print("Screen recording capture stop failed: \(error)")
+                NSLog("[Screendrop] Stopping the screen capture failed: \(error)")
             }
+            // One still being written would come back after it is removed.
+            await checkpoints?.value
 
-            let cameraResult = await CameraRecordingManager.shared.stop()
-            let result = await writer.finishWriting()
+            let cameraResult = await CameraRecordingManager.shared.stop(at: stoppedAt)
+            let result = await writer.finish(at: stoppedAt)
             finalizeSession(result: result, cameraResult: cameraResult)
         }
     }
 
-    private func finalizeSession(result: ScreenRecordingWriterResult, cameraResult: CameraRecordingResult?) {
+    private func finalizeSession(result: RecordingMovieWriterResult, cameraResult: CameraRecordingResult?) {
         let action = finishAction
         let restartSource = currentSource
         let restartDisplayID = displayID
@@ -470,17 +480,15 @@ final class ScreenRecordingManager {
         if let session, result.fileIsUsable {
             manifest.duration = result.duration
             if let cameraResult, let sessionStart = result.sessionStartUptime {
-                manifest.cameraLeadIn = cameraResult.firstFrameUptime - sessionStart
+                manifest.cameraLeadIn = ledger.movieTime(
+                    for: cameraResult.firstFrameUptime, sessionStart: sessionStart
+                )
                 manifest.cameraWidth = cameraResult.pixelWidth
                 manifest.cameraHeight = cameraResult.pixelHeight
             }
             if let sessionStart = result.sessionStartUptime {
                 var capture = pointerActivityRecorder.finish(sessionStartUptime: sessionStart, duration: result.duration)
-                capture.keystrokes = keystrokeRecorder.finish(
-                    sessionStartUptime: sessionStart,
-                    duration: result.duration
-                )
-                capture.keyPresses = keystrokeRecorder.finishPresses(
+                (capture.keystrokes, capture.keyPresses) = keystrokeRecorder.finish(
                     sessionStartUptime: sessionStart,
                     duration: result.duration
                 )
@@ -499,6 +507,7 @@ final class ScreenRecordingManager {
             }
             do {
                 try session.writeCaptureManifest(manifest)
+                session.removeCheckpoint()
             } catch {
                 NSLog("[Screendrop] Failed to save recording manifest: \(error)")
                 metadataWarnings.append(
@@ -513,14 +522,25 @@ final class ScreenRecordingManager {
             if let session {
                 RecordingSessionStore.deleteSession(session)
             }
-            errorMessage = result.error.map { "Recording failed: \($0.localizedDescription)" }
-                ?? "Failed to finish recording."
+            // Started over before a frame arrived: nothing was lost.
+            if action == .restart, let restartSource {
+                startRecording(source: restartSource)
+                return
+            }
             RecordingControlPresenter.shared.hide()
             RecordingAreaHighlightPresenter.shared.hide()
-            if action == .terminate {
+            switch action {
+            case .terminate:
                 terminationCompletion?(nil)
-            } else if let errorMessage {
-                Self.presentRecordingResultAlert(message: errorMessage, footageWasSaved: false)
+            case .discard where errorMessage == nil:
+                // Thrown away on purpose, so there is nothing to report.
+                break
+            case .preview, .discard, .restart:
+                let message = result.error.map { "Recording failed: \($0.localizedDescription)" }
+                    ?? errorMessage
+                    ?? "Failed to finish recording."
+                errorMessage = message
+                Self.presentRecordingResultAlert(message: message, footageWasSaved: false)
             }
             return
         }
@@ -583,6 +603,7 @@ final class ScreenRecordingManager {
     }
 
     private func handleWriterFailure(_ error: Error) {
+        if state == .starting, !isStopping { earlyWriterFailure = error }
         guard state == .recording || state == .paused else { return }
 
         errorMessage = "Recording stopped (\(error.localizedDescription)). Everything captured so far was saved."
@@ -739,25 +760,58 @@ final class ScreenRecordingManager {
         }
     }
 
+    /// Saves what only exists in memory every so often, so an interrupted
+    /// recording comes back with its pointer, clicks and camera timing.
+    private func startCheckpoints(for session: RecordingSession) {
+        checkpointTask?.cancel()
+        checkpointTask = Task { [weak self] in
+            var pause = Duration.seconds(5)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: pause)
+                guard !Task.isCancelled, let self, self.session == session else { return }
+                let clock = ContinuousClock()
+                let start = clock.now
+                await self.writeCheckpoint(for: session)
+                // A long recording has more to save; keep it a small share of the work.
+                pause = max(.seconds(10), (clock.now - start) * 50)
+            }
+        }
+    }
+
+    private func writeCheckpoint(for session: RecordingSession) async {
+        guard let sessionStart = await writer.firstFrameUptime() else { return }
+        let cameraStart = await CameraRecordingManager.shared.firstFrameUptime()
+        guard !Task.isCancelled, self.session == session else { return }
+
+        let duration = max(0, ledger.movieTime(for: RecordingPauseLedger.now, sessionStart: sessionStart))
+        var manifest = manifest
+        manifest.duration = duration
+        manifest.cameraLeadIn = cameraStart.map { ledger.movieTime(for: $0, sessionStart: sessionStart) }
+        let activity = pointerActivityRecorder.snapshot()
+        let keys = keystrokeRecorder.captured(sessionStartUptime: sessionStart, duration: duration)
+
+        await Task.detached(priority: .utility) { [manifest] in
+            var input = activity.capture(sessionStartUptime: sessionStart, duration: duration)
+            (input.keystrokes, input.keyPresses) = keys
+            do {
+                try session.writeCheckpoint(RecordingCheckpoint(manifest: manifest, input: input))
+            } catch {
+                NSLog("[Screendrop] Could not save a recording checkpoint: \(error)")
+            }
+        }.value
+    }
+
     private func updateElapsedTime() {
-        guard let startedAt else {
-            elapsedTime = 0
-            return
-        }
-
-        let pauseDuration: TimeInterval
-        if state == .paused, let pausedAt {
-            pauseDuration = accumulatedPauseDuration + Date().timeIntervalSince(pausedAt)
-        } else {
-            pauseDuration = accumulatedPauseDuration
-        }
-
-        elapsedTime = max(0, Date().timeIntervalSince(startedAt) - pauseDuration)
+        elapsedTime = startedUptime.map {
+            max(0, ledger.movieTime(for: RecordingPauseLedger.now, sessionStart: $0))
+        } ?? 0
     }
 
     private func cleanupAfterRecording() {
         timer?.invalidate()
         timer = nil
+        checkpointTask?.cancel()
+        checkpointTask = nil
         capture.onVideoFrame = nil
         capture.onAudioSample = nil
         capture.onError = nil
@@ -769,9 +823,9 @@ final class ScreenRecordingManager {
         session = nil
         displayID = nil
         currentSource = nil
-        startedAt = nil
-        pausedAt = nil
-        accumulatedPauseDuration = 0
+        startedUptime = nil
+        ledger = RecordingPauseLedger()
+        earlyWriterFailure = nil
         finishAction = .preview
         isStopping = false
         state = .idle
@@ -936,72 +990,75 @@ private struct ScreenRecordingCaptureTarget {
     let inputMapping: RecordingInputMapping
 }
 
-nonisolated enum ScreenRecordingAudioKind: Sendable {
-    case system
-    case microphone
-}
-
 nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    private var stream: SCStream?
-    private var streamHasAudio = false
-    private var streamHasMicrophone = false
     private let videoQueue = DispatchQueue(label: "com.screendrop.screen-recording.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "com.screendrop.screen-recording.audio", qos: .userInteractive)
 
-    /// The callbacks are installed and cleared from the main actor but read
-    /// on the stream's sample queues, so every access goes through this lock.
-    private let callbackLock = NSLock()
-    private var _onVideoFrame: ((CMSampleBuffer) -> Void)?
-    private var _onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)?
-    private var _onError: ((Error) -> Void)?
+    /// The stream and callbacks are set from the main actor but read on the
+    /// stream's sample queues, so every access goes through this lock.
+    private struct State {
+        /// The only stream whose samples count, from before it starts.
+        var stream: SCStream?
+        var onVideoFrame: ((CMSampleBuffer) -> Void)?
+        var onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)?
+        var onError: (@Sendable (Error) -> Void)?
+    }
+    private let lock = NSLock()
+    private var state = State()
 
     var onVideoFrame: ((CMSampleBuffer) -> Void)? {
-        get { callbackLock.withLock { _onVideoFrame } }
-        set { callbackLock.withLock { _onVideoFrame = newValue } }
+        get { lock.withLock { state.onVideoFrame } }
+        set { lock.withLock { state.onVideoFrame = newValue } }
     }
 
     var onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)? {
-        get { callbackLock.withLock { _onAudioSample } }
-        set { callbackLock.withLock { _onAudioSample = newValue } }
+        get { lock.withLock { state.onAudioSample } }
+        set { lock.withLock { state.onAudioSample = newValue } }
     }
 
-    var onError: ((Error) -> Void)? {
-        get { callbackLock.withLock { _onError } }
-        set { callbackLock.withLock { _onError = newValue } }
+    var onError: (@Sendable (Error) -> Void)? {
+        get { lock.withLock { state.onError } }
+        set { lock.withLock { state.onError = newValue } }
     }
 
     static func availableContent() async throws -> SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
 
+    /// Throws `CancellationError`, leaving nothing running, when a stop or
+    /// another start landed while this stream was still coming up.
     func startCapture(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws {
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: videoQueue)
-        streamHasAudio = configuration.capturesAudio
-        streamHasMicrophone = configuration.captureMicrophone
-        if streamHasAudio {
+        if configuration.capturesAudio {
             try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
         }
-        if streamHasMicrophone {
+        if configuration.captureMicrophone {
             try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: audioQueue)
         }
-        try await stream.startCapture()
-        self.stream = stream
+        lock.withLock { state.stream = stream }
+        do {
+            try await stream.startCapture()
+        } catch {
+            lock.withLock { if state.stream === stream { state.stream = nil } }
+            throw error
+        }
+        guard isCurrent(stream) else {
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
     }
 
     func stopCapture() async throws {
-        guard let stream else { return }
-        self.stream = nil
-        defer {
-            try? stream.removeStreamOutput(self, type: .screen)
-            if streamHasAudio {
-                try? stream.removeStreamOutput(self, type: .audio)
-            }
-            if streamHasMicrophone {
-                try? stream.removeStreamOutput(self, type: .microphone)
-            }
+        let stream = lock.withLock {
+            defer { state.stream = nil }
+            return state.stream
         }
-        try await stream.stopCapture()
+        try await stream?.stopCapture()
+    }
+
+    private func isCurrent(_ stream: SCStream) -> Bool {
+        lock.withLock { state.stream === stream }
     }
 
     static func displayFilter(
@@ -1042,7 +1099,9 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
         }
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.queueDepth = 3
+        // The writer holds on to the newest frame, and the encoder to a few
+        // more; the stream needs three free to keep its rate.
+        configuration.queueDepth = 6
         // The OS cursor stays out of the pixels; its position is logged to
         // input.json and Studio/exports draw a synthetic, smoothed pointer
         // instead (see RecordingPointerTimeline).
@@ -1064,7 +1123,7 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
         didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
         of type: SCStreamOutputType
     ) {
-        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        guard CMSampleBufferDataIsReady(sampleBuffer), isCurrent(stream) else { return }
 
         switch type {
         case .screen:
@@ -1083,6 +1142,8 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+        // A stream that was already let go has nothing left to report.
+        guard isCurrent(stream) else { return }
         onError?(error)
     }
 
@@ -1096,398 +1157,5 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
         }
 
         return SCFrameStatus(rawValue: rawValue)
-    }
-}
-
-nonisolated struct ScreenRecordingWriterResult: Sendable {
-    let url: URL?
-    let error: Error?
-    /// Host-clock seconds of the first written video frame.
-    let sessionStartUptime: TimeInterval?
-    /// Duration of the written movie in seconds (pause time excluded).
-    let duration: TimeInterval
-
-    /// Whether there is a playable file worth keeping. Thanks to movie
-    /// fragments, a writer that failed mid-recording still leaves usable
-    /// footage as long as at least one frame was written.
-    var fileIsUsable: Bool {
-        url != nil && sessionStartUptime != nil && duration > 0.1
-    }
-}
-
-nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
-    private var assetWriter: AVAssetWriter?
-    private var videoInput: AVAssetWriterInput?
-    private var systemAudioInput: AVAssetWriterInput?
-    private var microphoneInput: AVAssetWriterInput?
-    private var pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor?
-    private let writingQueue = DispatchQueue(label: "com.screendrop.screen-recording.writer", qos: .userInitiated)
-    private var outputURL: URL?
-    private var isSessionStarted = false
-    private var sessionStartTime: CMTime?
-    private var isPaused = false
-    private var pauseStartTime: CMTime?
-    private var totalPauseDuration: CMTime = .zero
-    private var latestAdjustedTime: CMTime = .zero
-    private var needsPauseDurationUpdate = false
-    private var failureError: Error?
-    private var didReportFailure = false
-
-    /// Set and cleared from the main actor, called from the writing queue.
-    private let failureHandlerLock = NSLock()
-    private var _onFailure: ((Error) -> Void)?
-    var onFailure: ((Error) -> Void)? {
-        get { failureHandlerLock.withLock { _onFailure } }
-        set { failureHandlerLock.withLock { _onFailure = newValue } }
-    }
-
-    func setupWriter(
-        outputURL: URL,
-        videoWidth: Int,
-        videoHeight: Int,
-        includesSystemAudio: Bool,
-        includesMicrophone: Bool
-    ) throws {
-        try? FileManager.default.removeItem(at: outputURL)
-
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
-        // Fragmented movie: a crash or hard failure mid-recording still
-        // leaves a file playable up to the last fragment.
-        writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
-
-        let bitRate = max(20_000_000, videoWidth * videoHeight * 4)
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.hevc,
-            AVVideoWidthKey: videoWidth,
-            AVVideoHeightKey: videoHeight,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitRate,
-                AVVideoExpectedSourceFrameRateKey: 60,
-                AVVideoMaxKeyFrameIntervalKey: 60
-            ] as [String: Any]
-        ]
-
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        input.expectsMediaDataInRealTime = true
-        writer.add(input)
-
-        var systemAudioInput: AVAssetWriterInput?
-        if includesSystemAudio {
-            let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.audioSettings(channels: 2))
-            audioInput.expectsMediaDataInRealTime = true
-            writer.add(audioInput)
-            systemAudioInput = audioInput
-        }
-
-        var microphoneInput: AVAssetWriterInput?
-        if includesMicrophone {
-            let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.audioSettings(channels: 1))
-            audioInput.expectsMediaDataInRealTime = true
-            writer.add(audioInput)
-            microphoneInput = audioInput
-        }
-
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: input,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: videoWidth,
-                kCVPixelBufferHeightKey as String: videoHeight
-            ]
-        )
-
-        guard writer.startWriting() else {
-            throw writer.error ?? CocoaError(.fileWriteUnknown)
-        }
-
-        writingQueue.sync {
-            assetWriter = writer
-            videoInput = input
-            self.systemAudioInput = systemAudioInput
-            self.microphoneInput = microphoneInput
-            pixelBufferAdaptor = adaptor
-            self.outputURL = outputURL
-            isSessionStarted = false
-            sessionStartTime = nil
-            isPaused = false
-            pauseStartTime = nil
-            totalPauseDuration = .zero
-            latestAdjustedTime = .zero
-            needsPauseDurationUpdate = false
-            failureError = nil
-            didReportFailure = false
-        }
-    }
-
-    private static func audioSettings(channels: Int) -> [String: Any] {
-        [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 48_000,
-            AVNumberOfChannelsKey: channels,
-            AVEncoderBitRateKey: channels > 1 ? 192_000 : 96_000
-        ]
-    }
-
-    func pause() {
-        writingQueue.async { [weak self] in
-            guard let self, !isPaused else { return }
-
-            isPaused = true
-            pauseStartTime = nil
-        }
-    }
-
-    func resume() {
-        writingQueue.async { [weak self] in
-            guard let self, isPaused else { return }
-
-            isPaused = false
-            needsPauseDurationUpdate = true
-        }
-    }
-
-    func writeVideoSample(_ sampleBuffer: CMSampleBuffer) {
-        let sendableSampleBuffer = SendableSampleBuffer(sampleBuffer)
-        // Apply backpressure at the ScreenCaptureKit callback boundary. An
-        // unbounded async hop retains full-resolution IOSurfaces when the
-        // encoder falls behind and can terminate a long 4K recording through
-        // memory pressure. SCStream's small queue can intentionally drop a
-        // frame instead; losing a frame is preferable to losing the session.
-        writingQueue.sync { [weak self, sendableSampleBuffer] in
-            autoreleasepool {
-                guard let self = self,
-                      let videoInput = self.videoInput,
-                      let pixelBufferAdaptor = self.pixelBufferAdaptor else {
-                    return
-                }
-
-                let sampleBuffer = sendableSampleBuffer.sampleBuffer
-                guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-
-                if !self.isSessionStarted {
-                    self.sessionStartTime = time
-                    self.assetWriter?.startSession(atSourceTime: .zero)
-                    self.isSessionStarted = true
-                }
-
-                guard self.handlePauseState(sampleTime: time) else { return }
-
-                let adjustedPTS = self.adjustedTime(time)
-                guard adjustedPTS >= .zero, self.checkWriterHealth() else { return }
-                guard videoInput.isReadyForMoreMediaData else { return }
-
-                if pixelBufferAdaptor.append(pixelBuffer, withPresentationTime: adjustedPTS) {
-                    self.latestAdjustedTime = adjustedPTS
-                } else {
-                    _ = self.checkWriterHealth()
-                }
-            }
-        }
-    }
-
-    func writeAudioSample(_ sampleBuffer: CMSampleBuffer, kind: ScreenRecordingAudioKind) {
-        let sendableSampleBuffer = SendableSampleBuffer(sampleBuffer)
-        writingQueue.sync { [weak self, sendableSampleBuffer] in
-            autoreleasepool {
-                guard let self else { return }
-
-                let input: AVAssetWriterInput?
-                switch kind {
-                case .system:
-                    input = self.systemAudioInput
-                case .microphone:
-                    input = self.microphoneInput
-                }
-                // Audio before the first video frame has no timeline home yet.
-                guard let input, self.isSessionStarted, !self.isPaused else { return }
-
-                let sampleBuffer = sendableSampleBuffer.sampleBuffer
-                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                let adjustedPTS = self.adjustedTime(time)
-                guard adjustedPTS >= .zero,
-                      self.checkWriterHealth(),
-                      input.isReadyForMoreMediaData,
-                      let retimed = Self.retime(sampleBuffer, to: adjustedPTS) else {
-                    return
-                }
-                if !input.append(retimed) {
-                    _ = self.checkWriterHealth()
-                }
-            }
-        }
-    }
-
-    /// Returns false - and reports the failure exactly once - when the
-    /// asset writer has silently entered the failed state (disk full,
-    /// encoder error, non-monotonic timestamps).
-    private func checkWriterHealth() -> Bool {
-        guard let assetWriter else { return false }
-        guard assetWriter.status == .failed else { return true }
-
-        if failureError == nil {
-            failureError = assetWriter.error ?? CocoaError(.fileWriteUnknown)
-        }
-        if !didReportFailure, let failureError {
-            didReportFailure = true
-            onFailure?(failureError)
-        }
-        return false
-    }
-
-    func finishWriting() async -> ScreenRecordingWriterResult {
-        await withCheckedContinuation { continuation in
-            writingQueue.async { [weak self] in
-                guard let self, let assetWriter else {
-                    continuation.resume(returning: ScreenRecordingWriterResult(
-                        url: self?.outputURL,
-                        error: nil,
-                        sessionStartUptime: nil,
-                        duration: 0
-                    ))
-                    return
-                }
-
-                let url = self.outputURL
-                let sessionStartUptime = self.sessionStartTime?.seconds
-                let duration = self.latestAdjustedTime.seconds
-                let priorError = self.failureError
-
-                guard assetWriter.status == .writing else {
-                    // Already failed: finishWriting would throw an exception;
-                    // the fragmented file on disk is what we have.
-                    self.cleanup()
-                    continuation.resume(returning: ScreenRecordingWriterResult(
-                        url: url,
-                        error: priorError ?? assetWriter.error,
-                        sessionStartUptime: sessionStartUptime,
-                        duration: duration
-                    ))
-                    return
-                }
-
-                guard self.isSessionStarted else {
-                    // No frame ever arrived, so there is no session to close
-                    // and nothing worth keeping.
-                    assetWriter.cancelWriting()
-                    self.cleanup()
-                    continuation.resume(returning: ScreenRecordingWriterResult(
-                        url: url,
-                        error: priorError,
-                        sessionStartUptime: nil,
-                        duration: 0
-                    ))
-                    return
-                }
-
-                self.videoInput?.markAsFinished()
-                self.systemAudioInput?.markAsFinished()
-                self.microphoneInput?.markAsFinished()
-                assetWriter.finishWriting {
-                    let error = priorError ?? (assetWriter.status == .completed ? nil : assetWriter.error)
-                    self.cleanup()
-                    continuation.resume(returning: ScreenRecordingWriterResult(
-                        url: url,
-                        error: error,
-                        sessionStartUptime: sessionStartUptime,
-                        duration: duration
-                    ))
-                }
-            }
-        }
-    }
-
-    func cancel() async {
-        await withCheckedContinuation { continuation in
-            writingQueue.async { [weak self] in
-                guard let self else {
-                    continuation.resume()
-                    return
-                }
-
-                if let assetWriter, assetWriter.status == .writing {
-                    assetWriter.cancelWriting()
-                }
-                if let outputURL {
-                    try? FileManager.default.removeItem(at: outputURL)
-                }
-                cleanup()
-                continuation.resume()
-            }
-        }
-    }
-
-    private func adjustedTime(_ originalTime: CMTime) -> CMTime {
-        var adjusted = originalTime
-        if let sessionStartTime {
-            adjusted = CMTimeSubtract(adjusted, sessionStartTime)
-        }
-        if totalPauseDuration > .zero {
-            adjusted = CMTimeSubtract(adjusted, totalPauseDuration)
-        }
-        return adjusted
-    }
-
-    private func handlePauseState(sampleTime: CMTime) -> Bool {
-        if isPaused {
-            if pauseStartTime == nil {
-                pauseStartTime = sampleTime
-            }
-            return false
-        }
-
-        if needsPauseDurationUpdate, let pauseStartTime {
-            totalPauseDuration = CMTimeAdd(totalPauseDuration, CMTimeSubtract(sampleTime, pauseStartTime))
-            self.pauseStartTime = nil
-            needsPauseDurationUpdate = false
-        } else if needsPauseDurationUpdate {
-            needsPauseDurationUpdate = false
-        }
-
-        return true
-    }
-
-    private static func retime(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {
-        var timing = CMSampleTimingInfo(
-            duration: CMSampleBufferGetDuration(sampleBuffer),
-            presentationTimeStamp: newPTS,
-            decodeTimeStamp: .invalid
-        )
-        var newBuffer: CMSampleBuffer?
-
-        let status = CMSampleBufferCreateCopyWithNewTiming(
-            allocator: kCFAllocatorDefault,
-            sampleBuffer: sampleBuffer,
-            sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing,
-            sampleBufferOut: &newBuffer
-        )
-        return status == noErr ? newBuffer : nil
-    }
-
-    private func cleanup() {
-        assetWriter = nil
-        videoInput = nil
-        systemAudioInput = nil
-        microphoneInput = nil
-        pixelBufferAdaptor = nil
-        outputURL = nil
-        isSessionStarted = false
-        sessionStartTime = nil
-        isPaused = false
-        pauseStartTime = nil
-        totalPauseDuration = .zero
-        latestAdjustedTime = .zero
-        needsPauseDurationUpdate = false
-        failureError = nil
-        didReportFailure = false
-    }
-}
-
-nonisolated private struct SendableSampleBuffer: @unchecked Sendable {
-    let sampleBuffer: CMSampleBuffer
-
-    init(_ sampleBuffer: CMSampleBuffer) {
-        self.sampleBuffer = sampleBuffer
     }
 }

@@ -225,7 +225,7 @@ extension AgentTools {
 
         let words = model.transcriptWords
         let includeCut = arguments.bool("include_cut_words", default: true)
-        let timeline = model.clipTimeline
+        let lookup = RecordingClipLookup(model.clipTimeline)
         guard !words.isEmpty || !model.subtitleCues.isEmpty else {
             throw AgentToolError.message("This recording has no transcript. Call get_transcript again with transcribe_if_missing: true.")
         }
@@ -233,8 +233,8 @@ extension AgentTools {
         var lines: [String] = []
         var cutCount = 0
         for (index, word) in words.enumerated() {
-            let edited = timeline.editorTime(forSourceTime: word.midpoint).flatMap { _ in
-                timeline.editorTime(forSourceTime: word.start) ?? timeline.editorTime(forSourceTime: word.midpoint)
+            let edited = lookup.editorTime(forSourceTime: word.midpoint).map {
+                lookup.editorTime(forSourceTime: word.start) ?? $0
             }
             if edited == nil { cutCount += 1 }
             guard includeCut || edited != nil else { continue }
@@ -254,7 +254,7 @@ extension AgentTools {
         if !model.subtitleCues.isEmpty {
             output += "\n\nCaptions (kind \"caption\"): id | source start-end | edited start | text\n"
             output += model.subtitleCues.map { cue in
-                let edited = timeline.editorTime(forSourceTime: cue.start).map(format) ?? "-"
+                let edited = lookup.editorTime(forSourceTime: cue.start).map(format) ?? "-"
                 return "\(cue.id.uuidString) | \(format(cue.start))-\(format(cue.end)) | \(edited) | \(cue.text)"
             }.joined(separator: "\n")
         }
@@ -264,12 +264,12 @@ extension AgentTools {
     static func getInputEvents(_ arguments: AgentArguments) async throws -> [JSONValue] {
         let model = try await AgentProjects.shared.model(for: arguments.recording())
         let clock = try arguments.clock()
-        let timeline = model.clipTimeline
+        let lookup = RecordingClipLookup(model.clipTimeline)
         let windowStart = arguments.optionalDouble("start") ?? 0
         let windowEnd = arguments.optionalDouble("end") ?? (clock == .source ? model.sourceDuration : model.duration)
 
         func times(_ sourceTime: TimeInterval) -> (source: JSONValue, edited: JSONValue)? {
-            let edited = timeline.editorTime(forSourceTime: sourceTime)
+            let edited = lookup.editorTime(forSourceTime: sourceTime)
             let onClock = clock == .source ? sourceTime : edited
             guard let onClock, onClock >= windowStart, onClock <= windowEnd else { return nil }
             return (seconds(sourceTime), edited.map(seconds) ?? .null)

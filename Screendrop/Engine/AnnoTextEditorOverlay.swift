@@ -1,162 +1,312 @@
 import AppKit
-import Foundation
+import QuartzCore
 
-/// A text view laid over the canvas while a text shape is being edited.
+/// The text view that takes the keys while a text or a callout's number is typed into.
 ///
-/// The canvas skips drawing the shape while this is up, so what you see is the live text view.
-/// Using a real `NSTextView` means selection, arrow keys, IME and system text services all work,
-/// rather than reimplementing them against a hand-rolled caret.
+/// It doesn't show the text. The canvas goes on drawing that, exactly as it does before and after;
+/// this adds the caret and the selected range. So starting to type, or stopping, can't move a
+/// single pixel of it. For the caret to sit right between those glyphs the two are laid out the
+/// same: with `TextMeasure`'s attributes, at the size the shape has on the page, and scaled to the
+/// screen as a finished layout. A layout made at the zoomed size would break lines and place glyphs
+/// differently.
 ///
-/// Ported from the drawing-app's `UI/TextEditorOverlay.swift`.
+/// Being a real `NSTextView` it has input methods, dictation, spelling and the usual keys.
 @MainActor
-final class AnnoTextEditorOverlay: NSTextView {
+final class AnnoTextEditorOverlay: NSTextView, NSTextViewDelegate {
     private weak var editor: AnnoEditor?
-    private var shapeId: AnnoShapeID?
+    private(set) var editedShapeId: AnnoShapeID?
 
-    /// Which shape this caret belongs to, so the canvas can tell a retarget from a no-op.
-    var editedShapeId: AnnoShapeID? { shapeId }
+    /// Typing has its own history while the text is open. Closed, it is one step of the editor's.
+    private let typingUndo = UndoManager()
+    /// What the layout was last styled from.
+    private var styled: TextProps?
+    /// Room round the text for the caret at its ends, in page units.
+    private var padding = 0.0
+    /// AppKit's own caret would be scaled along with the layout: a hair on a small canvas and a bar
+    /// on a large one. This one lies beside the view, in screen points.
+    let caret = AnnoCaretView()
+    private var keyObservers: [NSObjectProtocol] = []
 
-    /// `NSTextView.init(frame:)` is a convenience initializer that builds the text network and then
-    /// routes through this designated one, so a subclass has to implement it - otherwise the
-    /// runtime traps on an unimplemented initializer.
-    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
-        super.init(frame: frameRect, textContainer: container)
-        configure()
+    override init(frame: NSRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init?(coder: NSCoder) { nil }
 
     convenience init(editor: AnnoEditor, shapeId: AnnoShapeID) {
-        // Build the text network by hand rather than going through `init(frame:)`, which Swift no
-        // longer inherits now that the designated initializer above is overridden.
         let storage = NSTextStorage()
-        let layoutManager = NSLayoutManager()
-        storage.addLayoutManager(layoutManager)
-        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        layoutManager.addTextContainer(container)
-
+        let layout = CaretOnlyLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: CGSize(width: 100, height: 1_000_000))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = false
+        layout.addTextContainer(container)
         self.init(frame: .zero, textContainer: container)
         self.editor = editor
-        self.shapeId = shapeId
-    }
+        editedShapeId = shapeId
 
-    private func configure() {
         isRichText = false
         importsGraphics = false
+        usesFontPanel = false
         drawsBackground = false
-        isVerticallyResizable = true
-        isHorizontallyResizable = true
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
         textContainerInset = .zero
-        textContainer?.lineFragmentPadding = 0
-        // The shape owns wrapping: it measures the text and sets the frame, so the container must
-        // not impose a width of its own.
-        textContainer?.widthTracksTextView = false
-        allowsUndo = false
         focusRingType = .none
+        allowsUndo = true
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
         delegate = self
     }
 
-    /// Style and position the overlay to sit exactly where the shape is drawn.
-    func sync() {
-        guard let editor, let shapeId,
-              let shape = editor.document.shape(shapeId),
-              let props = shape.textProps else { return }
-
-        let zoom = editor.viewport.scale
-        // The overlay lays out in view points, so scale the shape's page-space type up by the
-        // camera before styling.
-        var viewProps = props
-        viewProps.fontSize = Swift.max(1, props.fontSize * zoom)
-        viewProps.w = props.w * zoom
-
-        let fontSize = CGFloat(viewProps.fontSize)
-        let font = TextMeasure.font(viewProps, opticalSize: props.fontSize)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = props.align.nsTextAlignment
-        paragraph.minimumLineHeight = TextMeasure.lineHeight(viewProps)
-        paragraph.maximumLineHeight = TextMeasure.lineHeight(viewProps)
-        paragraph.lineBreakMode = .byWordWrapping
-
-        var attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .paragraphStyle: paragraph,
-            .foregroundColor: props.swatch.nsColor,
-        ]
-        if props.isUnderline {
-            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
-        }
-
-        typingAttributes = attributes
-        defaultParagraphStyle = paragraph
-        self.font = font
-        textColor = props.swatch.nsColor
-        alignment = paragraph.alignment
-        insertionPointColor = props.swatch.nsColor
-        if let storage = textStorage, storage.length > 0 {
-            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
-        }
-
-        // The shape's box in view space. The frame origin is the shape's local origin, which is
-        // also what `frameRotation` turns about.
-        let bounds = editor.document.geometry(shape).bounds
-        let origin = editor.pageToScreen(Vec(shape.x, shape.y))
-        var width = Swift.max(bounds.w * zoom, Double(fontSize) * 0.6)
-        var height = Swift.max(bounds.h * zoom, Double(TextMeasure.lineHeight(viewProps)))
-
-        if props.autoSize, let container = textContainer, let layoutManager {
-            // Auto-sizing text must never wrap. Sizing the container from the shape's measured
-            // width wraps the moment a keystroke outgrows it - the shape only re-measures *after*
-            // the text view has already laid out. Worse, the shape is measured at the page font
-            // size while the overlay lays out at `fontSize * zoom`, and those don't scale exactly.
-            //
-            // So: lay out unconstrained to find the text's natural width, then set the container to
-            // exactly that. Nothing can wrap, and alignment still has a real width to work in.
-            container.size = CGSize(width: 1_000_000, height: CGFloat.greatestFiniteMagnitude)
-            layoutManager.ensureLayout(for: container)
-            let used = layoutManager.usedRect(for: container)
-            let natural = ceil(used.width)
-            container.size = CGSize(width: natural + 2, height: CGFloat.greatestFiniteMagnitude)
-            // Leave room for the caret past the last glyph.
-            width = Swift.max(width, Double(natural + fontSize * 0.5))
-            height = Swift.max(height, Double(ceil(used.height)))
-        } else {
-            textContainer?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-        }
-
-        frameRotation = 0
-        frame = CGRect(x: origin.x, y: origin.y, width: width, height: height)
-        // The canvas is flipped, so a positive rotation reads clockwise on screen - the same
-        // direction a positive `shape.rotation` turns the drawn shape.
-        frameRotation = shape.rotation * 180 / .pi
+    private var typed: (shape: AnnoShape, props: TextProps, origin: Vec)? {
+        guard let editor, let editedShapeId, let shape = editor.document.shape(editedShapeId),
+              let text = shape.typedText else { return nil }
+        return (shape, text.props, text.origin)
     }
 
-    func loadText() {
-        guard let editor, let shapeId,
-              let props = editor.document.shape(shapeId)?.textProps else { return }
-        string = props.text
+    private var isNumber: Bool { typed?.shape.numberedProps != nil }
+
+    // MARK: - Layout
+
+    /// The inset AppKit works with is rounded, and cut down when the view is small.
+    override var textContainerOrigin: NSPoint { NSPoint(x: padding, y: padding) }
+
+    func load(_ selection: AnnoEditor.TextSelection) {
+        guard let typed else { return }
+        string = typed.props.text
         sync()
-        setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+        let length = (string as NSString).length
+        switch selection {
+        case .all: setSelectedRange(NSRange(location: 0, length: length))
+        case .end: setSelectedRange(NSRange(location: length, length: 0))
+        case let .at(page):
+            let local = typed.shape.pageTransform.inverse.applyToPoint(page)
+            let index = characterIndexForInsertion(at: NSPoint(
+                x: local.x - typed.origin.x + padding, y: local.y - typed.origin.y + padding
+            ))
+            setSelectedRange(NSRange(location: index, length: 0))
+        }
     }
 
-    /// Draw the caret's text the way the canvas draws committed text: plain antialiasing, no font
-    /// smoothing. AppKit stem-darkens light text on a dark background, which made type look
-    /// noticeably heavier while editing than it did the moment it committed - and heavier than the
-    /// exported PNG, which is the side that has to be right.
-    override func draw(_ dirtyRect: NSRect) {
-        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
-        super.draw(dirtyRect)
+    /// Takes the shape's style and lies exactly over it.
+    func sync() {
+        guard let editor, let typed else { return }
+        let props = typed.props, zoom = editor.viewport.scale
+        restyle(props, caret: typed.shape.numberedProps?.swatch.numberedCircleTextNSColor ?? props.swatch.nsColor)
+
+        // The canvas may have a frame yet to come.
+        guard editor.viewport.imageFrame.width > 0 else { return }
+        padding = 4 / zoom
+        let size = TextMeasure.measure(props)
+        textContainer?.size = CGSize(width: size.width, height: 1_000_000)
+        let bounds = CGRect(x: 0, y: 0, width: size.width + 2 * padding, height: size.height + 2 * padding)
+        let corner = editor.pageToScreen(typed.shape.pageTransform.applyToPoint(
+            Vec(typed.origin.x - padding, typed.origin.y - padding)
+        ))
+        frameRotation = 0
+        frame = CGRect(x: corner.x, y: corner.y, width: bounds.width * zoom, height: bounds.height * zoom)
+        self.bounds = bounds
+        // The canvas is flipped, so turning clockwise is positive here as it is on the page.
+        frameRotation = typed.shape.rotation * 180 / .pi
+        needsDisplay = true
+        updateCaret()
     }
 
-    override func cancelOperation(_ sender: Any?) {
-        editor?.stopEditingText()
+    private func restyle(_ props: TextProps, caret: NSColor) {
+        var style = props
+        style.text = ""
+        style.w = 0
+        guard style != styled, let textStorage else { return }
+        styled = style
+        let attributes = TextMeasure.attributes(props)
+        // Not `font =` or `alignment =`, which count as typing and could be undone.
+        textStorage.setAttributes(attributes, range: NSRange(location: 0, length: textStorage.length))
+        defaultParagraphStyle = TextMeasure.paragraphStyle(props)
+        typingAttributes = attributes
+        insertionPointColor = .clear
+        self.caret.color = caret
+    }
+
+    // MARK: - Caret
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        caret.removeFromSuperview()
+        superview?.addSubview(caret)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        keyObservers.forEach(NotificationCenter.default.removeObserver)
+        keyObservers = window.map { window in
+            [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateCaret() }
+                }
+            }
+        } ?? []
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        defer { DispatchQueue.main.async { [weak self] in self?.updateCaret() } }
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        caret.isHidden = true
+        return super.resignFirstResponder()
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        updateCaret()
+    }
+
+    /// Where the caret is, in the view's own space, with no width.
+    var caretRect: CGRect? {
+        guard let layoutManager, let textContainer, selectedRange().length == 0 else { return nil }
+        layoutManager.ensureLayout(for: textContainer)
+        let index = selectedRange().location, text = string as NSString
+        var rect = CGRect.zero
+        if index == text.length, layoutManager.extraLineFragmentTextContainer != nil {
+            rect = layoutManager.extraLineFragmentRect
+            rect.origin.x = layoutManager.extraLineFragmentUsedRect.minX
+        } else {
+            let range = NSRange(location: index, length: 0)
+            var count = 0
+            guard let rects = layoutManager.rectArray(
+                forCharacterRange: range, withinSelectedCharacterRange: range, in: textContainer, rectCount: &count
+            ), count > 0 else { return nil }
+            rect = rects[0]
+        }
+        return CGRect(x: rect.minX + padding, y: rect.minY + padding, width: 0, height: rect.height)
+    }
+
+    private func updateCaret() {
+        guard let superview, window?.isKeyWindow == true, window?.firstResponder === self, let rect = caretRect else {
+            caret.isHidden = true
+            return
+        }
+        let zoom = editor?.viewport.scale ?? 1
+        caret.show(at: convert(rect.origin, to: superview), height: rect.height * zoom, degrees: frameRotation)
+    }
+
+    // MARK: - Typing
+
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        guard isNumber, let text else { return true }
+        let next = (string as NSString).replacingCharacters(in: range, with: text)
+        return next.count <= 4 && next.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard let editor, let editedShapeId else { return }
+        // A callout always has a number; an emptied one waits for the next, with the old one shown.
+        if isNumber, string.isEmpty || String(Int(string) ?? 0) != string {
+            if let value = Int(string) { editor.updateEditingText(editedShapeId, to: String(value)) }
+            string = typed?.props.text ?? ""
+            selectAll(nil)
+            typingUndo.removeAllActions()
+        } else {
+            editor.updateEditingText(editedShapeId, to: string)
+        }
+        sync()
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? { typingUndo }
+
+    // Style comes from the shape, never from where the text was copied.
+    override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        switch (flags, key) {
+        case (.command, "\r"), (.command, "\u{3}"): editor?.stopEditingText()
+        case (.command, "z"): if typingUndo.canUndo { typingUndo.undo() }
+        case ([.command, .shift], "z"): if typingUndo.canRedo { typingUndo.redo() }
+        case (.command, "b"): editor?.onTextStyleKey?(.bold)
+        case (.command, "i"): editor?.onTextStyleKey?(.italic)
+        case (.command, "u"): editor?.onTextStyleKey?(.underline)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        if isNumber { editor?.stopEditingText() } else { super.insertNewline(sender) }
+    }
+
+    override func insertTab(_ sender: Any?) { editor?.stopEditingText() }
+    override func cancelOperation(_ sender: Any?) { editor?.stopEditingText() }
+}
+
+/// A blinking caret two points wide, at any zoom.
+final class AnnoCaretView: NSView {
+    static let width: CGFloat = 2
+    var color = NSColor.controlAccentColor { didSet { layer?.backgroundColor = color.cgColor } }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = Self.width / 2
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Stands solid while it moves, then goes on blinking.
+    func show(at top: CGPoint, height: CGFloat, degrees: CGFloat) {
+        let angle = degrees * .pi / 180
+        frameRotation = 0
+        frame = CGRect(
+            x: top.x - cos(angle) * Self.width / 2, y: top.y - sin(angle) * Self.width / 2,
+            width: Self.width, height: height
+        )
+        frameRotation = degrees
+        isHidden = false
+        layer?.backgroundColor = color.cgColor
+        let blink = CAKeyframeAnimation(keyPath: "opacity")
+        blink.values = [1, 1, 0, 0, 1]
+        blink.keyTimes = [0, 0.5, 0.6, 0.9, 1]
+        blink.duration = 1.1
+        blink.repeatCount = .infinity
+        layer?.add(blink, forKey: "blink")
     }
 }
 
-extension AnnoTextEditorOverlay: NSTextViewDelegate {
-    func textDidChange(_ notification: Notification) {
-        guard let shapeId else { return }
-        editor?.updateEditingText(shapeId, to: string)
-        // The shape may have grown or moved to keep its alignment anchor; follow it.
-        sync()
+/// Lays text out without drawing it, but for the line under what an input method is composing.
+private final class CaretOnlyLayoutManager: NSLayoutManager {
+    /// The selection lies over the text here, so it is always see-through. AppKit would make it a
+    /// solid grey while the keys go elsewhere, and hide the text.
+    override func fillBackgroundRectArray(
+        _ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor
+    ) {
+        AnnoTheme.selectionStroke.withAlphaComponent(0.35).setFill()
+        for index in 0..<count { rects[index].fill(using: .sourceOver) }
+    }
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let view = firstTextView, view.hasMarkedText() else { return }
+        let marked = NSIntersectionRange(
+            glyphRange(forCharacterRange: view.markedRange(), actualCharacterRange: nil), glyphsToShow
+        )
+        guard marked.length > 0 else { return }
+        AnnoTheme.selectionStroke.setFill()
+        let thickness = Swift.max(1, view.convertFromBacking(NSSize(width: 0, height: 2)).height)
+        enumerateLineFragments(forGlyphRange: marked) { [self] _, _, container, line, _ in
+            let part = NSIntersectionRange(line, marked)
+            guard part.length > 0 else { return }
+            let rect = boundingRect(forGlyphRange: part, in: container).offsetBy(dx: origin.x, dy: origin.y)
+            NSRect(x: rect.minX, y: rect.maxY - thickness, width: rect.width, height: thickness).fill()
+        }
     }
 }

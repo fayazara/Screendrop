@@ -15,6 +15,7 @@
 
 import AppKit
 import Observation
+import os
 import SwiftUI
 
 enum PreviewMediaKind: String, Equatable, Codable {
@@ -58,6 +59,7 @@ struct ShelfItem: Identifiable {
 @Observable
 final class CaptureShelf {
     static let shared = CaptureShelf()
+    private static let logger = Logger(subsystem: "com.fayazahmed.Screendrop", category: "Shelf")
 
     /// Why the shelf is tucked. It shows again only once every reason is
     /// gone, so closing Quick Look can't pop it open over an editor.
@@ -100,6 +102,9 @@ final class CaptureShelf {
     @ObservationIgnored private var autoCloseTasks: [ShelfItem.ID: Task<Void, Never>] = [:]
     @ObservationIgnored private var flashTasks: [ShelfItem.ID: Task<Void, Never>] = [:]
     @ObservationIgnored private var compressionTasks: [ShelfItem.ID: Task<Void, Never>] = [:]
+    /// Auto Save still writing a card's file, so Save and Delete wait for it
+    /// rather than making or leaving a second copy.
+    @ObservationIgnored private var autoSaveTasks: [ShelfItem.ID: Task<URL?, Never>] = [:]
 
     private init() {}
 
@@ -111,9 +116,10 @@ final class CaptureShelf {
     }
 
     /// Captures that exist only in the temporary directory and are lost
-    /// when the app quits.
+    /// when the app quits: compressed copies, and a screenshot that couldn't
+    /// be added to History. Everything else is in the Library.
     var unsavedItems: [ShelfItem] {
-        items.filter { $0.savedURL == nil }
+        items.filter { $0.savedURL == nil && ScreenshotHistoryStore.shared.item(for: $0.url) == nil }
     }
 
     func item(id: ShelfItem.ID) -> ShelfItem? {
@@ -152,21 +158,21 @@ final class CaptureShelf {
 
     /// A fresh screenshot. Runs the after-capture actions whether or not the
     /// shelf is set to show it.
-    func add(url: URL) {
-        let showsCard = AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot)
-        let savedURL = AfterCaptureActions.isEnabled(.save, for: .screenshot)
-            ? saveToDefaultLocation(from: url)
+    func add(url: URL) async {
+        let saves = AfterCaptureActions.isEnabled(.save, for: .screenshot)
+        let thumbnail = AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot)
+            ? await ScreenshotImageLoader.thumbnail(at: url, maxPixelSize: Self.thumbnailPixelSize)
             : nil
 
-        guard showsCard,
-              let thumbnail = ScreenshotImageLoader.downsampledImage(at: url, maxPixelSize: Self.thumbnailPixelSize)
-        else {
+        guard let thumbnail else {
+            if saves { autoSave(url, itemID: nil) }
             runAfterCaptureActions(type: .screenshot, url: url, itemID: nil)
             return
         }
 
-        let item = ShelfItem(url: url, thumbnail: thumbnail, savedURL: savedURL)
+        let item = ShelfItem(url: url, thumbnail: thumbnail)
         insert(item)
+        if saves { autoSave(url, itemID: item.id) }
         runAfterCaptureActions(type: .screenshot, url: url, itemID: item.id)
         scheduleAutoClose(id: item.id)
     }
@@ -199,7 +205,7 @@ final class CaptureShelf {
 
     /// Brings back a capture from history, from the menu bar's recents. It
     /// moves to the front if it is already on the shelf.
-    func show(existing url: URL, kind: PreviewMediaKind) {
+    func show(existing url: URL, kind: PreviewMediaKind, displayID: CGDirectDisplayID?) {
         if let index = items.firstIndex(where: { $0.url == url && $0.kind == kind }) {
             noteMotion()
             withAnimation(Self.slideIfAllowed) {
@@ -207,16 +213,23 @@ final class CaptureShelf {
                 items.insert(item, at: 0)
                 tuckReasons.removeAll()
             }
+            CaptureShelfPresenter.shared.show(displayID: displayID)
             return
         }
 
         switch kind {
         case .image:
-            guard let thumbnail = ScreenshotImageLoader.downsampledImage(at: url, maxPixelSize: Self.thumbnailPixelSize) else { return }
-            insert(ShelfItem(url: url, thumbnail: thumbnail))
+            Task {
+                guard let thumbnail = await ScreenshotImageLoader.thumbnail(
+                    at: url, maxPixelSize: Self.thumbnailPixelSize
+                ), !items.contains(where: { $0.url == url }) else { return }
+                insert(ShelfItem(url: url, thumbnail: thumbnail))
+                CaptureShelfPresenter.shared.show(displayID: displayID)
+            }
         case .video:
             let item = ShelfItem(url: url, thumbnail: VideoPreviewImageLoader.placeholderImage(), kind: .video)
             insert(item)
+            CaptureShelfPresenter.shared.show(displayID: displayID)
             loadVideoThumbnail(for: item.id, from: url)
         }
     }
@@ -227,11 +240,14 @@ final class CaptureShelf {
     /// edit); a mid-edit save must not drop a card, and with it the whole
     /// shelf, over the editor. Returns whether the capture was on the shelf.
     @discardableResult
-    func applyAnnotation(originalURL: URL, historyURL: URL, addsIfMissing: Bool = false) -> Bool {
+    func applyAnnotation(originalURL: URL, historyURL: URL, addsIfMissing: Bool = false) async -> Bool {
+        let isOnShelf = items.contains { $0.url == originalURL }
+        let thumbnail = isOnShelf || addsIfMissing
+            ? await ScreenshotImageLoader.thumbnail(at: historyURL, maxPixelSize: Self.thumbnailPixelSize)
+            : nil
+
         if let existing = items.first(where: { $0.url == originalURL }) {
-            guard let thumbnail = ScreenshotImageLoader.downsampledImage(at: historyURL, maxPixelSize: Self.thumbnailPixelSize) else {
-                return true
-            }
+            guard let thumbnail else { return true }
             CloudUploader.shared.clearUploadState(for: existing.id)
             update(existing.id) {
                 $0.url = historyURL
@@ -241,9 +257,7 @@ final class CaptureShelf {
             return true
         }
 
-        guard addsIfMissing,
-              let thumbnail = ScreenshotImageLoader.downsampledImage(at: historyURL, maxPixelSize: Self.thumbnailPixelSize)
-        else {
+        guard addsIfMissing, let thumbnail else {
             if ScreendropPreferences.autoCopy {
                 _ = copyImageToClipboard(historyURL)
             }
@@ -445,6 +459,10 @@ final class CaptureShelf {
         }
         if let savedURL = item.savedURL, savedURL != item.url {
             deleteFile(at: savedURL)
+        } else if let autoSave = autoSaveTasks[id] {
+            Task {
+                if let savedURL = await autoSave.value { deleteFile(at: savedURL) }
+            }
         }
         dismiss(id: id)
     }
@@ -517,12 +535,18 @@ final class CaptureShelf {
                     dismiss(id: id)
                 }
             case .image:
-                do {
-                    let savedURL = try ScreenshotFileActions.saveToDefaultLocation(from: item.url)
-                    update(id) { $0.savedURL = savedURL }
-                    dismiss(id: id)
-                } catch {
-                    presentSaveFailure(error, id: id)
+                Task {
+                    if await autoSaveTasks[id]?.value != nil {
+                        dismiss(id: id)
+                        return
+                    }
+                    do {
+                        let savedURL = try await ScreenshotFileActions.saveToDefaultLocation(from: item.url)
+                        update(id) { $0.savedURL = savedURL }
+                        dismiss(id: id)
+                    } catch {
+                        presentSaveFailure(error, id: id)
+                    }
                 }
             }
             return
@@ -549,7 +573,7 @@ final class CaptureShelf {
                         let deliverable = try await self.prepareDeliverable(from: item.url, itemID: id)
                         try await VideoFileActions.save(from: deliverable, to: destination)
                     } else {
-                        try ScreenshotFileActions.save(from: item.url, to: destination)
+                        try await ScreenshotFileActions.save(from: item.url, to: destination)
                     }
                     self.update(id) { $0.savedURL = destination }
                     self.dismiss(id: id)
@@ -579,11 +603,11 @@ final class CaptureShelf {
                     try ScreenshotCompressionService.compressToTemporaryJPEG(sourceURL: sourceURL, quality: quality)
                 }.value
                 try Task.checkCancellation()
-                insertCompressed(result, beside: id)
+                await insertCompressed(result, beside: id)
             } catch is CancellationError {
                 return
             } catch {
-                print("Failed to compress screenshot: \(error)")
+                Self.logger.error("Couldn't compress a screenshot: \(error)")
                 flash(.failed("Couldn’t Compress"), on: id)
             }
         }
@@ -721,8 +745,8 @@ final class CaptureShelf {
         }
     }
 
-    private func insertCompressed(_ result: ScreenshotCompressionResult, beside sourceID: ShelfItem.ID) {
-        guard let thumbnail = ScreenshotImageLoader.downsampledImage(at: result.outputURL, maxPixelSize: Self.thumbnailPixelSize) else { return }
+    private func insertCompressed(_ result: ScreenshotCompressionResult, beside sourceID: ShelfItem.ID) async {
+        guard let thumbnail = await ScreenshotImageLoader.thumbnail(at: result.outputURL, maxPixelSize: Self.thumbnailPixelSize) else { return }
         let item = ShelfItem(url: result.outputURL, thumbnail: thumbnail)
         insert(item, at: items.firstIndex { $0.id == sourceID } ?? 0)
         flash(.compressed(summary: result.displaySummary), on: item.id)
@@ -776,7 +800,8 @@ final class CaptureShelf {
                 copyString(result.url)
                 ScreenshotHistoryStore.shared.setCloudURL(for: url, cloudURL: result.url)
             } catch {
-                print("Auto cloud upload failed: \(error)")
+                Self.logger.error("Upload after capture failed: \(error)")
+                FailureAlert.present(message: "The capture could not be uploaded", error: error)
             }
         }
     }
@@ -787,14 +812,16 @@ final class CaptureShelf {
     private func republish(_ id: ShelfItem.ID) {
         guard let item = item(id: id) else { return }
         if let savedURL = item.savedURL {
-            do {
-                try ScreenshotFileActions.replaceExistingExport(from: item.url, at: savedURL)
-            } catch {
-                print("Failed to update saved screenshot: \(error)")
+            Task {
+                do {
+                    try await ScreenshotFileActions.replaceExistingExport(from: item.url, at: savedURL)
+                } catch {
+                    Self.logger.error("Couldn't update a saved screenshot: \(error)")
+                    flash(.failed("Couldn’t Update Copy"), on: id)
+                }
             }
         } else if ScreendropPreferences.autoSave {
-            let savedURL = saveToDefaultLocation(from: item.url)
-            update(id) { $0.savedURL = savedURL }
+            autoSave(item.url, itemID: id)
         }
 
         if ScreendropPreferences.autoCopy {
@@ -829,17 +856,34 @@ final class CaptureShelf {
             try ScreenshotFileActions.copyImageToClipboard(from: url)
             return true
         } catch {
-            print("Failed to copy screenshot: \(error)")
+            Self.logger.error("Couldn't copy a screenshot: \(error)")
             return false
         }
     }
 
-    private func saveToDefaultLocation(from url: URL) -> URL? {
-        do {
-            return try ScreenshotFileActions.saveToDefaultLocation(from: url)
-        } catch {
-            print("Failed to auto save: \(error)")
-            return nil
+    /// Saves in the background and records where on the card. A failure is
+    /// shown: the user is counting on the copy being there.
+    private func autoSave(_ url: URL, itemID: ShelfItem.ID?) {
+        let task = Task { () -> URL? in
+            do {
+                let savedURL = try await ScreenshotFileActions.saveToDefaultLocation(from: url)
+                if let itemID { update(itemID) { $0.savedURL = savedURL } }
+                return savedURL
+            } catch {
+                Self.logger.error("Auto Save failed: \(error)")
+                if let itemID, item(id: itemID) != nil {
+                    flash(.failed("Couldn’t Save"), on: itemID)
+                } else {
+                    FailureAlert.present(message: "The screenshot could not be saved", error: error)
+                }
+                return nil
+            }
+        }
+        guard let itemID else { return }
+        autoSaveTasks[itemID] = task
+        Task {
+            _ = await task.value
+            autoSaveTasks[itemID] = nil
         }
     }
 
@@ -848,7 +892,7 @@ final class CaptureShelf {
         do {
             try FileManager.default.removeItem(at: url)
         } catch {
-            print("Failed to delete capture: \(error)")
+            Self.logger.error("Couldn't delete a capture: \(error)")
         }
     }
 

@@ -89,6 +89,9 @@ struct CaptureLibraryThumbnail: View {
     /// letterboxing, so a tall capture shows its top.
     var fills = false
     @State private var image: CGImage?
+    /// The capture `image` is of. An edited one keeps its old picture until
+    /// the new one is ready; a cell reused for another capture does not.
+    @State private var imageItemID: String?
 
     var body: some View {
         GeometryReader { geometry in
@@ -108,10 +111,11 @@ struct CaptureLibraryThumbnail: View {
         }
         .clipped()
         .task(id: item.thumbnailKey) {
-            image = nil
+            if imageItemID != item.id { image = nil }
             let result = await CaptureLibraryThumbnails.shared.image(for: item)
             guard !Task.isCancelled else { return }
             image = result
+            imageItemID = item.id
         }
         .accessibilityHidden(true)
     }

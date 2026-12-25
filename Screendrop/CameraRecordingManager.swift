@@ -14,7 +14,7 @@
 //
 
 import AppKit
-import AVFoundation
+@preconcurrency import AVFoundation
 @preconcurrency import CoreMedia
 import Observation
 
@@ -102,12 +102,11 @@ final class CameraRecordingManager {
             }
             await teardownPreview()
         }
-        guard let device = RecordingDeviceCatalog.camera(withID: deviceID) else { return false }
+        guard RecordingDeviceCatalog.camera(withID: deviceID) != nil else { return false }
 
         let startGeneration = generation
         let task = Task { [self] () -> Bool in
             let started = await bringUpSession(
-                device: device,
                 deviceID: deviceID,
                 displayID: displayID,
                 generation: startGeneration
@@ -120,7 +119,6 @@ final class CameraRecordingManager {
     }
 
     private func bringUpSession(
-        device: AVCaptureDevice,
         deviceID: String,
         displayID: CGDirectDisplayID?,
         generation startGeneration: Int
@@ -129,9 +127,9 @@ final class CameraRecordingManager {
         guard authorized, startGeneration == generation else { return false }
 
         do {
-            try await engine.startSession(device: device)
+            try await engine.startSession(deviceID: deviceID)
         } catch {
-            print("Camera preview failed to start: \(error)")
+            NSLog("[Screendrop] Camera preview failed to start: \(error)")
             return false
         }
 
@@ -191,7 +189,7 @@ final class CameraRecordingManager {
         do {
             try await engine.beginWriting(outputURL: outputURL)
         } catch {
-            print("Camera recording failed to start: \(error)")
+            NSLog("[Screendrop] Camera recording failed to start: \(error)")
             await teardownPreview()
             return false
         }
@@ -209,17 +207,23 @@ final class CameraRecordingManager {
         return true
     }
 
-    func pause() {
+    func pause(at uptime: TimeInterval) {
         guard isWriting else { return }
-        engine.pause()
+        engine.pause(at: uptime)
     }
 
-    func resume() {
+    func resume(at uptime: TimeInterval) {
         guard isWriting else { return }
-        engine.resume()
+        engine.resume(at: uptime)
     }
 
-    func stop() async -> CameraRecordingResult? {
+    /// Host-clock seconds of the first written camera frame, while recording.
+    func firstFrameUptime() async -> TimeInterval? {
+        guard isWriting else { return nil }
+        return await engine.firstFrameUptime()
+    }
+
+    func stop(at uptime: TimeInterval) async -> CameraRecordingResult? {
         guard isWriting else {
             // A stop that lands while the recording is still bringing the
             // camera up must not leave it running. A picker's warm preview
@@ -233,7 +237,7 @@ final class CameraRecordingManager {
         isWriting = false
         activeDeviceID = nil
         hidePreview()
-        return await engine.finish()
+        return await engine.finish(at: uptime)
     }
 
     func cancel() async {
@@ -318,19 +322,23 @@ nonisolated private final class CameraCaptureEngine: NSObject, AVCaptureVideoDat
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.screendrop.camera.session", qos: .userInitiated)
     private let videoQueue = DispatchQueue(label: "com.screendrop.camera.video", qos: .userInitiated)
-    private let writer = CameraMovieWriter()
+    private let writer = RecordingMovieWriter(label: "com.screendrop.camera.writer")
+    /// The size being written, for the manifest. Touched on `sessionQueue`.
+    private var writtenSize: (width: Int, height: Int) = (0, 0)
     private var input: AVCaptureDeviceInput?
     private var output: AVCaptureVideoDataOutput?
     private var activeDevice: AVCaptureDevice?
 
     /// Starts the capture session only - no movie is written yet. Frames
     /// reach `captureOutput` immediately (for the live preview layer), but
-    /// `CameraMovieWriter.writeVideoSample` silently no-ops until
-    /// `beginWriting` has run, since it has no asset writer to append to.
-    func startSession(device: AVCaptureDevice) async throws {
+    /// the movie writer ignores them until `beginWriting` has run.
+    func startSession(deviceID: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             sessionQueue.async { [self] in
                 do {
+                    guard let device = RecordingDeviceCatalog.camera(withID: deviceID) else {
+                        throw CocoaError(.featureUnsupported)
+                    }
                     try configureSession(device: device)
                     activeDevice = device
                     session.startRunning()
@@ -354,11 +362,14 @@ nonisolated private final class CameraCaptureEngine: NSObject, AVCaptureVideoDat
                 }
                 do {
                     let dimensions = CMVideoFormatDescriptionGetDimensions(activeDevice.activeFormat.formatDescription)
-                    try writer.setup(
-                        outputURL: outputURL,
-                        width: Int(dimensions.width),
-                        height: Int(dimensions.height)
-                    )
+                    let (width, height) = (Int(dimensions.width), Int(dimensions.height))
+                    try writer.start(outputURL: outputURL, configuration: .init(
+                        width: width,
+                        height: height,
+                        bitRate: max(6_000_000, width * height * 6),
+                        expectedFrameRate: 30
+                    ))
+                    writtenSize = (width, height)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -367,17 +378,32 @@ nonisolated private final class CameraCaptureEngine: NSObject, AVCaptureVideoDat
         }
     }
 
-    func pause() {
-        writer.pause()
+    func pause(at uptime: TimeInterval) {
+        writer.pause(at: uptime)
     }
 
-    func resume() {
-        writer.resume()
+    func resume(at uptime: TimeInterval) {
+        writer.resume(at: uptime)
     }
 
-    func finish() async -> CameraRecordingResult? {
+    func firstFrameUptime() async -> TimeInterval? {
+        await writer.firstFrameUptime()
+    }
+
+    /// Nil, with no movie left behind, when the camera never produced
+    /// anything playable. One that failed partway keeps what it wrote.
+    func finish(at uptime: TimeInterval) async -> CameraRecordingResult? {
         await stopSession()
-        return await writer.finish()
+        let size = sessionQueue.sync { writtenSize }
+        let result = await writer.finish(at: uptime)
+        if let error = result.error {
+            NSLog("[Screendrop] Camera recording stopped writing: \(error)")
+        }
+        guard result.fileIsUsable, let firstFrame = result.sessionStartUptime else {
+            if let url = result.url { try? FileManager.default.removeItem(at: url) }
+            return nil
+        }
+        return CameraRecordingResult(firstFrameUptime: firstFrame, pixelWidth: size.width, pixelHeight: size.height)
     }
 
     func cancel() async {
@@ -468,284 +494,6 @@ nonisolated private final class CameraCaptureEngine: NSObject, AVCaptureVideoDat
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        writer.writeVideoSample(sampleBuffer)
-    }
-}
-
-// MARK: - Camera movie writer
-
-nonisolated private final class CameraMovieWriter: @unchecked Sendable {
-    private let writingQueue = DispatchQueue(label: "com.screendrop.camera.writer", qos: .userInitiated)
-    private var assetWriter: AVAssetWriter?
-    private var videoInput: AVAssetWriterInput?
-    private var outputURL: URL?
-    private var isSessionStarted = false
-    private var sessionStartTime: CMTime?
-    private var isPaused = false
-    private var pauseStartTime: CMTime?
-    private var totalPauseDuration: CMTime = .zero
-    private var needsPauseDurationUpdate = false
-    private var latestSampleTime: CMTime?
-    private var pixelWidth = 0
-    private var pixelHeight = 0
-    /// Set when the asset writer enters the failed state (disk full, encoder
-    /// error). Frames after that are dropped, so the error is recorded here
-    /// and logged once instead of vanishing.
-    private var failureError: Error?
-    /// Seconds of footage successfully appended so far.
-    private var writtenDuration: TimeInterval = 0
-
-    func setup(outputURL: URL, width: Int, height: Int) throws {
-        try? FileManager.default.removeItem(at: outputURL)
-
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
-        // Fragmented movie: a crash mid-recording still leaves a playable file.
-        writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
-
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.hevc,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: max(6_000_000, width * height * 6),
-                AVVideoExpectedSourceFrameRateKey: 30
-            ] as [String: Any]
-        ]
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        input.expectsMediaDataInRealTime = true
-        writer.add(input)
-
-        guard writer.startWriting() else {
-            throw writer.error ?? CocoaError(.fileWriteUnknown)
-        }
-
-        writingQueue.sync {
-            assetWriter = writer
-            videoInput = input
-            self.outputURL = outputURL
-            isSessionStarted = false
-            sessionStartTime = nil
-            isPaused = false
-            pauseStartTime = nil
-            totalPauseDuration = .zero
-            needsPauseDurationUpdate = false
-            latestSampleTime = nil
-            pixelWidth = width
-            pixelHeight = height
-            failureError = nil
-            writtenDuration = 0
-        }
-    }
-
-    func pause() {
-        writingQueue.async { [weak self] in
-            guard let self, !isPaused else { return }
-            isPaused = true
-            pauseStartTime = latestSampleTime
-        }
-    }
-
-    func resume() {
-        writingQueue.async { [weak self] in
-            guard let self, isPaused else { return }
-            isPaused = false
-            needsPauseDurationUpdate = true
-        }
-    }
-
-    func writeVideoSample(_ sampleBuffer: CMSampleBuffer) {
-        let sendable = SendableCameraSampleBuffer(sampleBuffer)
-        // Bound retained camera buffers for the same reason as the screen
-        // writer: capture should shed frames under encoder pressure instead
-        // of growing an unbounded queue until the process is killed.
-        writingQueue.sync { [weak self] in
-            autoreleasepool {
-                guard let self,
-                      let assetWriter = self.assetWriter,
-                      let videoInput = self.videoInput else {
-                    return
-                }
-                guard self.noteHealth(of: assetWriter) else { return }
-
-                let sampleBuffer = sendable.sampleBuffer
-                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-
-                if self.isPaused {
-                    if self.pauseStartTime == nil {
-                        self.pauseStartTime = time
-                    }
-                    return
-                }
-
-                if self.needsPauseDurationUpdate {
-                    if let pauseStartTime = self.pauseStartTime {
-                        self.totalPauseDuration = CMTimeAdd(
-                            self.totalPauseDuration,
-                            CMTimeSubtract(time, pauseStartTime)
-                        )
-                        self.pauseStartTime = nil
-                    }
-                    self.needsPauseDurationUpdate = false
-                }
-
-                if !self.isSessionStarted {
-                    self.sessionStartTime = time
-                    assetWriter.startSession(atSourceTime: .zero)
-                    self.isSessionStarted = true
-                }
-
-                self.latestSampleTime = time
-
-                var adjusted = time
-                if let sessionStartTime = self.sessionStartTime {
-                    adjusted = CMTimeSubtract(adjusted, sessionStartTime)
-                }
-                if self.totalPauseDuration > .zero {
-                    adjusted = CMTimeSubtract(adjusted, self.totalPauseDuration)
-                }
-                guard adjusted >= .zero,
-                      videoInput.isReadyForMoreMediaData,
-                      let retimed = Self.retime(sampleBuffer, to: adjusted) else {
-                    return
-                }
-                if videoInput.append(retimed) {
-                    self.writtenDuration = adjusted.seconds
-                } else {
-                    _ = self.noteHealth(of: assetWriter)
-                }
-            }
-        }
-    }
-
-    /// Returns false once the asset writer is no longer accepting frames,
-    /// recording why (once) when it failed.
-    private func noteHealth(of assetWriter: AVAssetWriter) -> Bool {
-        guard assetWriter.status == .writing else {
-            if assetWriter.status == .failed, failureError == nil {
-                let error = assetWriter.error ?? CocoaError(.fileWriteUnknown)
-                failureError = error
-                NSLog("[Screendrop] Camera recording stopped writing: \(error)")
-            }
-            return false
-        }
-        return true
-    }
-
-    func finish() async -> CameraRecordingResult? {
-        await withCheckedContinuation { continuation in
-            writingQueue.async { [weak self] in
-                guard let self, let assetWriter = self.assetWriter else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-
-                // A writer that failed mid-recording leaves a fragmented movie
-                // that is playable up to the last fragment; keep it, like the
-                // screen writer does, once at least one fragment can exist.
-                if self.isSessionStarted,
-                   assetWriter.status == .failed,
-                   self.writtenDuration > assetWriter.movieFragmentInterval.seconds,
-                   let sessionStartTime = self.sessionStartTime {
-                    let kept = CameraRecordingResult(
-                        firstFrameUptime: sessionStartTime.seconds,
-                        pixelWidth: self.pixelWidth,
-                        pixelHeight: self.pixelHeight
-                    )
-                    self.reset()
-                    continuation.resume(returning: kept)
-                    return
-                }
-
-                guard self.isSessionStarted, assetWriter.status == .writing else {
-                    // No frame was ever written (or the writer already
-                    // failed): there is no session to close, so drop the
-                    // empty movie instead of finishing it.
-                    if assetWriter.status == .writing {
-                        assetWriter.cancelWriting()
-                    }
-                    if let outputURL = self.outputURL {
-                        try? FileManager.default.removeItem(at: outputURL)
-                    }
-                    self.reset()
-                    continuation.resume(returning: nil)
-                    return
-                }
-
-                let result: CameraRecordingResult? = self.sessionStartTime.map {
-                    CameraRecordingResult(
-                        firstFrameUptime: $0.seconds,
-                        pixelWidth: self.pixelWidth,
-                        pixelHeight: self.pixelHeight
-                    )
-                }
-
-                self.videoInput?.markAsFinished()
-                assetWriter.finishWriting {
-                    let succeeded = assetWriter.status == .completed
-                    if !succeeded, let outputURL = self.outputURL {
-                        try? FileManager.default.removeItem(at: outputURL)
-                    }
-                    self.reset()
-                    continuation.resume(returning: succeeded ? result : nil)
-                }
-            }
-        }
-    }
-
-    func cancel() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            writingQueue.async { [weak self] in
-                guard let self else {
-                    continuation.resume()
-                    return
-                }
-                assetWriter?.cancelWriting()
-                if let outputURL {
-                    try? FileManager.default.removeItem(at: outputURL)
-                }
-                reset()
-                continuation.resume()
-            }
-        }
-    }
-
-    private func reset() {
-        assetWriter = nil
-        videoInput = nil
-        outputURL = nil
-        isSessionStarted = false
-        sessionStartTime = nil
-        isPaused = false
-        pauseStartTime = nil
-        totalPauseDuration = .zero
-        needsPauseDurationUpdate = false
-        latestSampleTime = nil
-        failureError = nil
-        writtenDuration = 0
-    }
-
-    private static func retime(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {
-        var timing = CMSampleTimingInfo(
-            duration: CMSampleBufferGetDuration(sampleBuffer),
-            presentationTimeStamp: newPTS,
-            decodeTimeStamp: .invalid
-        )
-        var newBuffer: CMSampleBuffer?
-        let status = CMSampleBufferCreateCopyWithNewTiming(
-            allocator: kCFAllocatorDefault,
-            sampleBuffer: sampleBuffer,
-            sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing,
-            sampleBufferOut: &newBuffer
-        )
-        return status == noErr ? newBuffer : nil
-    }
-}
-
-nonisolated private struct SendableCameraSampleBuffer: @unchecked Sendable {
-    let sampleBuffer: CMSampleBuffer
-
-    init(_ sampleBuffer: CMSampleBuffer) {
-        self.sampleBuffer = sampleBuffer
+        writer.appendVideo(sampleBuffer)
     }
 }

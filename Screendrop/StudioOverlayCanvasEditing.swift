@@ -42,6 +42,14 @@ struct StudioCanvasOverlayLayer: View {
     }
 }
 
+/// The overlay being dragged on the canvas, as it was when picked up.
+private struct StudioOverlayDrag<Item: Identifiable> {
+    let base: Item
+    /// Its box on the canvas at that moment.
+    var rect: CGRect = .zero
+    let actionName: String
+}
+
 /// Hit targets over the showing images. A click picks one, a drag moves
 /// it, and the selected one's corner handle scales it about its centre.
 struct StudioImageEditingLayer: View {
@@ -49,7 +57,8 @@ struct StudioImageEditingLayer: View {
     let images: [RecordingImageOverlay]
     let canvasSize: CGSize
 
-    @State private var dragBase: RecordingImageOverlay?
+    @State private var drag: StudioOverlayDrag<RecordingImageOverlay>?
+    @GestureState private var isPressed = false
     @State private var hoveredID: UUID?
 
     var body: some View {
@@ -91,56 +100,67 @@ struct StudioImageEditingLayer: View {
             }
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+        // A drag the system cancels never ends, so letting go is what closes
+        // the edit.
+        .onChange(of: isPressed) { _, pressed in
+            if !pressed { finish() }
+        }
+        .onDisappear(perform: finish)
     }
 
-    private func begin(_ overlay: RecordingImageOverlay) {
-        guard dragBase?.id != overlay.id else { return }
-        dragBase = overlay
+    private func begin(_ overlay: RecordingImageOverlay, rect: CGRect, actionName: String) {
+        guard drag?.base.id != overlay.id else { return }
+        finish()
+        drag = StudioOverlayDrag(base: overlay, rect: rect, actionName: actionName)
         model.selectImage(id: overlay.id)
         model.beginImageEdit()
     }
 
+    private func finish() {
+        guard let drag else { return }
+        self.drag = nil
+        model.endImageEdit(actionName: drag.actionName)
+    }
+
     private func moveGesture(for overlay: RecordingImageOverlay) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
-                begin(overlay)
-                guard let dragBase, canvasSize.width > 0, canvasSize.height > 0 else { return }
-                var moved = dragBase
+                begin(overlay, rect: overlay.rect(canvasSize: canvasSize), actionName: "Move Image")
+                guard let base = drag?.base, canvasSize.width > 0, canvasSize.height > 0 else { return }
+                var moved = base
                 moved.center = CGPoint(
-                    x: dragBase.center.x + value.translation.width / canvasSize.width,
-                    y: dragBase.center.y + value.translation.height / canvasSize.height
+                    x: base.center.x + value.translation.width / canvasSize.width,
+                    y: base.center.y + value.translation.height / canvasSize.height
                 )
                 model.setImage(moved)
             }
-            .onEnded { _ in
-                dragBase = nil
-                model.endImageEdit(actionName: "Move Image")
-            }
+            .onEnded { _ in finish() }
     }
 
     /// Scales by how far the handle travels along the line from the centre
     /// to the corner it started at, which holds however the image is turned.
     private func scaleGesture(for overlay: RecordingImageOverlay, rect: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
-                begin(overlay)
-                guard let dragBase else { return }
-                let angle = dragBase.rotation * .pi / 180
-                let half = CGSize(width: rect.width / 2, height: rect.height / 2)
+                begin(overlay, rect: rect, actionName: "Resize Image")
+                guard let drag else { return }
+                // Measured on the box as it was picked up; the one on screen
+                // has already been scaled by this drag.
+                let angle = drag.base.rotation * .pi / 180
+                let half = CGSize(width: drag.rect.width / 2, height: drag.rect.height / 2)
                 let corner = CGPoint(
                     x: half.width * cos(angle) - half.height * sin(angle),
                     y: half.width * sin(angle) + half.height * cos(angle)
                 )
                 let length = max(hypot(corner.x, corner.y), 1)
                 let along = (value.translation.width * corner.x + value.translation.height * corner.y) / length
-                var scaled = dragBase
-                scaled.width = dragBase.width * Double(max(0.05, (length + along) / length))
+                var scaled = drag.base
+                scaled.width = drag.base.width * Double(max(0.05, (length + along) / length))
                 model.setImage(scaled)
             }
-            .onEnded { _ in
-                dragBase = nil
-                model.endImageEdit(actionName: "Resize Image")
-            }
+            .onEnded { _ in finish() }
     }
 }
 
@@ -151,7 +171,8 @@ struct StudioTextEditingLayer: View {
     let texts: [RecordingTextOverlay]
     let canvasSize: CGSize
 
-    @State private var dragBase: RecordingTextOverlay?
+    @State private var drag: StudioOverlayDrag<RecordingTextOverlay>?
+    @GestureState private var isPressed = false
     @State private var hoveredID: UUID?
 
     var body: some View {
@@ -186,30 +207,41 @@ struct StudioTextEditingLayer: View {
             }
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+        // A drag the system cancels never ends, so letting go is what closes
+        // the edit.
+        .onChange(of: isPressed) { _, pressed in
+            if !pressed { finish() }
+        }
+        .onDisappear(perform: finish)
+    }
+
+    private func finish() {
+        guard let drag else { return }
+        self.drag = nil
+        model.endTextEdit(actionName: drag.actionName)
     }
 
     private func moveGesture(for overlay: RecordingTextOverlay) -> some Gesture {
         // Global coordinates: the target moves under the pointer, so local
         // translations would chase their own updates.
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
-                if dragBase?.id != overlay.id {
-                    dragBase = overlay
+                if drag?.base.id != overlay.id {
+                    finish()
+                    drag = StudioOverlayDrag(base: overlay, actionName: "Move Text")
                     model.selectText(id: overlay.id)
                     model.beginTextEdit()
                 }
-                guard let dragBase, canvasSize.width > 0, canvasSize.height > 0 else { return }
-                var moved = dragBase
+                guard let base = drag?.base, canvasSize.width > 0, canvasSize.height > 0 else { return }
+                var moved = base
                 moved.center = CGPoint(
-                    x: dragBase.center.x + value.translation.width / canvasSize.width,
-                    y: dragBase.center.y + value.translation.height / canvasSize.height
+                    x: base.center.x + value.translation.width / canvasSize.width,
+                    y: base.center.y + value.translation.height / canvasSize.height
                 )
                 model.setText(moved)
             }
-            .onEnded { _ in
-                dragBase = nil
-                model.endTextEdit(actionName: "Move Text")
-            }
+            .onEnded { _ in finish() }
     }
 }
 
@@ -226,7 +258,8 @@ struct StudioRedactionEditingLayer: View {
     let pictureRect: CGRect
     let canvasSize: CGSize
 
-    @State private var dragBase: RecordingRedaction?
+    @State private var drag: StudioOverlayDrag<RecordingRedaction>?
+    @GestureState private var isPressed = false
     @State private var hoveredID: UUID?
 
     var body: some View {
@@ -272,6 +305,12 @@ struct StudioRedactionEditingLayer: View {
             }
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+        // A drag the system cancels never ends, so letting go is what closes
+        // the edit.
+        .onChange(of: isPressed) { _, pressed in
+            if !pressed { finish() }
+        }
+        .onDisappear(perform: finish)
     }
 
     /// Largest first, so the smallest region under the pointer is on top.
@@ -294,21 +333,32 @@ struct StudioRedactionEditingLayer: View {
         )
     }
 
+    private func finish() {
+        guard let drag else { return }
+        self.drag = nil
+        model.endRedactionEdit(actionName: drag.actionName)
+    }
+
     /// Moves the region with no handle; otherwise drags the handle's edges,
     /// leaving the opposite ones where they were.
     private func dragGesture(for redaction: RecordingRedaction, handle: CropHandle?) -> some Gesture {
         DragGesture(minimumDistance: handle == nil ? 2 : 0, coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
-                if dragBase?.id != redaction.id {
-                    dragBase = redaction
+                if drag?.base.id != redaction.id {
+                    finish()
+                    drag = StudioOverlayDrag(
+                        base: redaction,
+                        actionName: handle == nil ? "Move Pixelate" : "Resize Pixelate"
+                    )
                     model.selectRedaction(id: redaction.id)
                     model.beginRedactionEdit()
                 }
-                guard let dragBase, pictureRect.width > 0, pictureRect.height > 0 else { return }
+                guard let drag, pictureRect.width > 0, pictureRect.height > 0 else { return }
                 let dx = value.translation.width / pictureRect.width
                 let dy = value.translation.height / pictureRect.height
-                let base = dragBase.rect
-                var edited = dragBase
+                let base = drag.base.rect
+                var edited = drag.base
                 if let handle {
                     var minX = base.minX, maxX = base.maxX, minY = base.minY, maxY = base.maxY
                     let side = RecordingRedaction.minimumSide
@@ -322,10 +372,7 @@ struct StudioRedactionEditingLayer: View {
                 }
                 model.setRedaction(edited)
             }
-            .onEnded { _ in
-                dragBase = nil
-                model.endRedactionEdit(actionName: handle == nil ? "Move Pixelate" : "Resize Pixelate")
-            }
+            .onEnded { _ in finish() }
     }
 }
 

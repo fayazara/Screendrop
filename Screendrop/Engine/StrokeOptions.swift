@@ -1,7 +1,7 @@
 import Foundation
 
 /// The options for the freehand stroke pipeline.
-struct StrokeOptions {
+nonisolated struct StrokeOptions {
     /// Cap, taper and easing for one end of the line.
     struct End {
         var cap: Bool = true
@@ -29,13 +29,13 @@ struct StrokeOptions {
 }
 
 /// Resolve a taper option to a distance.
-func resolveTaper(_ taper: Double?, _ size: Double, _ totalLength: Double) -> Double {
+nonisolated func resolveTaper(_ taper: Double?, _ size: Double, _ totalLength: Double) -> Double {
     guard let taper, taper != 0 else { return 0 }
     return taper.isInfinite ? Swift.max(size, totalLength) : taper
 }
 
 /// The freehand settings used for the draw shape.
-enum FreehandSettings {
+nonisolated enum FreehandSettings {
     /// `(t) => t * 0.65 + SIN((t * PI) / 2) * 0.35`
     static let penEasing: (Double) -> Double = { t in t * 0.65 + sin((t * PI) / 2) * 0.35 }
 

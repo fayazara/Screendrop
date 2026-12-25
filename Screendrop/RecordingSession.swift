@@ -30,7 +30,6 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     /// The document that produced the current flattened deliverable, so a
     /// cached render can be proven fresh instead of assumed fresh.
     static let renderStampFileName = "render.json"
-    static let posterFileName = "poster.jpg"
     /// Base name for an imported soundtrack. The picked file is copied in
     /// beside the footage (keeping its own extension) so the project keeps
     /// playing after the original is moved or deleted.
@@ -40,12 +39,8 @@ nonisolated struct RecordingSession: Sendable, Equatable {
 
     var screenURL: URL { directoryURL.appendingPathComponent(Self.screenFileName) }
     var cameraURL: URL { directoryURL.appendingPathComponent(Self.cameraFileName) }
-    /// The default flattened deliverable. The source screen/camera movies stay
+    /// The flattened deliverable. The source screen/camera movies stay
     /// untouched so Studio can always re-render the project non-destructively.
-    var finalURL: URL {
-        finalURL(for: .default)
-    }
-
     func finalURL(for container: VideoExportContainer) -> URL {
         let fileName = directoryURL
             .deletingPathExtension()
@@ -59,7 +54,6 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     var draftDocumentURL: URL { directoryURL.appendingPathComponent(Self.draftDocumentFileName) }
     var projectMetadataURL: URL { directoryURL.appendingPathComponent(Self.projectMetadataFileName) }
     var renderStampURL: URL { directoryURL.appendingPathComponent(Self.renderStampFileName) }
-    var posterURL: URL { directoryURL.appendingPathComponent(Self.posterFileName) }
 
     /// True once the project has been committed with an explicit save. Every
     /// package written by older builds has an `edit.json` from the previous
@@ -101,14 +95,30 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         existingFinalURL ?? screenURL
     }
 
+    /// Held while a deliverable and the stamp saying what it was rendered
+    /// from change together, so a check made meanwhile (drafts are saved on
+    /// their own queue) can't pair a new render with the old stamp.
+    private static let deliverableLock = NSRecursiveLock()
+
     /// Drops every cached deliverable, whichever container it was rendered
     /// into. Targeting a single container would leave a render in the other
     /// one behind, and `existingFinalURL` would then hand out stale footage.
     func removeFinalVideos() {
-        for container in VideoExportContainer.allCases {
-            try? FileManager.default.removeItem(at: finalURL(for: container))
+        Self.deliverableLock.withLock {
+            for container in VideoExportContainer.allCases {
+                try? FileManager.default.removeItem(at: finalURL(for: container))
+            }
+            try? FileManager.default.removeItem(at: renderStampURL)
         }
-        try? FileManager.default.removeItem(at: renderStampURL)
+    }
+
+    /// A cached flatten that no longer matches the edits is worse than no
+    /// cache: History previews it and Share would upload it.
+    func dropStaleFinalVideo(for document: RecordingEditDocument) {
+        Self.deliverableLock.withLock {
+            guard existingFinalURL != nil, freshFinalURL(matching: document) == nil else { return }
+            removeFinalVideos()
+        }
     }
 
     /// Adopts a freshly rendered file as this session's deliverable, taking the
@@ -122,17 +132,37 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         let container = VideoExportContainer(fileExtension: temporaryURL.pathExtension) ?? .default
         let destinationURL = finalURL(for: container)
 
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: temporaryURL)
-        } else {
-            try FileManager.default.moveItem(at: temporaryURL, to: destinationURL)
-        }
+        return try Self.deliverableLock.withLock {
+            if FileManager.default.fileExists(atPath: destinationURL.path) {
+                _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: temporaryURL)
+            } else {
+                try FileManager.default.moveItem(at: temporaryURL, to: destinationURL)
+            }
 
-        for stale in VideoExportContainer.allCases where stale != container {
-            try? FileManager.default.removeItem(at: finalURL(for: stale))
+            for stale in VideoExportContainer.allCases where stale != container {
+                try? FileManager.default.removeItem(at: finalURL(for: stale))
+            }
+            writeRenderStamp(document)
+            return destinationURL
         }
-        writeRenderStamp(document)
-        return destinationURL
+    }
+
+    /// Copies a flattened deliverable out of the package, with the document it
+    /// was rendered from, so an upload that takes minutes isn't cut off by
+    /// the next edit dropping the render. A clone, on APFS.
+    func snapshotFinalVideo(_ url: URL, to destination: URL) throws -> RecordingEditDocument? {
+        try Self.deliverableLock.withLock {
+            try FileManager.default.copyItem(at: url, to: destination)
+            return loadRenderStamp()?.document
+        }
+    }
+
+    /// Whether `url` is a flattened deliverable of this session, in any
+    /// container, rather than one of its raw masters.
+    func isFinalVideo(_ url: URL) -> Bool {
+        VideoExportContainer.allCases.contains {
+            finalURL(for: $0).standardizedFileURL == url.standardizedFileURL
+        }
     }
 
     /// True when two documents would render identical media and differ only in
@@ -180,8 +210,22 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     }
 
     func loadEditDocument() -> RecordingEditDocument? {
-        guard let data = try? Data(contentsOf: editDocumentURL) else { return nil }
-        return try? CaptureManifest.decoder.decode(RecordingEditDocument.self, from: data)
+        Self.loadDocument(at: editDocumentURL)
+    }
+
+    /// A document that exists but can't be read is copied aside before the
+    /// editor, finding nothing, starts over and writes on top of it.
+    private static func loadDocument(at url: URL) -> RecordingEditDocument? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        do {
+            return try CaptureManifest.decoder.decode(RecordingEditDocument.self, from: data)
+        } catch {
+            let copy = url.appendingPathExtension("corrupt")
+            if !FileManager.default.fileExists(atPath: copy.path) {
+                try? data.write(to: copy, options: .atomic)
+            }
+            return nil
+        }
     }
 
     func writeEditDocument(_ document: RecordingEditDocument) throws {
@@ -192,8 +236,7 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     // MARK: - Working draft
 
     func loadDraftDocument() -> RecordingEditDocument? {
-        guard let data = try? Data(contentsOf: draftDocumentURL) else { return nil }
-        return try? CaptureManifest.decoder.decode(RecordingEditDocument.self, from: data)
+        Self.loadDocument(at: draftDocumentURL)
     }
 
     func writeDraftDocument(_ document: RecordingEditDocument) throws {
@@ -247,13 +290,15 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         var document: RecordingEditDocument?
     }
 
-    func loadRenderStamp() -> RecordingEditDocument? {
+    /// What the deliverable was rendered from. `layoutVersion` is 0 for
+    /// stamps from older builds, which stored the edit document directly.
+    private func loadRenderStamp() -> RenderStamp? {
         guard let data = try? Data(contentsOf: renderStampURL) else { return nil }
         if let stamp = try? CaptureManifest.decoder.decode(RenderStamp.self, from: data) {
-            return stamp.document
+            return stamp
         }
-        // Older builds stored the edit document directly.
-        return try? CaptureManifest.decoder.decode(RecordingEditDocument.self, from: data)
+        let document = try? CaptureManifest.decoder.decode(RecordingEditDocument.self, from: data)
+        return document.map { RenderStamp(layoutVersion: 0, document: $0) }
     }
 
     func writeRenderStamp(_ document: RecordingEditDocument?) {
@@ -269,15 +314,13 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         let stamp = loadRenderStamp()
         // Original's geometry changed even when no edit settings changed.
         // This also versions default renders that have no edit document yet.
-        if document?.exportAspectPreset ?? .original == .original {
-            guard let data = try? Data(contentsOf: renderStampURL),
-                  let stamp = try? CaptureManifest.decoder.decode(RenderStamp.self, from: data),
-                  stamp.layoutVersion == 1 else { return nil }
+        if document?.exportAspectPreset ?? .original == .original, stamp?.layoutVersion != 1 {
+            return nil
         }
-        if stamp == document { return existing }
+        if stamp?.document == document { return existing }
         // Swapping only the container leaves every encoded sample intact, so
         // the render survives and export converts it on the way out.
-        if let document, Self.differsOnlyByExportContainer(document, stamp) { return existing }
+        if let document, Self.differsOnlyByExportContainer(document, stamp?.document) { return existing }
         return nil
     }
 }
@@ -323,224 +366,6 @@ nonisolated struct CaptureManifest: Codable, Sendable, Equatable {
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }()
-}
-
-/// Sidecar of everything the user did during the recording, on the screen
-/// movie's timeline. Coordinates are normalized (0...1) with a top-left
-/// origin so they stay valid at any render resolution.
-nonisolated struct PointerCaptureFile: Codable, Sendable, Equatable {
-    static let currentFormatVersion = 1
-
-    var formatVersion = Self.currentFormatVersion
-    var travel: [PointerTravelSample] = []
-    var presses: [PointerPressEvent] = []
-    var keystrokes: [RecordingKeystrokeEvent] = []
-    /// Every key press, typing included, as timing alone: when it went
-    /// down, how long it was held and what kind of key it was. Never which
-    /// key. Drives Studio's typing sounds.
-    var keyPresses: [RecordingKeyPress] = []
-    var artwork: [PointerArtwork] = []
-    /// Prevents deterministic cleanup from being applied repeatedly when the
-    /// same sidecar passes through Studio, flattening, and export builders.
-    var isSanitized = false
-}
-
-/// A completed keyboard chord captured during recording: a special key press
-/// (Tab, Esc, arrows, …), a modifier shortcut (⌘C), or a single key (W),
-/// marked `isPlainKey`. Single keys are never recorded from password fields
-/// or terminals. Labels are display-ready strings so Studio and export
-/// render exactly what was captured without re-deriving key names.
-nonisolated struct RecordingKeystrokeEvent: Codable, Sendable, Equatable {
-    /// Seconds on the screen movie timeline.
-    var time: TimeInterval
-    /// Held modifier symbols in keyboard order, e.g. ["⌃", "⌘"].
-    var modifiers: [String] = []
-    /// The trigger key's label, e.g. "K", "⇥", "esc".
-    var key: String
-    /// A key pressed on its own, like a game control, shown only when the
-    /// project asks for single keys. Nil for shortcuts and special keys.
-    var isPlainKey: Bool?
-}
-
-/// One key press, recorded for its sound and nothing else: the key itself
-/// is never stored, only whether it is an ordinary key or one of the big
-/// stabilized ones that sound different.
-nonisolated struct RecordingKeyPress: Codable, Sendable, Hashable {
-    enum Kind: String, Codable, Sendable {
-        case key
-        case space
-        case returnKey = "return"
-        case delete
-        case modifier
-    }
-
-    /// Seconds on the screen movie timeline.
-    var time: TimeInterval
-    /// Seconds until the key came back up; nil when the release was never
-    /// seen (the recording stopped while it was held).
-    var hold: TimeInterval?
-    var kind: Kind = .key
-
-    private enum CodingKeys: String, CodingKey {
-        case time, hold, kind
-    }
-
-    init(time: TimeInterval, hold: TimeInterval? = nil, kind: Kind = .key) {
-        self.time = time
-        self.hold = hold
-        self.kind = kind
-    }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        time = try container.decode(TimeInterval.self, forKey: .time)
-        hold = try container.decodeIfPresent(TimeInterval.self, forKey: .hold)
-        // A kind a later version adds still decodes, as an ordinary key.
-        kind = (try? container.decodeIfPresent(String.self, forKey: .kind))
-            .flatMap { $0.flatMap(Kind.init(rawValue:)) } ?? .key
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(time, forKey: .time)
-        try container.encodeIfPresent(hold, forKey: .hold)
-        try container.encode(kind.rawValue, forKey: .kind)
-    }
-}
-
-nonisolated struct PointerTravelSample: Codable, Sendable, Equatable {
-    enum PointerTravelKind: String, Codable, Sendable {
-        case move
-        case drag
-    }
-
-    /// Seconds on the screen movie timeline.
-    var time: TimeInterval
-    var x: Double
-    var y: Double
-    var kind: PointerTravelKind = .move
-    /// References an entry in `PointerCaptureFile.artwork`. A nil ID means
-    /// the renderer should use an AppKit-provided system arrow.
-    var artworkID: String? = nil
-}
-
-nonisolated struct PointerPressEvent: Codable, Sendable, Equatable {
-    enum PressPhase: String, Codable, Sendable {
-        case down
-        case up
-    }
-
-    var time: TimeInterval
-    var x: Double
-    var y: Double
-    var button: Int
-    var phase: PressPhase
-    /// Pointer appearance active when the button event was captured.
-    var artworkID: String? = nil
-}
-
-/// A captured pointer image embedded in input.json. `Data` is encoded as a
-/// base-64 JSON string by Foundation's Codable implementation.
-nonisolated struct PointerArtwork: Codable, Sendable, Equatable {
-    nonisolated struct Point: Codable, Sendable, Equatable {
-        var x: Double
-        var y: Double
-    }
-
-    nonisolated struct Size: Codable, Sendable, Equatable {
-        var width: Double
-        var height: Double
-    }
-
-    var artworkID: String
-    var imageData: Data
-    /// Anchor point in the captured artwork's reference-size coordinate space.
-    var anchorPoint: Point
-    var referenceSize: Size
-    /// Whether the drawn pointer leans as it moves. Only arrows do; it is
-    /// decided when the Studio styles the artwork, never stored.
-    var leans = false
-
-    private enum CodingKeys: String, CodingKey {
-        case artworkID, imageData, anchorPoint, referenceSize
-    }
-}
-
-extension PointerCaptureFile {
-    private enum CodingKeys: String, CodingKey {
-        case formatVersion
-        case travel
-        case presses
-        case keystrokes
-        case keyPresses
-        case artwork
-        case isSanitized
-    }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        formatVersion = try container.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
-        travel = try container.decodeIfPresent([PointerTravelSample].self, forKey: .travel) ?? []
-        presses = try container.decodeIfPresent([PointerPressEvent].self, forKey: .presses) ?? []
-        keystrokes = try container.decodeIfPresent(
-            [RecordingKeystrokeEvent].self,
-            forKey: .keystrokes
-        ) ?? []
-        // One unreadable press must not cost the whole input timeline.
-        keyPresses = (try? container.decodeIfPresent(
-            [RecordingKeyPress].self,
-            forKey: .keyPresses
-        )) ?? []
-        artwork = try container.decodeIfPresent(
-            [PointerArtwork].self,
-            forKey: .artwork
-        ) ?? []
-        isSanitized = try container.decodeIfPresent(Bool.self, forKey: .isSanitized) ?? false
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(formatVersion, forKey: .formatVersion)
-        try container.encode(travel, forKey: .travel)
-        try container.encode(presses, forKey: .presses)
-        try container.encode(keystrokes, forKey: .keystrokes)
-        if !keyPresses.isEmpty {
-            try container.encode(keyPresses, forKey: .keyPresses)
-        }
-        try container.encode(artwork, forKey: .artwork)
-        try container.encode(isSanitized, forKey: .isSanitized)
-    }
-}
-
-extension PointerTravelSample {
-    private enum CodingKeys: String, CodingKey {
-        case time
-        case x
-        case y
-        case kind
-        case artworkID
-    }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        time = try container.decode(TimeInterval.self, forKey: .time)
-        x = try container.decode(Double.self, forKey: .x)
-        y = try container.decode(Double.self, forKey: .y)
-        kind = try container.decodeIfPresent(
-            PointerTravelKind.self,
-            forKey: .kind
-        ) ?? .move
-        artworkID = try container.decodeIfPresent(String.self, forKey: .artworkID)
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(time, forKey: .time)
-        try container.encode(x, forKey: .x)
-        try container.encode(y, forKey: .y)
-        try container.encode(kind, forKey: .kind)
-        try container.encodeIfPresent(artworkID, forKey: .artworkID)
-    }
 }
 
 nonisolated enum RecordingSessionStore {
