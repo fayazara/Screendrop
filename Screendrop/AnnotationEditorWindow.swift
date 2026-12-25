@@ -79,9 +79,7 @@ struct AnnotationEditorWindow: View {
                 closeGuard.refreshDocumentEdited()
                 if didCopyLink { withAnimation(.morphQuickIfAllowed) { didCopyLink = false } }
             }
-            .onChange(of: model.baseImageURL) { _, _ in
-                // Cropping replaces the base image rather than touching the
-                // engine, so it never bumps `revision`.
+            .onChange(of: model.appliedCrop) { _, _ in
                 closeGuard.refreshDocumentEdited()
             }
             .background(AnnotationKeyCommandHandler(
@@ -97,10 +95,10 @@ struct AnnotationEditorWindow: View {
                 onZoomOut: model.zoomOut,
                 onFitCanvas: model.fitCanvas,
                 onActualSize: { model.setZoomPercent(100) },
-                onToggleCrop: { withAnimation(.canvasMoveIfAllowed) { model.toggleCropping() } },
+                onToggleCrop: { model.isCropping ? exitCrop() : enterCrop() },
                 onApplyCrop: applyCropAction,
-                onCancelCrop: { withAnimation(.canvasMoveIfAllowed) { model.cancelCrop() } },
-                onNudgeCrop: model.nudgeCrop(by:),
+                onCancelCrop: exitCrop,
+                onNudgeCrop: { model.crop?.nudge(by: $0) },
                 isCropping: { model.isCropping }
             ))
     }
@@ -289,20 +287,21 @@ struct AnnotationEditorWindow: View {
         )
     }
 
+    // None of these is animated here: the picture first stays exactly where it
+    // is, and the canvas moves it to its new fit from there (`canvasRevealID`).
+
     private func enterCrop() {
         clearInspectorFocus()
-        withAnimation(.canvasMoveIfAllowed) { model.beginCropping() }
+        model.beginCropping()
     }
 
     private func exitCrop() {
         clearInspectorFocus()
-        withAnimation(.canvasMoveIfAllowed) { model.cancelCrop() }
+        model.cancelCrop()
     }
 
     private func applyCropAction() {
         clearInspectorFocus()
-        // Not animated: the crop first lands where its box was, and the canvas
-        // animates the fit from there (`canvasRevealID`).
         model.applyCrop()
     }
 
@@ -344,8 +343,8 @@ struct AnnotationEditorWindow: View {
     }
 
     /// The row floating along the bottom of the canvas: zoom on the left,
-    /// the tool dock - or, while cropping, the crop bar - in the middle, and
-    /// the crop size on the right. Messages rise above the middle.
+    /// and the tool dock - or, while cropping, the crop bar - in the middle.
+    /// Messages rise above it.
     private var bottomChrome: some View {
         ZStack(alignment: .bottom) {
             HStack(spacing: 8) {
@@ -354,10 +353,6 @@ struct AnnotationEditorWindow: View {
                     LowResolutionPreviewNotice()
                 }
                 Spacer(minLength: 0)
-                if model.isCropping {
-                    CropResolutionBadge(size: model.cropPixelSize)
-                        .transition(.blurPop)
-                }
             }
             .frame(height: AnnotationToolDock.height)
             .padding(.horizontal, 16)
@@ -375,19 +370,12 @@ struct AnnotationEditorWindow: View {
                 }
 
                 GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
-                    if model.isCropping {
+                    if let crop = model.crop {
                         GlassCropBar(
-                            aspect: model.cropAspect,
-                            onAspectChange: { aspect in
-                                clearInspectorFocus()
-                                withAnimation(.canvasMoveIfAllowed) { model.setCropAspect(aspect) }
-                            },
-                            onReset: {
-                                clearInspectorFocus()
-                                withAnimation(.canvasMoveIfAllowed) { model.resetCrop() }
-                            },
+                            session: crop,
                             onCancel: exitCrop,
                             onApply: applyCropAction,
+                            onInteraction: clearInspectorFocus,
                             namespace: toolbarGlass
                         )
                         .frame(height: AnnotationToolDock.height)
@@ -443,7 +431,7 @@ struct AnnotationEditorWindow: View {
 
     private func saveAs() {
         clearInspectorFocus()
-        guard !isBusy, let sourceURL = model.sourceURL else { return }
+        guard !isBusy, !model.isCropping, let sourceURL = model.sourceURL else { return }
         let baseURL = model.baseImageURL ?? sourceURL
 
         let panel = NSSavePanel()
@@ -459,6 +447,7 @@ struct AnnotationEditorWindow: View {
                 do {
                     try await AnnotationRenderer.renderInBackground(
                         sourceURL: baseURL,
+                        sourceCrop: model.appliedCrop,
                         shapes: model.shapes,
                         bindings: model.bindings,
                         backgroundSettings: model.backgroundSettings,

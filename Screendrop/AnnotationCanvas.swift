@@ -6,21 +6,6 @@
 import AppKit
 import SwiftUI
 
-extension CropHandle {
-    var frameResizePosition: NSCursor.FrameResizePosition {
-        switch self {
-        case .topLeft: .topLeft
-        case .top: .top
-        case .topRight: .topRight
-        case .left: .left
-        case .right: .right
-        case .bottomLeft: .bottomLeft
-        case .bottom: .bottom
-        case .bottomRight: .bottomRight
-        }
-    }
-}
-
 struct AnnotationCanvas: View {
     @Bindable var model: AnnotationEditorModel
     let image: NSImage
@@ -54,7 +39,7 @@ struct AnnotationCanvas: View {
                 settings: model.backgroundSettings
             )
             let clipCorners = swiftUICornerRadii(screenshotGeometry.imageCornerRadii)
-            let effectiveCamera = model.isCropping || model.editingTextID != nil
+            let effectiveCamera = model.isCanvasFlat || model.editingTextID != nil
                 ? AnnotationCameraSettings()
                 : model.backgroundSettings.camera
             let projection = AnnotationCameraGeometry.projection(
@@ -137,20 +122,31 @@ struct AnnotationCanvas: View {
             // this viewport. Fit padding belongs to the camera, not the view.
             .clipped()
             .coordinateSpace(.named(AnnotationCanvasCoordinateSpace.name))
+            // The window's own animations around a crop, such as its panel
+            // leaving, must not take hold of a picture placed to stay still.
+            .transaction(value: model.canvasRevealID) { $0.animation = nil }
             .onChange(of: viewport.layout, initial: true) { _, layout in
                 if let layout { model.canvasViewport.configure(layout) }
             }
             // The model has placed the image where it already shows; this
-            // update rendered that, so the fit animates from it.
-            .onChange(of: model.canvasRevealID) { _, _ in
-                withAnimation(.canvasMoveIfAllowed) { model.fitCanvas() }
+            // update rendered that, so the fit animates from it. It starts
+            // once that is on screen: an animation is timed from the event
+            // behind it, and would skip ahead by however long the crop took.
+            .onChange(of: model.canvasRevealID) { _, revealID in
+                Task {
+                    guard model.canvasRevealID == revealID else { return }
+                    withAnimation(.canvasMoveIfAllowed) {
+                        model.fitCanvas()
+                        model.isCanvasFlat = model.isCropping
+                    }
+                }
             }
             // Auto-scroll for a crop drag held near the viewport's edge.
-            .task(id: model.isCropDragging) {
-                guard model.isCropDragging else { return }
+            .task(id: model.crop?.isDragging) {
+                guard model.crop?.isDragging == true else { return }
                 let clock = ContinuousClock()
                 var last = clock.now
-                while !Task.isCancelled, model.isCropDragging {
+                while !Task.isCancelled, model.crop?.isDragging == true {
                     try? await Task.sleep(for: .milliseconds(16))
                     let now = clock.now
                     let elapsed = (now - last) / .seconds(1)
@@ -358,11 +354,11 @@ struct AnnotationCanvas: View {
             annotationLayer(role: annotationRole, geometry: screenshotGeometry, clipCorners: clipCorners)
             .frame(width: viewportSize.width, height: viewportSize.height)
 
-            if annotationRole.isBase {
-                // Always mounted, so the box rides the image's move into and out
-                // of crop mode instead of appearing at its destination.
-                AnnotationCropOverlay(
-                    model: model,
+            if annotationRole.isBase, let crop = model.crop {
+                // The picture hasn't moved yet when the box appears, so it
+                // rides the move from its first frame. Nothing fades.
+                CropOverlay(
+                    session: crop,
                     imageFrame: imageFrame,
                     visibleRect: CGRect(
                         x: 0, y: 0,
@@ -370,7 +366,7 @@ struct AnnotationCanvas: View {
                         height: max(0, viewportSize.height - bottomReserve)
                     )
                 )
-                .animation(.canvasMoveIfAllowed) { $0.opacity(model.isCropping ? 1 : 0) }
+                .transition(.identity)
             }
         }
         .frame(width: viewportSize.width, height: viewportSize.height, alignment: .topLeading)
@@ -557,19 +553,12 @@ struct AnnotationCanvas: View {
         AnnoCanvasInput.Crop(
             begin: { model.beginCropDrag(at: $0) },
             move: { model.updateCropDrag(to: $0) },
-            end: { model.endCropDrag() },
-            cursor: cropCursor
+            end: { model.crop?.endDrag() },
+            cursor: { point in
+                guard let crop = model.crop, let frame = model.displayedImageFrame else { return .arrow }
+                return crop.cursor(at: point, in: frame)
+            }
         )
-    }
-
-    /// The drag's own cursor while dragging, so a fast pointer can't flicker
-    /// it through other zones; otherwise whatever a press would grab.
-    private func cropCursor(at location: CGPoint) -> NSCursor {
-        switch model.cropDrag?.target ?? model.cropTarget(at: location) {
-        case .handle(let handle): .frameResize(position: handle.frameResizePosition, directions: .all)
-        case .move: model.isCropDragging ? .closedHand : .openHand
-        case .newSelection: .crosshair
-        }
     }
 }
 

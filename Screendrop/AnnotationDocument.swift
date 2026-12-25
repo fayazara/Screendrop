@@ -23,6 +23,10 @@ nonisolated struct AnnotationDocument: Codable, Equatable {
     var version: Int
     /// File name of the untouched base image stored in the same directory.
     var baseImageFileName: String
+    /// The part of the base image shown, in its pixels, and what the shapes
+    /// lie on. Nil for all of it, and in files from before crops were kept
+    /// apart, whose base image was already cut.
+    var crop: CGRect?
     var shapes: [AnnoShape]
     var bindings: [ArrowBinding]
     var background: StoredBackground
@@ -31,11 +35,13 @@ nonisolated struct AnnotationDocument: Codable, Equatable {
         shapes: [AnnoShape],
         bindings: [ArrowBinding] = [],
         background: AnnotationBackgroundSettings,
+        crop: CGRect? = nil,
         baseImageFileName: String = "",
         version: Int = AnnotationDocument.currentVersion
     ) {
         self.version = version
         self.baseImageFileName = baseImageFileName
+        self.crop = crop
         self.shapes = shapes
         self.bindings = bindings
         self.background = StoredBackground(background)
@@ -45,6 +51,7 @@ nonisolated struct AnnotationDocument: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         baseImageFileName = try container.decodeIfPresent(String.self, forKey: .baseImageFileName) ?? ""
+        crop = version >= 2 ? try container.decodeIfPresent(CGRect.self, forKey: .crop) : nil
         background = try container.decode(StoredBackground.self, forKey: .background)
         // A v1 document's annotations can't be expressed in the shape model, so only its
         // background survives.

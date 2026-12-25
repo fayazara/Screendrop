@@ -310,11 +310,8 @@ final class RecordingStudioModel {
             if oldValue != videoCropRect { rebuildMotion() }
         }
     }
-    private(set) var isCroppingVideo = false
-    var workingVideoCropRect = CropGeometry.unit
-    /// The crop drag in progress, in the video's pixels.
-    private(set) var videoCropDrag: CropDrag?
-    var videoCropAspect: CropAspectRatio = .freeform
+    /// The selection being made, while cropping (StudioCrop.swift).
+    var videoCrop: CropSession?
     /// The preview's copy of the reframe camera, kept current with every
     /// edit that would change the exported crop.
     private(set) var previewReframe: ReframeTrack?
@@ -4386,171 +4383,12 @@ final class RecordingStudioModel {
         RecordingVideoCropGeometry.isCropped(videoCropRect)
     }
 
-    var videoCropPixelSize: CGSize {
-        let crop = isCroppingVideo ? workingVideoCropRect : videoCropRect
-        return CGSize(
-            width: (videoSize.width * crop.width).rounded(),
-            height: (videoSize.height * crop.height).rounded()
-        )
-    }
-
-    func beginVideoCrop() {
-        guard !isCroppingVideo, videoSize.width > 0, videoSize.height > 0 else {
-            return
-        }
-        pause()
-        workingVideoCropRect = videoCropRect
-        videoCropAspect = .freeform
-        videoCropDrag = nil
-        isCroppingVideo = true
-    }
-
-    func cancelVideoCrop() {
-        guard isCroppingVideo else { return }
-        workingVideoCropRect = videoCropRect
-        videoCropAspect = .freeform
-        videoCropDrag = nil
-        isCroppingVideo = false
-    }
-
-    func resetVideoCrop() {
-        guard isCroppingVideo else { return }
-        if let ratio = videoCropAspect.pixelRatio(imageSize: videoSize) {
-            workingVideoCropRect = normalizedVideoCrop(
-                CropGeometry.snapped(CropGeometry.largest(aspect: ratio, in: videoCropBounds), in: videoCropBounds)
-            )
-        } else {
-            workingVideoCropRect = CropGeometry.unit
-        }
-    }
-
-    func setVideoCropAspect(_ aspect: CropAspectRatio) {
-        videoCropAspect = aspect
-        guard isCroppingVideo,
-              let ratio = aspect.pixelRatio(imageSize: videoSize) else {
-            return
-        }
-        workingVideoCropRect = normalizedVideoCrop(CropGeometry.snapped(
-            CropGeometry.reshaped(pixelVideoCrop(workingVideoCropRect), aspect: ratio, in: videoCropBounds),
-            in: videoCropBounds
-        ))
-    }
-
-    /// Arrow keys: moves the selection by whole pixels.
-    func nudgeVideoCrop(by delta: CGSize) {
-        guard isCroppingVideo, videoCropDrag == nil else { return }
-        workingVideoCropRect = normalizedVideoCrop(CropGeometry.snapped(
-            CropGeometry.move(pixelVideoCrop(workingVideoCropRect), by: delta, in: videoCropBounds),
-            in: videoCropBounds
-        ))
-    }
-
-    // MARK: Crop dragging
-    //
-    // The same interaction as the screenshot editor's crop: the press is
-    // hit-tested against the box as drawn, and every update re-applies the
-    // pointer's total travel to the selection the drag started with.
-    // Pointers arrive in view points over `videoFrame`, the uncropped video.
-
-    var isVideoCropDragging: Bool { videoCropDrag != nil }
-
-    func videoCropViewRect(in videoFrame: CGRect) -> CGRect {
-        let crop = workingVideoCropRect.standardized
-        return CGRect(
-            x: videoFrame.minX + crop.minX * videoFrame.width,
-            y: videoFrame.minY + crop.minY * videoFrame.height,
-            width: crop.width * videoFrame.width,
-            height: crop.height * videoFrame.height
-        )
-    }
-
-    func videoCropTarget(at pointer: CGPoint, in videoFrame: CGRect) -> CropDragTarget {
-        CropHitTest.target(at: pointer, box: videoCropViewRect(in: videoFrame))
-    }
-
-    func beginVideoCropDrag(at pointer: CGPoint, in videoFrame: CGRect) {
-        guard isCroppingVideo, let point = videoCropPixelPoint(at: pointer, in: videoFrame) else { return }
-        let target = videoCropTarget(at: pointer, in: videoFrame)
-        videoCropDrag = CropDrag(
-            target: target,
-            startRect: pixelVideoCrop(workingVideoCropRect),
-            startPoint: point,
-            startPointer: pointer,
-            pointer: pointer,
-            hasTravelled: target != .newSelection
-        )
-    }
-
-    func updateVideoCropDrag(to pointer: CGPoint, in videoFrame: CGRect) {
-        guard var drag = videoCropDrag else { return }
-        drag.pointer = pointer
-        if !drag.hasTravelled {
-            drag.hasTravelled = hypot(pointer.x - drag.startPointer.x, pointer.y - drag.startPointer.y) >= 3
-        }
-        videoCropDrag = drag
-        guard drag.hasTravelled, let point = videoCropPixelPoint(at: pointer, in: videoFrame) else { return }
-
-        let flags = NSEvent.modifierFlags
-        workingVideoCropRect = normalizedVideoCrop(drag.rect(
-            at: point,
-            in: videoCropBounds,
-            lockedAspect: videoCropAspect.pixelRatio(imageSize: videoSize),
-            minimumSize: CGSize(width: min(24, videoSize.width), height: min(24, videoSize.height)),
-            holdsAspect: flags.contains(.shift),
-            fromCenter: flags.contains(.option)
-        ))
-    }
-
-    func endVideoCropDrag() {
-        videoCropDrag = nil
-    }
-
-    private func videoCropPixelPoint(at pointer: CGPoint, in videoFrame: CGRect) -> CGPoint? {
-        guard videoFrame.width > 0, videoFrame.height > 0 else { return nil }
-        return CGPoint(
-            x: (pointer.x - videoFrame.minX) * videoSize.width / videoFrame.width,
-            y: (pointer.y - videoFrame.minY) * videoSize.height / videoFrame.height
-        )
-    }
-
-    /// The crop engine works in pixels so aspect ratios are exact; Studio
-    /// stores its crop normalized to the video.
-    private var videoCropBounds: CGRect { CGRect(origin: .zero, size: videoSize) }
-
-    private func pixelVideoCrop(_ rect: CGRect) -> CGRect {
-        CGRect(
-            x: rect.minX * videoSize.width,
-            y: rect.minY * videoSize.height,
-            width: rect.width * videoSize.width,
-            height: rect.height * videoSize.height
-        )
-    }
-
-    private func normalizedVideoCrop(_ rect: CGRect) -> CGRect {
-        guard videoSize.width > 0, videoSize.height > 0 else { return CropGeometry.unit }
-        return CGRect(
-            x: rect.minX / videoSize.width,
-            y: rect.minY / videoSize.height,
-            width: rect.width / videoSize.width,
-            height: rect.height / videoSize.height
-        )
-    }
-
-    func applyVideoCrop() {
-        guard isCroppingVideo else { return }
-        let next = RecordingVideoCropGeometry.normalized(workingVideoCropRect)
-        isCroppingVideo = false
-        videoCropAspect = .freeform
-        workingVideoCropRect = next
-        applyVideoCrop(next, actionName: "Crop Video")
-    }
-
-    private func applyVideoCrop(_ requested: CGRect, actionName: String) {
+    func setVideoCrop(_ requested: CGRect, actionName: String) {
         let next = RecordingVideoCropGeometry.normalized(requested)
         guard next != videoCropRect else { return }
         let previous = videoCropRect
         registerUndo(actionName) { target in
-            target.applyVideoCrop(previous, actionName: actionName)
+            target.setVideoCrop(previous, actionName: actionName)
         }
         videoCropRect = next
     }
@@ -4744,14 +4582,11 @@ final class RecordingStudioModel {
             : exportAspect.canvasSize(for: videoSize)
     }
 
-    var previewCanvasSize: CGSize {
-        if exportAspect == .original, isCroppingVideo {
-            RecordingStudioLayout.originalCanvasSize(
-                sourceSize: videoSize, style: style, contentCropRect: CropGeometry.unit
-            )
-        } else {
-            basePreviewCanvasSize
-        }
+    func previewCanvasSize(cropping: Bool) -> CGSize {
+        guard exportAspect == .original, cropping else { return basePreviewCanvasSize }
+        return RecordingStudioLayout.originalCanvasSize(
+            sourceSize: videoSize, style: style, contentCropRect: CropGeometry.unit
+        )
     }
 
     var sourceVideoAspect: CGFloat {
@@ -4764,10 +4599,6 @@ final class RecordingStudioModel {
         return sourceVideoAspect
     }
 
-    var previewVideoCropRect: CGRect {
-        isCroppingVideo ? CropGeometry.unit : videoCropRect
-    }
-
     /// How the content occupies the card on a target-aspect canvas.
     var previewContentMode: RecordingStudioLayout.ContentMode {
         exportAspect == .original || exportAspectMode == .fit ? .fit : .fill
@@ -4776,9 +4607,15 @@ final class RecordingStudioModel {
     /// Shared rendered viewport, with the uncomposed camera retained while
     /// the user edits the source crop.
     func previewViewportFrame(at time: TimeInterval) -> ViewportFrame {
-        if !isCroppingVideo, let viewport = motionTimeline.viewport(at: time) { return viewport }
+        guard isCroppingVideo else { return composedViewportFrame(at: time) }
+        return previewReframe?.frame(at: time) ?? viewportFrame(at: time)
+    }
+
+    /// The viewport as the edit has it, also while cropping.
+    func composedViewportFrame(at time: TimeInterval) -> ViewportFrame {
+        if let viewport = motionTimeline.viewport(at: time) { return viewport }
         let base = previewReframe?.frame(at: time) ?? viewportFrame(at: time)
-        return RecordingVideoCropGeometry.viewport(base, crop: previewVideoCropRect)
+        return RecordingVideoCropGeometry.viewport(base, crop: videoCropRect)
     }
 
     /// The flattened deliverable when it provably matches the current

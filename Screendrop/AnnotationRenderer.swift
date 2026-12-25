@@ -11,8 +11,11 @@ nonisolated enum AnnotationRenderer {
     /// Off-main variants: large exports (full-resolution compose + Core Image
     /// blur) are slow enough to beachball the UI, and the whole render graph
     /// is nonisolated, so hop to a background thread and await the result.
+    ///
+    /// `sourceCrop` is the part of the source, in its pixels, the shapes lie on.
     static func renderInBackground(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
         bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings(),
@@ -22,6 +25,7 @@ nonisolated enum AnnotationRenderer {
         try await Task.detached(priority: .userInitiated) {
             try render(
                 sourceURL: sourceURL,
+                sourceCrop: sourceCrop,
                 shapes: shapes,
                 bindings: bindings,
                 backgroundSettings: backgroundSettings,
@@ -33,6 +37,7 @@ nonisolated enum AnnotationRenderer {
 
     static func renderToTemporaryFileInBackground(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
         bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings()
@@ -40,6 +45,7 @@ nonisolated enum AnnotationRenderer {
         try await Task.detached(priority: .userInitiated) {
             try renderToTemporaryFile(
                 sourceURL: sourceURL,
+                sourceCrop: sourceCrop,
                 shapes: shapes,
                 bindings: bindings,
                 backgroundSettings: backgroundSettings
@@ -49,6 +55,7 @@ nonisolated enum AnnotationRenderer {
 
     nonisolated static func renderToTemporaryFile(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
         bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings()
@@ -57,6 +64,7 @@ nonisolated enum AnnotationRenderer {
             .appendingPathComponent("Screendrop_Annotated_\(UUID().uuidString.prefix(6)).png")
         try render(
             sourceURL: sourceURL,
+            sourceCrop: sourceCrop,
             shapes: shapes,
             bindings: bindings,
             backgroundSettings: backgroundSettings,
@@ -68,6 +76,7 @@ nonisolated enum AnnotationRenderer {
 
     nonisolated static func render(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
         bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings(),
@@ -80,7 +89,7 @@ nonisolated enum AnnotationRenderer {
         }
 
         try autoreleasepool {
-            let sourceImage = try loadSourceImage(sourceURL: sourceURL)
+            let sourceImage = try loadSourceImage(sourceURL: sourceURL, crop: sourceCrop)
             // Keep the screenshot's own (typically Display P3) color space so
             // wide-gamut colors survive the export instead of being pulled
             // down to device RGB. Previews already render this way.
@@ -140,7 +149,7 @@ nonisolated enum AnnotationRenderer {
         }
     }
 
-    nonisolated private static func loadSourceImage(sourceURL: URL) throws -> CGImage {
+    nonisolated private static func loadSourceImage(sourceURL: URL, crop: CGRect?) throws -> CGImage {
         guard let source = CGImageSourceCreateWithURL(
             sourceURL as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary
@@ -153,7 +162,9 @@ nonisolated enum AnnotationRenderer {
             throw CocoaError(.fileReadCorruptFile)
         }
 
-        return cgImage
+        guard let crop else { return cgImage }
+        guard let cropped = cgImage.cropping(to: crop) else { throw CocoaError(.fileReadCorruptFile) }
+        return cropped
     }
 
     nonisolated static func exportColorSpace(for image: CGImage) -> CGColorSpace {

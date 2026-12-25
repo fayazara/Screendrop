@@ -220,6 +220,55 @@ struct AnnotationEngineCheck {
         print("PASS: saving over a file replaces it, and a failed save keeps it")
     }
 
+    /// A crop kept beside the original exports what a picture cut beforehand does.
+    static func checkCrop() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "screendrop-check-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = screenshot(800, 600), crop = CGRect(x: 130, y: 70, width: 410, height: 333)
+        func write(_ image: CGImage, _ name: String) -> URL {
+            let url = folder.appending(path: name)
+            try! NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: url)
+            return url
+        }
+        let original = write(image, "original.png"), cut = write(image.cropping(to: crop)!, "cut.png")
+        let shapes = [
+            redaction(.blur, CGRect(x: 60, y: 60, width: 120, height: 80)),
+            redaction(.pixelate, CGRect(x: 300, y: 240, width: 200, height: 200)),
+            AnnoShape(x: 150, y: 100, kind: .geo(GeoProps())),
+        ]
+        var framed = AnnotationBackgroundSettings()
+        framed.style = .solid(.blue)
+        framed.padding = 0.1
+        framed.shadow = 0.4
+        for (index, settings) in [AnnotationBackgroundSettings(), framed].enumerated() {
+            func render(_ source: URL, _ crop: CGRect?) -> CGContext {
+                let url = folder.appending(path: "out-\(index).png")
+                try! AnnotationRenderer.render(
+                    sourceURL: source, sourceCrop: crop, shapes: shapes, bindings: [],
+                    backgroundSettings: settings, destinationURL: url, contentType: .png
+                )
+                let result = NSBitmapImageRep(data: try! Data(contentsOf: url))!.cgImage!
+                let context = bitmap(result.width, result.height)
+                context.draw(result, in: CGRect(x: 0, y: 0, width: result.width, height: result.height))
+                return context
+            }
+            let kept = render(original, crop), before = render(cut, nil)
+            require(kept.width == before.width && kept.height == before.height, "a crop exports at another size")
+            let d = difference(kept, before)
+            require(d.max == 0, "a crop exports another picture than one cut beforehand (\(d))")
+        }
+
+        let document = AnnotationDocument(shapes: shapes, background: framed, crop: crop)
+        let data = try! JSONEncoder().encode(document)
+        require(try! JSONDecoder().decode(AnnotationDocument.self, from: data) == document, "a crop is lost when saved")
+        var older = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        require(older.removeValue(forKey: "crop") != nil, "the crop is not in the file")
+        let opened = try? JSONDecoder().decode(AnnotationDocument.self, from: JSONSerialization.data(withJSONObject: older))
+        require(opened?.crop == nil && opened?.shapes == shapes, "a file from before crops were kept does not open")
+        print("PASS: crops export as a cut picture does, and are saved")
+    }
+
     // MARK: - Shadow
 
     static func checkShadow() {
@@ -509,6 +558,7 @@ struct AnnotationEngineCheck {
         checkInteraction()
         writePictures()
         checkSaveOver()
+        checkCrop()
         checkShadow()
         await checkLiveScene()
         checkCanvas()

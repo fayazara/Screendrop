@@ -33,6 +33,7 @@ nonisolated enum ScreendropPreferences {
     /// Studio without a sidebar: one glass row of tools under the picture.
     /// Off until it has been tried out; read as a window opens.
     static let usesNewStudioKey = "labs.newStudio"
+    static let cropSnapsToEdgesKey = "cropSnapsToEdges"
     /// The screenshot editor laid out the same way. Read as a window opens.
     static let usesNewScreenshotEditorKey = "labs.newScreenshotEditor"
     /// The new screenshot editor's Look card, left as it was last.
@@ -306,6 +307,11 @@ nonisolated enum ScreendropPreferences {
 
     static var usesNewScreenshotEditor: Bool {
         UserDefaults.standard.bool(forKey: usesNewScreenshotEditorKey)
+    }
+
+    /// Whether a dragged crop edge is pulled to lines in the picture.
+    static var cropSnapsToEdges: Bool {
+        UserDefaults.standard.object(forKey: cropSnapsToEdgesKey) as? Bool ?? true
     }
 
     static var usesNewStudio: Bool {

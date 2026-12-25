@@ -62,7 +62,10 @@ enum AnnotationInputCheck {
             window.isReleasedWhenClosed = false
             host = NSHostingView(rootView: AnnotationCanvas(
                 model: model, image: image, showsFrameHandles: true, onEditorInteraction: {}
-            ).frame(width: size.width, height: size.height))
+            )
+            // As in the window, whose panel leaves on its own animation.
+            .motion(.panel, value: model.isCropping)
+            .frame(width: size.width, height: size.height))
             window.contentView = host
             window.orderBack(nil)
         }
@@ -113,6 +116,116 @@ enum AnnotationInputCheck {
             }
             let seen = unproject(point)
             return hypot(seen.x - flat.x, seen.y - flat.y) < 0.1 ? point : nil
+        }
+
+        /// Crops, crops again, cancels, undoes and redoes, and looks at where the picture, the
+        /// shapes and the whole original are each time.
+        func checkCropping() async -> [String] {
+            var failures: [String] = []
+            func expect(_ condition: Bool, _ message: String) { if !condition { failures.append(message) } }
+            func settled() async { try? await Task.sleep(for: .milliseconds(500)) }
+            let engine = model.engine, whole = CGRect(origin: .zero, size: model.originalImageSize)
+            guard let first = engine.shapes.first else { return ["no shape to crop with"] }
+            let start = Vec(first.x, first.y)
+            func select(_ rect: CGRect) {
+                model.crop?.setSize(width: rect.width)
+                model.crop?.setSize(height: rect.height)
+                guard let now = model.crop?.rect else { return }
+                model.crop?.nudge(by: CGSize(width: rect.minX - now.minX, height: rect.minY - now.minY))
+            }
+            func at(_ crop: CGRect?, _ step: String) {
+                let origin = crop?.origin ?? .zero
+                expect(model.appliedCrop == crop, "\(step): the crop is \(String(describing: model.appliedCrop))")
+                expect(model.imageSize == crop?.size ?? whole.size, "\(step): the picture is \(model.imageSize)")
+                expect(model.previewCGImage.map { CGSize(width: $0.width, height: $0.height) } == model.imageSize
+                    || model.isPreviewDownscaled, "\(step): the preview is another size")
+                let shape = engine.document.shape(first.id)
+                expect(shape?.x == start.x - Double(origin.x) && shape?.y == start.y - Double(origin.y),
+                       "\(step): the shape moved over the picture")
+                expect(!model.isCropping && !model.isCanvasFlat, "\(step): crop mode was not left")
+                expect(model.canvasViewport.isFitting, "\(step): the canvas did not go to its fit")
+            }
+
+            /// Runs a change of mode, which must leave the picture where it is on screen.
+            func still(_ step: String, _ change: () -> Void) async {
+                let before = model.originalFrame ?? .zero
+                let drawn = shown()
+                change()
+                let after = model.originalFrame ?? .zero
+                let moved = max(abs(before.minX - after.minX), abs(before.minY - after.minY), abs(before.width - after.width))
+                expect(moved < 0.01, "\(step): the picture jumped by \(moved) points")
+                // The canvas tells the engine where it draws on every frame of the move.
+                var path = [drawn]
+                let clock = ContinuousClock(), start = clock.now
+                while clock.now - start < .milliseconds(550) {
+                    try? await Task.sleep(for: .milliseconds(4))
+                    let now = shown()
+                    if now != path.last { path.append(now) }
+                }
+                func distance(_ a: CGRect, _ b: CGRect) -> CGFloat {
+                    max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.maxX - b.maxX), abs(a.maxY - b.maxY))
+                }
+                let whole = distance(drawn, path.last ?? drawn)
+                let steps = zip(path, path.dropFirst()).map { distance($0, $1) }
+                let largest = steps.max() ?? 0
+                print("\(step): moved \(Int(whole)) points in \(path.count - 1) frames, at most \(Int(largest.rounded(.up))) at once")
+                expect(largest <= max(whole * 0.2, 12), "\(step): jumped \(largest) of \(whole) points at once")
+                expect(steps.first ?? 0 <= max(whole * 0.08, 12), "\(step): set off with a jump of \(steps.first ?? 0) of \(whole) points")
+            }
+            /// The whole original, where the canvas last drew it.
+            func shown() -> CGRect {
+                let frame = engine.viewport.imageFrame
+                let part = model.isCropping ? whole : model.appliedCrop ?? whole
+                let scale = frame.width / part.width
+                return CGRect(x: frame.minX - part.minX * scale, y: frame.minY - part.minY * scale,
+                              width: whole.width * scale, height: whole.height * scale)
+            }
+
+            let a = CGRect(x: 40, y: 30, width: (whole.width * 0.7).rounded(), height: (whole.height * 0.6).rounded())
+            let b = CGRect(x: 90, y: 70, width: (whole.width * 0.3).rounded(), height: (whole.height * 0.8).rounded())
+            await still("into crop mode") { model.beginCropping() }
+            select(a)
+            expect(model.crop?.rect == a, "the selection is \(String(describing: model.crop?.rect))")
+            await still("applying") { model.applyCrop() }
+            await settled()
+            at(a, "cropped")
+
+            engine.markUndo()
+            engine.document.update(first.id) { $0.opacity = 0.5 }
+            engine.notifyChanged()
+            await still("into crop mode") { model.beginCropping() }
+            await settled()
+            expect(model.imageSize == whole.size && model.crop?.rect == a, "cropping again did not open on the original")
+            expect(engine.document.shape(first.id)?.x == start.x, "the shape is off the original")
+            expect(model.isCanvasFlat, "the canvas is not flat for cropping")
+            select(b)
+            await still("cancelling") { model.cancelCrop() }
+            await settled()
+            at(a, "cancelled")
+            expect(engine.canUndo, "cancelling lost the undo history")
+            engine.undo()
+
+            await still("into crop mode") { model.beginCropping() }
+            select(b)
+            await still("applying") { model.applyCrop() }
+            await settled()
+            at(b, "cropped again")
+            await still("undoing") { model.undo() }
+            await settled()
+            at(a, "undone")
+            await still("redoing") { model.redo() }
+            await settled()
+            at(b, "redone")
+            await still("into crop mode") { model.beginCropping() }
+            model.crop?.reset()
+            await still("applying") { model.applyCrop() }
+            await settled()
+            at(nil, "cropped to everything")
+            model.undo(); model.undo(); model.undo()
+            await settled()
+            at(nil, "all undone")
+            expect(!model.canUndo, "there is more to undo")
+            return failures
         }
 
         func run() async -> [String] {
@@ -182,12 +295,15 @@ enum AnnotationInputCheck {
 
             model.beginCropping()
             await settle()
-            let whole = model.cropPixelRect
+            let whole = model.originalImageSize
             await drag(screen(width, height), by: CGSize(width: -100, height: -80))
-            expect(model.cropPixelRect.width < whole.width && model.cropPixelRect.height < whole.height
-                && model.cropPixelRect.origin == whole.origin, "the crop's corner did not take the drag")
+            let cut = model.crop?.rect ?? .zero
+            expect(cut.width < whole.width && cut.height < whole.height && cut.origin == .zero,
+                   "the crop's corner did not take the drag")
             model.cancelCrop()
+            expect(model.imageSize == whole && model.appliedCrop == nil, "cancelling did not leave the picture whole")
             await settle()
+            failures += await checkCropping()
 
             model.backgroundSettings.progressiveBlur.isEnabled = true
             model.backgroundSettings.progressiveBlur.edgeMode = .bleed

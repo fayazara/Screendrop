@@ -156,6 +156,25 @@ final class AnnoEditor {
 
     var shapes: [AnnoShape] { document.shapes }
 
+    /// The shapes with their undo history, for a mode that puts other shapes
+    /// on the canvas and may have to give these back as they were.
+    struct SavedState {
+        fileprivate let document: AnnoDocument.Snapshot
+        fileprivate let undoStack: [AnnoDocument.Snapshot]
+        fileprivate let redoStack: [AnnoDocument.Snapshot]
+    }
+
+    func savedState() -> SavedState {
+        SavedState(document: document.snapshot(), undoStack: undoStack, redoStack: redoStack)
+    }
+
+    func restore(_ state: SavedState) {
+        replaceDocument(shapes: state.document.shapes, bindings: state.document.bindings)
+        undoStack = state.undoStack
+        redoStack = state.redoStack
+        notifyChanged()
+    }
+
     // MARK: - Undo
 
     func markUndo() {

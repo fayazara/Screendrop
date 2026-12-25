@@ -153,9 +153,7 @@ private struct RecordingStudioContent: View {
                 }
 
                 Button {
-                    withAnimation(.canvasMoveIfAllowed) {
-                        model.beginVideoCrop()
-                    }
+                    model.beginVideoCrop()
                 } label: {
                     Label("Crop", systemImage: "crop")
                         .labelStyle(.titleAndIcon)
@@ -238,7 +236,7 @@ private struct RecordingStudioContent: View {
                     model: model,
                     workspace: workspace,
                     trailingReserve: reserve,
-                    bottomReserve: model.isCroppingVideo ? 60 : 0
+                    cropReserve: 60
                 )
             }
             .overlay(alignment: .topTrailing) {
@@ -257,28 +255,20 @@ private struct RecordingStudioContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            if model.isCroppingVideo {
-                GlassCropBar(
-                    aspect: model.videoCropAspect,
-                    onAspectChange: { aspect in
-                        withAnimation(.canvasMoveIfAllowed) { model.setVideoCropAspect(aspect) }
-                    },
-                    onReset: {
-                        withAnimation(.canvasMoveIfAllowed) { model.resetVideoCrop() }
-                    },
-                    onCancel: {
-                        withAnimation(.canvasMoveIfAllowed) { model.cancelVideoCrop() }
-                    },
-                    onApply: {
-                        withAnimation(.canvasMoveIfAllowed) { model.applyVideoCrop() }
-                    },
-                    resetHelp: "Reset the selection to the whole video"
-                )
-                .padding(.bottom, 14)
-                .transition(.rise)
+            // Its own animation: the picture moves by itself (StudioCropMove).
+            ZStack {
+                if let crop = model.videoCrop {
+                    GlassCropBar(
+                        session: crop,
+                        onCancel: model.cancelVideoCrop,
+                        onApply: model.applyVideoCrop
+                    )
+                    .padding(.bottom, 14)
+                    .transition(.rise)
+                }
             }
+            .motion(.morph, value: model.isCroppingVideo)
         }
-        .motion(.canvasMove, value: model.isCroppingVideo)
         .motion(.panel, value: showsPanel)
     }
 
@@ -387,13 +377,15 @@ private struct StudioStageReserve<Content: View>: View, Animatable {
     var body: some View { content(reserve) }
 }
 
-private struct StudioCanvas: View {
+struct StudioCanvas: View {
     @Bindable var model: RecordingStudioModel
     let workspace: StudioWorkspace
     /// Width taken by the panel at the trailing edge.
     var trailingReserve: CGFloat = 0
     /// Height kept clear under the canvas for floating stage chrome.
-    var bottomReserve: CGFloat = 0
+    var restingReserve: CGFloat = 0
+    /// The same while cropping, for the crop bar.
+    var cropReserve: CGFloat = 0
 
     /// A play/pause glyph that blooms in the middle of the canvas after a
     /// click toggles playback, then fades.
@@ -407,18 +399,20 @@ private struct StudioCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let available = CGSize(
-                width: max(proxy.size.width - 48 - trailingReserve, 100),
-                height: max(proxy.size.height - 30 - bottomReserve, 100)
-            )
-            let canvasSize = Self.aspectFit(model.previewCanvasSize, into: available)
-            let cropEditingLayout = RecordingStudioLayout.make(
-                canvasSize: canvasSize,
-                style: model.style,
-                usesUniformPadding: model.exportAspect == .original,
-                contentAspect: model.sourceVideoAspect,
-                contentMode: .fit
-            )
+            // Where the canvas goes, while cropping or not.
+            let canvasFrame = { (cropping: Bool) -> CGRect in
+                let bottomReserve = cropping ? cropReserve : restingReserve
+                let size = Self.aspectFit(model.previewCanvasSize(cropping: cropping), into: CGSize(
+                    width: max(proxy.size.width - 48 - trailingReserve, 100),
+                    height: max(proxy.size.height - 30 - bottomReserve, 100)
+                ))
+                // Centred until the panel needs the room.
+                let x = min(proxy.size.width / 2, proxy.size.width - trailingReserve - 24 - size.width / 2)
+                let y = (proxy.size.height - bottomReserve) / 2
+                return CGRect(x: x - size.width / 2, y: y - size.height / 2, width: size.width, height: size.height)
+            }
+            let frame = canvasFrame(model.isCroppingVideo)
+            let canvasSize = frame.size
 
             ZStack(alignment: .topLeading) {
                 StudioCanvasComposition(
@@ -442,18 +436,7 @@ private struct StudioCanvas: View {
                     StudioFrameHandles(model: model, canvasSize: canvasSize)
                 }
 
-                if model.isCroppingVideo {
-                    VideoCropOverlay(
-                        model: model,
-                        canvasSize: canvasSize,
-                        videoFrame: cropEditingLayout.cardRect
-                    )
-
-                    CropResolutionBadge(size: model.videoCropPixelSize)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .allowsHitTesting(false)
-                } else if let skimTime {
+                if !model.isCroppingVideo, let skimTime {
                     StudioSkimBadge(time: skimTime)
                         .padding(10)
                         .allowsHitTesting(false)
@@ -478,7 +461,6 @@ private struct StudioCanvas: View {
                         .transition(.blurPop)
                 }
             }
-            .coordinateSpace(name: VideoCropOverlay.coordinateSpaceName)
             .frame(width: canvasSize.width, height: canvasSize.height)
             // Square like the exported video, set on the workspace the way
             // the inspector's cards sit on theirs: a hairline and a contact
@@ -496,12 +478,24 @@ private struct StudioCanvas: View {
                     .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.06), radius: 3, y: 1)
             }
             .motion(.morphQuick, value: skimTime == nil)
-            .position(
-                // Centred until the panel needs the room.
-                x: min(proxy.size.width / 2, proxy.size.width - trailingReserve - 24 - canvasSize.width / 2),
-                y: (proxy.size.height - bottomReserve) / 2
-            )
+            // Outside the canvas's clip, so handles on its very edge show whole.
+            .overlay(alignment: .topLeading) {
+                if let crop = model.videoCrop {
+                    VideoCropOverlay(
+                        model: model,
+                        session: crop,
+                        canvasSize: canvasSize,
+                        videoFrame: RecordingStudioLayout.cropping(model, canvasSize: canvasSize).cardRect
+                    )
+                    .transition(.identity)
+                }
+            }
+            .coordinateSpace(name: VideoCropOverlay.coordinateSpaceName)
+            .modifier(StudioCropMove(model: model, canvasFrame: canvasFrame))
+            .position(x: frame.midX, y: frame.midY)
         }
+        // On its way into crop mode a zoomed picture can be larger than the stage.
+        .clipped()
     }
 
     /// The window can be reshaped on the picture while the Frame tool is in
@@ -653,15 +647,9 @@ struct StudioCanvasComposition: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var baseLayout: RecordingStudioLayout {
-        guard isEditingVideoCrop else { return .studioCanvas(for: model, size: canvasSize) }
-        return RecordingStudioLayout.make(
-            canvasSize: canvasSize,
-            style: model.style,
-            usesUniformPadding: model.exportAspect == .original,
-            contentAspect: model.sourceVideoAspect,
-            contentMode: .fit,
-            contentCropRect: CropGeometry.unit
-        )
+        isEditingVideoCrop
+            ? .cropping(model, canvasSize: canvasSize)
+            : .studioCanvas(for: model, size: canvasSize)
     }
 
     private var resolver: RecordingCameraLayoutResolver {
@@ -989,95 +977,6 @@ struct StudioCanvasComposition: View {
               let cue = model.selectedCue,
               cue.isEnabled else { return nil }
         return cue
-    }
-}
-
-/// Studio's crop: the screenshot editor's box and interaction over the
-/// uncropped video. One drag covers the canvas and the model hit-tests the
-/// press, so a corner, an edge, the inside and the outside each do what they
-/// do in the editor.
-struct VideoCropOverlay: View {
-    static let coordinateSpaceName = "VideoCropSpace"
-
-    @Bindable var model: RecordingStudioModel
-    let canvasSize: CGSize
-    /// The uncropped screen-video card inside the surrounding canvas.
-    let videoFrame: CGRect
-    @State private var keyMonitor: Any?
-    @GestureState private var isPressed = false
-
-    var body: some View {
-        CropOverlay(
-            imageFrame: videoFrame,
-            cropFrame: model.videoCropViewRect(in: videoFrame),
-            visibleRect: CGRect(origin: .zero, size: canvasSize),
-            isDragging: model.isVideoCropDragging
-        )
-        .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .gesture(dragGesture)
-        .onContinuousHover(coordinateSpace: .named(Self.coordinateSpaceName)) { phase in
-            switch phase {
-            case .active(let location): cursor(at: location).set()
-            case .ended: NSCursor.arrow.set()
-            }
-        }
-        .onWindowChange(installKeyMonitor)
-        // A drag the system cancels never ends; letting go is what does.
-        .onChange(of: isPressed) { _, pressed in
-            if !pressed { model.endVideoCropDrag() }
-        }
-        .onDisappear {
-            model.endVideoCropDrag()
-            removeKeyMonitor()
-        }
-    }
-
-    private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.coordinateSpaceName))
-            .updating($isPressed) { _, pressed, _ in pressed = true }
-            .onChanged { value in
-                if !model.isVideoCropDragging {
-                    model.beginVideoCropDrag(at: value.startLocation, in: videoFrame)
-                }
-                model.updateVideoCropDrag(to: value.location, in: videoFrame)
-                cursor(at: value.location).set()
-            }
-            .onEnded { value in
-                model.endVideoCropDrag()
-                cursor(at: value.location).set()
-            }
-    }
-
-    /// The drag's own cursor while dragging, so a fast pointer can't flicker
-    /// it through other zones; otherwise whatever a press would grab.
-    private func cursor(at location: CGPoint) -> NSCursor {
-        switch model.videoCropDrag?.target ?? model.videoCropTarget(at: location, in: videoFrame) {
-        case .handle(let handle): .frameResize(position: handle.frameResizePosition, directions: .all)
-        case .move: model.isVideoCropDragging ? .closedHand : .openHand
-        case .newSelection: .crosshair
-        }
-    }
-
-    /// Arrow keys nudge the selection, ahead of the timeline's frame step.
-    private func installKeyMonitor(in window: NSWindow?) {
-        removeKeyMonitor()
-        guard let window else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model, weak window] event in
-            guard model.isCroppingVideo,
-                  let window, event.window === window,
-                  !(window.firstResponder is NSTextView),
-                  let delta = AnnotationKeyCommandHandlerView.arrowNudge(event) else {
-                return event
-            }
-            model.nudgeVideoCrop(by: delta)
-            return nil
-        }
-    }
-
-    private func removeKeyMonitor() {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
     }
 }
 

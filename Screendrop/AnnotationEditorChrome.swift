@@ -48,25 +48,6 @@ struct AnnotationZoomControl: View {
     }
 }
 
-/// Live pixel dimensions of the current crop selection, shown in the bottom
-/// trailing corner of the canvas while cropping. Styled to match the zoom
-/// control capsule on the opposite side.
-struct CropResolutionBadge: View {
-    let size: CGSize
-
-    var body: some View {
-        Text("\(Int(size.width)) × \(Int(size.height)) px")
-            .font(.dsNumeric)
-            .foregroundStyle(Palette.secondaryLabel)
-            .contentTransition(.numericText())
-            .padding(.horizontal, 12)
-            .frame(height: GlassMetrics.buttonSize)
-            .fixedSize()
-            .glassEffect(.regular, in: .capsule)
-            .help("Crop size")
-    }
-}
-
 /// A small badge shown beside the zoom control when the editing preview is
 /// downscaled to save memory. Collapsed it's just an "i" button; tapping it
 /// expands an explanation that the reduction is preview-only and points users
