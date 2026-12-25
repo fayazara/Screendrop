@@ -4,7 +4,7 @@ import Foundation
 /// commits. The drags themselves are in `AnnoEditorTransform.swift` (move, resize, turn),
 /// `AnnoEditorArrows.swift` and `AnnoEditorText.swift`.
 ///
-/// After tldraw's select tool: a press only points at something; the drag starts once the pointer
+/// A press only points at something; the drag starts once the pointer
 /// has moved `dragDistance`, from where the press was.
 extension AnnoEditor {
     /// How far the pointer moves before a press is a drag, in view points.
