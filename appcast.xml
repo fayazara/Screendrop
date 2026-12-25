@@ -27,6 +27,26 @@
     -->
 
     <item>
+      <title>Version 0.49.1</title>
+      <sparkle:version>59</sparkle:version>
+      <sparkle:shortVersionString>0.49.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Fri, 25 Dec 2026 05:14:11 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.49.1</h2>
+        <ul>
+          <li>Glass borders now start with the Light tint in both the screenshot editor and Studio. Glass borders you already set to Dark stay dark</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.49.1/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="/qF4asjWfhTvjUtwtI+fQOKqeqT+AsBEhRP1AG3oBT8K+K5/4DRXt5/uG0RlfvJt2vDnxV6zmaj7OzbpbfQ8Cw=="
+        length="13739749"
+      />
+    </item>
+
+    <item>
       <title>Version 0.49.0</title>
       <sparkle:version>58</sparkle:version>
       <sparkle:shortVersionString>0.49.0</sparkle:shortVersionString>
