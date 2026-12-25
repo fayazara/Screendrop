@@ -27,6 +27,35 @@
     -->
 
     <item>
+      <title>Version 0.49.0</title>
+      <sparkle:version>58</sparkle:version>
+      <sparkle:shortVersionString>0.49.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Fri, 25 Dec 2026 05:06:07 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.49.0</h2>
+        <ul>
+          <li>New cropper for screenshots and videos. Edges snap to the lines in your picture, like windows, panels and dividers. Hold ⌘ to drag freely, or turn off Snap to Edges in the ratio menu. Handles are clearer, and you can click the width or height to type an exact size</li>
+          <li>Screenshot crops can be changed later. Crop again and the whole original is there with your last selection, even after saving</li>
+          <li>Studio: press C with the pointer off the timeline to crop the video. Over the timeline, C still splits the clip</li>
+          <li>Screenshot editor: drawing, moving, resizing and typing are rebuilt to feel more precise, with alignment guides as you move and resize, and every gesture undoes in one step</li>
+          <li>Screenshot editor: attached arrows and blurred areas now export exactly as they look on the canvas</li>
+          <li>Recording: an interrupted recording now recovers with its clicks, keystrokes and pointer, saved about every ten seconds while you record</li>
+          <li>Studio: edits on long projects are much faster, and scrubbing keeps up with the pointer</li>
+          <li>Exports: MP4 exports no longer leave a hidden full-size copy on disk, transparent images keep their transparency, and a failed save never costs you the file it was replacing</li>
+          <li>The Style menu is now called Preset in both editors</li>
+          <li>The capture shelf slides straight across when it moves between screens of different heights</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.49.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="mUpI4bpS76kw9v3KHV21Ux1Jy8164koq3PwFC+8vPqEbd4lHZzQacoFUzk0IgeGJLRFFA3iaWVH/7Onbsde4AQ=="
+        length="13740306"
+      />
+    </item>
+
+    <item>
       <title>Version 0.48.0</title>
       <sparkle:version>57</sparkle:version>
       <sparkle:shortVersionString>0.48.0</sparkle:shortVersionString>
