@@ -130,7 +130,7 @@ final class ScreenshotHistoryStore {
 
     /// Older editors treat an unreadable sidecar as a cleared edit and restore the base on
     /// Done or Upload. Keep both files out of their namespace once a project embeds images.
-    private struct EditFiles {
+    nonisolated struct EditFiles {
         let base: URL
         let document: URL
 
