@@ -34,11 +34,22 @@ enum RecordingRecoveryCoordinator {
                     continue
                 }
 
-                var manifest = CaptureManifest()
+                let checkpoint = await Task.detached { session.loadCheckpoint() }.value
+                var manifest = checkpoint?.manifest ?? CaptureManifest()
+                if checkpoint == nil, let created = try? FileManager.default
+                    .attributesOfItem(atPath: session.directoryURL.path)[.creationDate] as? Date {
+                    manifest.createdAt = created
+                }
                 manifest.duration = metadata.duration
                 manifest.pixelWidth = metadata.width
                 manifest.pixelHeight = metadata.height
-                try? session.writeCaptureManifest(manifest)
+                if !session.hasCamera { manifest.cameraLeadIn = nil }
+                if let checkpoint {
+                    // The manifest marks the recording as whole, so it goes last.
+                    try? session.writePointerCapture(checkpoint.input(endingAt: metadata.duration))
+                }
+                guard (try? session.writeCaptureManifest(manifest)) != nil else { continue }
+                session.removeCheckpoint()
                 _ = await ScreenshotHistoryStore.shared.importRecordingSession(session)
                 recoveredCount += 1
             }

@@ -53,7 +53,7 @@ final class DockExportProgressCoordinator {
 /// Delivers the "export finished" notification and reveals the file in
 /// Finder when the user clicks it.
 enum RecordingExportNotifier {
-    private static let fileURLKey = "fileURL"
+    nonisolated private static let fileURLKey = "fileURL"
     private static let categoryIdentifier = "RECORDING_EXPORT"
     private static let showInFinderActionIdentifier = "SHOW_IN_FINDER"
 

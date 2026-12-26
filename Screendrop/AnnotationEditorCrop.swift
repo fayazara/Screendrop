@@ -2,37 +2,45 @@
 //  AnnotationEditorCrop.swift
 //  Screendrop
 //
-//  Crop mode's state and interaction. The model owns hit testing as well as
-//  the geometry, so the pointer, a press and the drawn handles all agree on
-//  what sits where; the overlay only draws. Pointer positions arrive in
-//  viewport points and are mapped to image pixels through the live camera,
-//  so zooming or auto-scrolling mid-drag keeps the edge under the pointer.
+//  Cropping a screenshot. The original image is never cut: a crop is the part
+//  of it the editor shows and exports, so cropping again opens on the whole
+//  picture with the last selection in place, also after the screenshot was
+//  saved. Shapes live in the shown part's pixels, and move along when it
+//  changes.
+//
+//  Every change of part starts from the picture exactly where it is on
+//  screen and moves to its new fit from there. The crop box itself doesn't
+//  fade: it is there from the first frame and gone on the last.
 //
 
 import AppKit
 
 extension AnnotationEditorModel {
-    /// Smallest selection edge, in image pixels.
-    static let minimumCropPixels: CGFloat = 24
-
     /// Auto-scroll starts this close to a viewport edge (points) and reaches
     /// `cropAutoscrollSpeed` points per second at the edge itself.
     private static let cropAutoscrollZone: CGFloat = 36
     private static let cropAutoscrollSpeed: CGFloat = 900
 
-    /// The image in its own pixel space: everything a selection may cover.
-    var cropBounds: CGRect { CGRect(origin: .zero, size: imageSize) }
+    /// A crop and the shapes on it, to go back to.
+    struct CropSnapshot {
+        var crop: CGRect?
+        var shapes: [AnnoShape]
+        var bindings: [ArrowBinding]
+    }
 
-    /// Pixel dimensions of the current crop selection.
-    var cropPixelSize: CGSize { cropPixelRect.size }
+    /// The canvas as crop mode found it.
+    struct CropEntry {
+        let state: AnnoEditor.SavedState
+        let snapshot: CropSnapshot
+        let preview: NSImage?
+        let isPreviewDownscaled: Bool
+    }
 
-    var isCropDragging: Bool { cropDrag != nil }
+    var isCropping: Bool { crop != nil }
 
-    private var minimumCropSize: CGSize {
-        CGSize(
-            width: min(Self.minimumCropPixels, imageSize.width),
-            height: min(Self.minimumCropPixels, imageSize.height)
-        )
+    /// The part of the original on the canvas: all of it while cropping.
+    private var shownPart: CGRect {
+        (isCropping ? nil : appliedCrop) ?? CGRect(origin: .zero, size: originalImageSize)
     }
 
     // MARK: Mode
@@ -41,102 +49,162 @@ extension AnnotationEditorModel {
         guard imageSize != .zero, !isCropping else { return }
 
         commitTextEditing()
+        cancelSmartRedaction()
         engine.selectedIds.removeAll()
-        cropAspect = .freeform
-        cropDrag = nil
-        cropPixelRect = cropBounds
-        fitCanvas()
-        isCropping = true
+
+        let entry = CropEntry(
+            state: engine.savedState(),
+            snapshot: CropSnapshot(crop: appliedCrop, shapes: engine.shapes, bindings: engine.document.bindings),
+            preview: previewImage, isPreviewDownscaled: isPreviewDownscaled
+        )
+        let frame = originalFrame
+        if appliedCrop != nil, !show(nil, of: entry.snapshot) { return }
+        let session = CropSession(size: originalImageSize, selection: appliedCrop)
+        cropEntry = entry
+        crop = session
+        reveal(from: frame)
+
+        if let baseImageURL {
+            Task { [weak session] in
+                let edges = await CropEdgeMap.load(baseImageURL)
+                session?.edges = edges
+            }
+        }
     }
 
     func cancelCrop() {
-        guard isCropping else { return }
-        isCropping = false
-        cropDrag = nil
-        // The fading box settles on the whole image it leaves showing.
-        cropPixelRect = cropBounds
-        cropAspect = .freeform
+        guard isCropping, let entry = cropEntry else { return }
+        let frame = originalFrame
+        if appliedCrop != nil {
+            show(appliedCrop, of: nil, preview: entry.preview)
+            isPreviewDownscaled = entry.isPreviewDownscaled
+        }
+        engine.restore(entry.state)
+        leaveCrop(from: frame)
     }
 
     func toggleCropping() {
         isCropping ? cancelCrop() : beginCropping()
     }
 
-    func resetCrop() {
-        guard isCropping else { return }
-        if let ratio = cropAspect.pixelRatio(imageSize: imageSize) {
-            cropPixelRect = CropGeometry.snapped(CropGeometry.largest(aspect: ratio, in: cropBounds), in: cropBounds)
-        } else {
-            cropPixelRect = cropBounds
+    func applyCrop() {
+        guard let session = crop, let entry = cropEntry else { return }
+        let next = session.rect == session.bounds ? nil : session.rect
+        guard next != appliedCrop else { return cancelCrop() }
+
+        let frame = originalFrame
+        // Crop mode has the original decoded already, which reading it again would take longer than all the rest.
+        let size = next?.size ?? originalImageSize
+        let preview = fullPreviewFits(size) ? next.flatMap { session.edges?.image(of: $0) } : nil
+        let shapes = CropSnapshot(crop: nil, shapes: engine.shapes, bindings: engine.document.bindings)
+        guard show(next, of: shapes, preview: preview.map { NSImage(cgImage: $0, size: size) }) else {
+            cancelCrop()
+            errorMessage = "Unable to crop the image."
+            return
         }
+        appliedCrop = next
+        cropUndoStack.append(entry.snapshot)
+        cropRedoStack.removeAll()
+        if preview != nil { isPreviewDownscaled = false }
+        errorMessage = nil
+        leaveCrop(from: frame)
     }
 
-    func setCropAspect(_ aspect: CropAspectRatio) {
-        cropAspect = aspect
-        guard isCropping, let ratio = aspect.pixelRatio(imageSize: imageSize) else { return }
-        cropPixelRect = CropGeometry.snapped(
-            CropGeometry.reshaped(cropPixelRect, aspect: ratio, in: cropBounds),
-            in: cropBounds
-        )
+    private func leaveCrop(from frame: CGRect?) {
+        crop = nil
+        cropEntry = nil
+        reveal(from: frame)
     }
 
-    /// Arrow keys: moves the selection by whole pixels.
-    func nudgeCrop(by delta: CGSize) {
-        guard isCropping, cropDrag == nil else { return }
-        cropPixelRect = CropGeometry.snapped(
-            CropGeometry.move(cropPixelRect, by: delta, in: cropBounds),
-            in: cropBounds
-        )
+    // MARK: Undo
+
+    /// Undoing a crop starts the shapes' own history afresh, so anything in it
+    /// is newer than the undone crop, and redoing that crop would drop it.
+    var canRedoCrop: Bool { !cropRedoStack.isEmpty && !engine.canUndo }
+
+    func undoCrop() { step(from: \.cropUndoStack, to: \.cropRedoStack) }
+    func redoCrop() { step(from: \.cropRedoStack, to: \.cropUndoStack) }
+
+    private func step(
+        from source: ReferenceWritableKeyPath<AnnotationEditorModel, [CropSnapshot]>,
+        to destination: ReferenceWritableKeyPath<AnnotationEditorModel, [CropSnapshot]>
+    ) {
+        guard let target = self[keyPath: source].last else { return }
+        let current = CropSnapshot(crop: appliedCrop, shapes: engine.shapes, bindings: engine.document.bindings)
+        let frame = originalFrame
+        guard show(target.crop, of: target) else {
+            errorMessage = "Unable to open the image."
+            return
+        }
+        appliedCrop = target.crop
+        self[keyPath: source].removeLast()
+        self[keyPath: destination].append(current)
+        reveal(from: frame)
     }
 
-    // MARK: Geometry on screen
+    // MARK: Showing a part
 
-    /// The selection in viewport points, for an image drawn at `imageFrame`.
-    func cropViewRect(in imageFrame: CGRect) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
-        let scaleX = imageFrame.width / imageSize.width
-        let scaleY = imageFrame.height / imageSize.height
+    /// Puts a part of the original on the canvas, nil for all of it, with the
+    /// shapes of `snapshot`, which lie on its own part. False when the
+    /// original can't be read, with nothing changed.
+    @discardableResult
+    private func show(_ part: CGRect?, of snapshot: CropSnapshot?, preview: NSImage? = nil) -> Bool {
+        guard let preview = preview ?? baseImageURL.flatMap({ makePreviewImage(from: $0, crop: part) }) else { return false }
+        imageSize = part?.size ?? originalImageSize
+        previewImage = preview
+        previewCGImage = preview.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        engine.viewport = AnnoViewport(imageFrame: engine.viewport.imageFrame, imageSize: imageSize)
+        if let snapshot {
+            let x = Double((snapshot.crop?.minX ?? 0) - (part?.minX ?? 0))
+            let y = Double((snapshot.crop?.minY ?? 0) - (part?.minY ?? 0))
+            engine.replaceDocument(
+                shapes: snapshot.shapes.map { shape in
+                    var shape = shape
+                    shape.x += x
+                    shape.y += y
+                    return shape
+                },
+                bindings: snapshot.bindings
+            )
+        }
+        return true
+    }
+
+    /// Where the whole original is, or would be, in the viewport right now.
+    var originalFrame: CGRect? {
+        guard let frame = displayedImageFrame, frame.width > 0 else { return nil }
+        let part = shownPart
+        guard part.width > 0 else { return nil }
+        let scale = frame.width / part.width
         return CGRect(
-            x: imageFrame.minX + cropPixelRect.minX * scaleX,
-            y: imageFrame.minY + cropPixelRect.minY * scaleY,
-            width: cropPixelRect.width * scaleX,
-            height: cropPixelRect.height * scaleY
+            x: frame.minX - part.minX * scale, y: frame.minY - part.minY * scale,
+            width: originalImageSize.width * scale, height: originalImageSize.height * scale
         )
     }
 
-    /// What a press at `point` (viewport points) grabs.
-    func cropTarget(at point: CGPoint) -> CropDragTarget {
-        guard let imageFrame = displayedImageFrame else { return .newSelection }
-        return CropHitTest.target(at: point, box: cropViewRect(in: imageFrame))
+    /// Leaves every pixel where it was with the original at `frame`, for the
+    /// canvas to move the new part to its fit from there.
+    private func reveal(from frame: CGRect?) {
+        let part = shownPart
+        revealCanvas(imageAt: frame.map { frame in
+            let scale = frame.width / originalImageSize.width
+            return CGRect(
+                x: frame.minX + part.minX * scale, y: frame.minY + part.minY * scale,
+                width: part.width * scale, height: part.height * scale
+            )
+        })
     }
 
     // MARK: Dragging
 
     func beginCropDrag(at pointer: CGPoint) {
-        guard isCropping, let point = cropImagePoint(at: pointer) else { return }
-        let target = cropTarget(at: pointer)
-        cropDrag = CropDrag(
-            target: target,
-            startRect: cropPixelRect,
-            startPoint: point,
-            startPointer: pointer,
-            pointer: pointer,
-            hasTravelled: target != .newSelection
-        )
+        guard let frame = displayedImageFrame else { return }
+        crop?.beginDrag(at: pointer, in: frame)
     }
 
     func updateCropDrag(to pointer: CGPoint) {
-        guard var drag = cropDrag else { return }
-        drag.pointer = pointer
-        if !drag.hasTravelled {
-            drag.hasTravelled = hypot(pointer.x - drag.startPointer.x, pointer.y - drag.startPointer.y) >= 3
-        }
-        cropDrag = drag
-        applyCropDrag()
-    }
-
-    func endCropDrag() {
-        cropDrag = nil
+        guard let frame = displayedImageFrame else { return }
+        crop?.updateDrag(to: pointer, in: frame)
     }
 
     /// Scrolls the canvas while a drag holds the pointer near a viewport edge,
@@ -144,7 +212,7 @@ extension AnnotationEditorModel {
     /// An edge the drag began near only scrolls once the pointer moves further
     /// in, so grabbing a handle at the viewport edge doesn't set it sliding.
     func autoscrollCropDrag(elapsed: TimeInterval) {
-        guard let drag = cropDrag, drag.hasTravelled, let layout = canvasViewport.layout else { return }
+        guard let crop, let drag = crop.drag, drag.hasTravelled, let layout = canvasViewport.layout else { return }
         let zone = Self.cropAutoscrollZone
         let visible = CGRect(x: 0, y: 0, width: layout.viewportSize.width, height: layout.fitHeight)
 
@@ -166,30 +234,7 @@ extension AnnotationEditorModel {
 
         let before = canvasViewport.frame.origin
         canvasViewport.pan(by: CGSize(width: velocity.width * elapsed, height: velocity.height * elapsed))
-        guard canvasViewport.frame.origin != before else { return }
-        applyCropDrag()
-    }
-
-    private func applyCropDrag() {
-        guard let drag = cropDrag, drag.hasTravelled, let point = cropImagePoint(at: drag.pointer) else { return }
-
-        let flags = NSEvent.modifierFlags
-        cropPixelRect = drag.rect(
-            at: point,
-            in: cropBounds,
-            lockedAspect: cropAspect.pixelRatio(imageSize: imageSize),
-            minimumSize: minimumCropSize,
-            holdsAspect: flags.contains(.shift),
-            fromCenter: flags.contains(.option)
-        )
-    }
-
-    /// A viewport point in image pixels, through the camera as it is now.
-    private func cropImagePoint(at pointer: CGPoint) -> CGPoint? {
-        guard let frame = displayedImageFrame, frame.width > 0, frame.height > 0 else { return nil }
-        return CGPoint(
-            x: (pointer.x - frame.minX) * imageSize.width / frame.width,
-            y: (pointer.y - frame.minY) * imageSize.height / frame.height
-        )
+        guard canvasViewport.frame.origin != before, let frame = displayedImageFrame else { return }
+        crop.updateDrag(in: frame)
     }
 }

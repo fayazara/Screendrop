@@ -98,23 +98,6 @@ struct ScreendropApp: App {
         // through this opener.
         RecordingProjectOpener.shared.openHandler = openVideoEditor
 
-        CaptureCoordinator.shared.onShowPreview = { [openWindow] url, displayID, source, pointer in
-            // Set the editor openers first so auto-annotate can fire during add.
-            CaptureShelfPresenter.shared.onAnnotate = { url in
-                openWindow(id: "ANNOTATION_EDITOR", value: url)
-            }
-            CaptureShelfPresenter.shared.onEditVideo = openVideoEditor
-
-            let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source, pointer: pointer)
-            CaptureShelf.shared.add(url: historyURL)
-
-            if AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot) {
-                CaptureShelfPresenter.shared.show(displayID: displayID)
-            }
-
-            return historyURL
-        }
-
         appDelegate.onOpenFiles = { [openWindow] urls in
             for url in urls where UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
                 let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url)
@@ -181,8 +164,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if RecordingInputSoundsCheck.runIfRequested() { return }
         if ViewportSteadyCheck.runIfRequested() { return }
         if StudioCameraBeautyCheck.runIfRequested() { return }
+        if EditorLifetimeCheck.runIfRequested() { return }
+        if AnnotationInputCheck.runIfRequested() { return }
+        if StudioCropCheck.runIfRequested() { return }
         #endif
         HotkeyManager.shared.registerHotkeys()
+        MemoryPressureMonitor.shared.start()
         updaterManager.start()
         AgentServer.shared.updateForPreference()
         RecordingRecoveryCoordinator.recoverInterruptedRecordings()
@@ -287,73 +274,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// relaunches it, rather than connecting to a dead file.
     func applicationWillTerminate(_ notification: Notification) {
         AgentServer.shared.stop()
+        ScreenshotHistoryStore.shared.flush()
     }
 
-    /// Guard against silently losing captures. Screenshots that were never
-    /// saved to disk (Auto Save off and not manually saved) only live in the
-    /// temporary directory, so quitting - including a Sparkle update relaunch,
-    /// which terminates the app - discards them. Warn before that happens.
+    /// Nothing may be lost by quitting, and a Sparkle update relaunch quits
+    /// too. Studio keeps a draft of every edit; the rest is asked about here:
+    /// annotations not saved yet, a recording still running, and compressed
+    /// copies that exist only in the temporary directory.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Studio's autosave is debounced. Flushing here means quitting never
         // costs the last edit - the project reopens on its draft.
         StudioProjectRegistry.shared.flushDrafts()
-        let unsavedProjectCount = StudioProjectRegistry.shared.unsavedProjectCount
-        let unsavedCount = CaptureShelf.shared.unsavedItems.count
-        if ScreenRecordingManager.shared.isActive {
-            NSApp.activate(ignoringOtherApps: true)
 
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "A screen recording is still in progress"
-            alert.informativeText = unsavedCount > 0
-                ? "Screendrop will finish and save the recording before quitting. You also have \(unsavedCount) unsaved capture\(unsavedCount == 1 ? "" : "s") that will be discarded."
-                : "Screendrop will finish and save the recording before quitting. This can take a moment for a long recording."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Finish Recording and Quit")
-
-            guard alert.runModal() == .alertSecondButtonReturn else {
-                return .terminateCancel
+        var annotationsToSave: [AnnotationEditorModel] = []
+        let editedModels = AnnotationEditorModel.modelsWithUnsavedChanges
+        if !editedModels.isEmpty {
+            let count = editedModels.count
+            switch Self.ask(
+                count == 1 ? "Save your annotations before quitting?" : "Save annotations on \(count) screenshots before quitting?",
+                detail: "Your changes since the last save will be lost if you don't save them.",
+                buttons: ["Save and Quit", "Cancel", "Discard Changes"]
+            ) {
+            case .alertFirstButtonReturn: annotationsToSave = editedModels
+            case .alertThirdButtonReturn: break
+            default: return .terminateCancel
             }
+        }
 
-            ScreenRecordingManager.shared.finishForTermination { session in
-                Task { @MainActor in
-                    if let session {
-                        _ = await ScreenshotHistoryStore.shared.importRecordingSession(session)
-                    }
-                    sender.reply(toApplicationShouldTerminate: true)
+        let isRecording = ScreenRecordingManager.shared.isActive
+        if isRecording {
+            guard Self.ask(
+                "A screen recording is still in progress",
+                detail: "Screendrop will finish and save the recording before quitting. This can take a moment for a long recording.",
+                buttons: ["Cancel", "Finish Recording and Quit"]
+            ) == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+
+        let unsavedCount = CaptureShelf.shared.unsavedItems.count
+        if unsavedCount > 0 {
+            // Cancel is the default action, so an accidental Return never
+            // discards work.
+            guard Self.ask(
+                unsavedCount == 1 ? "You have 1 unsaved capture" : "You have \(unsavedCount) unsaved captures",
+                detail: "\(unsavedCount == 1 ? "It hasn't" : "They haven't") been saved to your Mac and will be lost if you quit.",
+                buttons: ["Cancel", "Quit Anyway"]
+            ) == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+
+        guard isRecording || !annotationsToSave.isEmpty else { return .terminateNow }
+        Task {
+            for model in annotationsToSave {
+                do {
+                    try await model.commitEdits()
+                } catch {
+                    FailureAlert.present(message: "The annotations could not be saved", error: error)
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
                 }
             }
-            return .terminateLater
+            if isRecording {
+                let session = await withCheckedContinuation { continuation in
+                    ScreenRecordingManager.shared.finishForTermination { continuation.resume(returning: $0) }
+                }
+                if let session { _ = await ScreenshotHistoryStore.shared.importRecordingSession(session) }
+            }
+            sender.reply(toApplicationShouldTerminate: true)
         }
+        return .terminateLater
+    }
 
-        guard unsavedCount > 0 else { return .terminateNow }
-
+    private static func ask(_ message: String, detail: String, buttons: [String]) -> NSApplication.ModalResponse {
         NSApp.activate(ignoringOtherApps: true)
-
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = unsavedCount == 1
-            ? "You have 1 unsaved capture"
-            : "You have \(unsavedCount) unsaved captures"
-        var informativeText = """
-        These captures haven't been saved to your Mac and will be lost if you quit. \
-        Turn on Auto Save in Settings to keep every capture automatically.
-        """
-        if unsavedProjectCount > 0 {
-            // Unlike captures, these are safe - say so, so the warning above
-            // doesn't read as covering them too.
-            informativeText += """
-            \n\n\(unsavedProjectCount) recording project\(unsavedProjectCount == 1 ? " has" : "s have") \
-            unsaved edits. Those are kept and restored the next time you open them.
-            """
+        alert.messageText = message
+        alert.informativeText = detail
+        for title in buttons {
+            let button = alert.addButton(withTitle: title)
+            if title == "Cancel", buttons.first != title { button.keyEquivalent = "\u{1b}" }
         }
-        alert.informativeText = informativeText
-
-        // Cancel is the default (and leftmost-safe) action so an accidental
-        // Return never discards work.
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Quit Anyway")
-
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal()
     }
 }

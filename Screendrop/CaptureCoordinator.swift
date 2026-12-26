@@ -26,11 +26,6 @@ final class CaptureCoordinator {
     static let shared = CaptureCoordinator()
     private static let logger = Logger(subsystem: "com.fayazahmed.Screendrop", category: "Capture")
     
-    /// Set by the App to open the preview window. Returns the URL the
-    /// capture was imported to in history, so awaitable capture callers
-    /// (App Intents) can hand the finished file to their result.
-    var onShowPreview: ((URL, CGDirectDisplayID?, CaptureSource?, CapturedPointer?) -> URL)?
-    
     private init() {}
     
     // MARK: - Capture Actions
@@ -106,12 +101,13 @@ final class CaptureCoordinator {
         let probe = CaptureSourceProbe(tracksPointer: false)
         let source = probe.finish(.display(displayID))
         guard let url = await ScreenshotManager.shared.captureFullscreen(displayID: displayID) else { return nil }
+        playCaptureSound()
         let pointer = await CapturedPointerLocator.locate(
             PointerSnapshot.current(),
             capturedRect: CGDisplayBounds(displayID ?? CGMainDisplayID()),
             imageURL: url
         )
-        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
+        return await finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     @discardableResult
@@ -126,12 +122,13 @@ final class CaptureCoordinator {
         let snapshot = PointerSnapshot.current()
         let source = probe.finish(.window)
         guard let url = captured else { return nil }
+        playCaptureSound()
         var pointer: CapturedPointer?
         if let window = probe.pickedWindowBounds() {
             pointer = await CapturedPointerLocator.locate(snapshot, capturedRect: window, imageURL: url)
         }
         let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
-        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
+        return await finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     @discardableResult
@@ -148,6 +145,7 @@ final class CaptureCoordinator {
         let snapshot = PointerSnapshot.current()
         let source = probe.finish(.area)
         guard let url = captured else { return nil }
+        playCaptureSound()
         let drawnArea = ScreenshotImageLoader.imageSize(at: url).flatMap { probe.drawnArea(imagePixelSize: $0) }
         if let area = drawnArea {
             ScreendropPreferences.screenshotLastArea = area
@@ -161,7 +159,7 @@ final class CaptureCoordinator {
             pointer = await CapturedPointerLocator.locate(snapshot, capturedRect: rect, imageURL: url)
         }
         let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
-        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
+        return await finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     /// Captures the area last drawn with Capture Area again, with no
@@ -187,12 +185,13 @@ final class CaptureCoordinator {
         let probe = CaptureSourceProbe(tracksPointer: false)
         let source = probe.finish(.region(area))
         guard let url = await ScreenshotManager.shared.captureRect(area) else { return nil }
+        playCaptureSound()
         let pointer = await CapturedPointerLocator.locate(
             PointerSnapshot.current(),
             capturedRect: area.integral,
             imageURL: url
         )
-        return finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
+        return await finishCapture(url: url, displayID: displayID, source: source, pointer: pointer)
     }
 
     /// The display under the middle of a global Quartz rect, if any.
@@ -237,9 +236,7 @@ final class CaptureCoordinator {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         CaptureTextFeedbackPresenter.shared.showCopied(text: text, displayID: displayID)
-        if ScreendropPreferences.playSounds {
-            CaptureFeedbackSound.play()
-        }
+        playCaptureSound()
         return .copied(text)
     }
 
@@ -278,39 +275,29 @@ final class CaptureCoordinator {
         }
     }
     
-    // MARK: - Preview
+    // MARK: - Finishing
 
-    @discardableResult
-    @MainActor
+    /// Every screenshot ends here: into History, then onto the shelf with
+    /// its after-capture actions. Returns the file in History.
     private func finishCapture(
         url: URL,
         displayID: CGDirectDisplayID?,
         source: CaptureSource?,
         pointer: CapturedPointer?
-    ) -> URL {
-        if ScreendropPreferences.playSounds {
-            CaptureFeedbackSound.play()
+    ) async -> URL {
+        let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source, pointer: pointer)
+        // On a failed import this is the only copy, and the shelf shows it.
+        if historyURL != url { try? FileManager.default.removeItem(at: url) }
+
+        await CaptureShelf.shared.add(url: historyURL)
+        if AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot) {
+            CaptureShelfPresenter.shared.show(displayID: displayID)
         }
-        return showPreview(url: url, displayID: displayID, source: source, pointer: pointer)
+        return historyURL
     }
 
-    @discardableResult
-    private func showPreview(
-        url: URL,
-        displayID: CGDirectDisplayID?,
-        source: CaptureSource?,
-        pointer: CapturedPointer?
-    ) -> URL {
-        guard let onShowPreview else {
-            let historyURL = ScreenshotHistoryStore.shared.importScreenshot(from: url, source: source, pointer: pointer)
-            CaptureShelf.shared.add(url: historyURL)
-            if AfterCaptureActions.isEnabled(.showOverlay, for: .screenshot) {
-                CaptureShelfPresenter.shared.show(displayID: displayID)
-            }
-            return historyURL
-        }
-
-        return onShowPreview(url, displayID, source, pointer)
+    private func playCaptureSound() {
+        if ScreendropPreferences.playSounds { CaptureFeedbackSound.play() }
     }
 }
 

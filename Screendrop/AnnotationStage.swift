@@ -112,10 +112,6 @@ struct AnnotationStage<Failure: View>: View {
                     LowResolutionPreviewNotice()
                 }
                 Spacer(minLength: 0)
-                if model.isCropping {
-                    CropResolutionBadge(size: model.cropPixelSize)
-                        .transition(.blurPop)
-                }
             }
             .frame(height: GlassToolPicker<AnnotationRowTool>.height)
             .padding(.horizontal, 16)
@@ -133,8 +129,8 @@ struct AnnotationStage<Failure: View>: View {
                 }
 
                 GlassEffectContainer(spacing: GlassMetrics.containerSpacing) {
-                    if model.isCropping {
-                        cropBar
+                    if let crop = model.crop {
+                        cropBar(crop)
                     } else {
                         AnnotationToolRow(
                             model: model,
@@ -151,19 +147,12 @@ struct AnnotationStage<Failure: View>: View {
         .motion(.morph, value: toast?.text)
     }
 
-    private var cropBar: some View {
+    private func cropBar(_ crop: CropSession) -> some View {
         GlassCropBar(
-            aspect: model.cropAspect,
-            onAspectChange: { aspect in
-                onEditorAction()
-                withAnimation(.canvasMoveIfAllowed) { model.setCropAspect(aspect) }
-            },
-            onReset: {
-                onEditorAction()
-                withAnimation(.canvasMoveIfAllowed) { model.resetCrop() }
-            },
+            session: crop,
             onCancel: onCancelCrop,
             onApply: onApplyCrop,
+            onInteraction: onEditorAction,
             namespace: glass
         )
         .frame(height: GlassToolPicker<AnnotationRowTool>.height)

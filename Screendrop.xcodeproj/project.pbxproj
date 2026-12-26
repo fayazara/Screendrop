@@ -15,9 +15,22 @@
 		3163891D2F9DC05A002A7AF3 /* Screendrop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Screendrop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		31A1F0012FB0000000000001 /* Exceptions for "Screendrop" folder in "Screendrop" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 3163891C2F9DC05A002A7AF3 /* Screendrop */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		3163891F2F9DC05A002A7AF3 /* Screendrop */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				31A1F0012FB0000000000001 /* Exceptions for "Screendrop" folder in "Screendrop" target */,
+			);
 			path = Screendrop;
 			sourceTree = "<group>";
 		};
@@ -267,7 +280,7 @@
 				CODE_SIGN_ENTITLEMENTS = Screendrop/Screendrop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 59;
 				DEVELOPMENT_TEAM = TB2S44TFQS;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -282,12 +295,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Screendrop/Vendor/DeepFilterNet/lib",
-				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.48.0;
+				MARKETING_VERSION = 0.49.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.Screendrop;
 				SCREENDROP_URL_SCHEME = screendrop;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -310,7 +319,7 @@
 				CODE_SIGN_ENTITLEMENTS = Screendrop/Screendrop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 59;
 				DEVELOPMENT_TEAM = TB2S44TFQS;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -325,12 +334,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Screendrop/Vendor/DeepFilterNet/lib",
-				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.48.0;
+				MARKETING_VERSION = 0.49.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.Screendrop;
 				SCREENDROP_URL_SCHEME = screendrop;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -417,7 +422,7 @@
 				CODE_SIGN_ENTITLEMENTS = Screendrop/Screendrop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 59;
 				DEVELOPMENT_TEAM = TB2S44TFQS;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -432,12 +437,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Screendrop/Vendor/DeepFilterNet/lib",
-				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.48.0;
+				MARKETING_VERSION = 0.49.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.Screendrop.dev;
 				SCREENDROP_URL_SCHEME = screendrop-dev;
 				PRODUCT_NAME = "$(TARGET_NAME) Dev";

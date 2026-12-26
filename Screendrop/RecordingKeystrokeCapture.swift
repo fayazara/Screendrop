@@ -29,19 +29,13 @@ final class RecordingKeystrokeRecorder {
         let isPlainKey: Bool
     }
 
-    private struct PauseInterval {
-        let start: TimeInterval
-        let end: TimeInterval
-    }
-
     private var events: [CapturedKeystroke] = []
     /// Press timing for typing sounds, on the host clock; `hold` is filled
     /// in when the key comes back up.
     private var presses: [RecordingKeyPress] = []
     /// The press each held key started, by key code.
     private var heldPresses: [UInt16: Int] = [:]
-    private var pauseStartedUptime: TimeInterval?
-    private var pauseIntervals: [PauseInterval] = []
+    private var ledger = RecordingPauseLedger()
     private var isCapturing = false
 
     private var eventTap: CFMachPort?
@@ -60,8 +54,7 @@ final class RecordingKeystrokeRecorder {
         events = []
         presses = []
         heldPresses = [:]
-        pauseStartedUptime = nil
-        pauseIntervals = []
+        ledger = RecordingPauseLedger()
         lastModifierFlags = []
         lastProcessedEventTimes = [:]
         isCapturing = true
@@ -109,37 +102,35 @@ final class RecordingKeystrokeRecorder {
         heldPresses = [:]
     }
 
-    func pause() {
-        guard pauseStartedUptime == nil else { return }
-        pauseStartedUptime = ProcessInfo.processInfo.systemUptime
+    func pause(at uptime: TimeInterval) {
+        ledger.pause(at: uptime)
     }
 
-    func resume() {
-        guard let pauseStartedUptime else { return }
-        pauseIntervals.append(PauseInterval(
-            start: pauseStartedUptime,
-            end: ProcessInfo.processInfo.systemUptime
-        ))
-        self.pauseStartedUptime = nil
+    func resume(at uptime: TimeInterval) {
+        ledger.resume(at: uptime)
     }
 
     /// Converts raw host-clock events onto the written movie timeline, like
-    /// PointerActivityRecorder.finish. Pause offsets are computed per event.
-    func finish(sessionStartUptime: TimeInterval, duration: TimeInterval) -> [RecordingKeystrokeEvent] {
-        var completedPauses = pauseIntervals
-        if let pauseStartedUptime {
-            completedPauses.append(PauseInterval(
-                start: pauseStartedUptime,
-                end: ProcessInfo.processInfo.systemUptime
-            ))
+    /// PointerActivityRecorder.finish: the chords, and every key press's
+    /// timing for typing sounds.
+    func finish(
+        sessionStartUptime: TimeInterval, duration: TimeInterval
+    ) -> (chords: [RecordingKeystrokeEvent], presses: [RecordingKeyPress]) {
+        defer {
+            events = []
+            presses = []
+            heldPresses = [:]
+            ledger = RecordingPauseLedger()
         }
+        return captured(sessionStartUptime: sessionStartUptime, duration: duration)
+    }
 
-        let mapped = events.compactMap { event -> RecordingKeystrokeEvent? in
-            let precedingPauseDuration = completedPauses.reduce(0.0) { total, interval in
-                guard event.uptime > interval.start else { return total }
-                return total + max(0, min(event.uptime, interval.end) - interval.start)
-            }
-            let time = event.uptime - sessionStartUptime - precedingPauseDuration
+    /// Everything captured so far on the written movie's timeline.
+    func captured(
+        sessionStartUptime: TimeInterval, duration: TimeInterval
+    ) -> (chords: [RecordingKeystrokeEvent], presses: [RecordingKeyPress]) {
+        let chords = events.compactMap { event -> RecordingKeystrokeEvent? in
+            let time = ledger.movieTime(for: event.uptime, sessionStart: sessionStartUptime)
             guard time >= 0, time <= duration + 0.5 else { return nil }
             return RecordingKeystrokeEvent(
                 time: min(time, duration),
@@ -148,36 +139,12 @@ final class RecordingKeystrokeRecorder {
                 isPlainKey: event.isPlainKey ? true : nil
             )
         }
-
-        events = []
-        return mapped
-    }
-
-    /// Key press timing on the written movie timeline, for typing sounds.
-    /// Call after `finish`, which it shares the pause bookkeeping with.
-    func finishPresses(sessionStartUptime: TimeInterval, duration: TimeInterval) -> [RecordingKeyPress] {
-        var completedPauses = pauseIntervals
-        if let pauseStartedUptime {
-            completedPauses.append(PauseInterval(
-                start: pauseStartedUptime,
-                end: ProcessInfo.processInfo.systemUptime
-            ))
-        }
-        let mapped = presses.compactMap { press -> RecordingKeyPress? in
-            let precedingPauseDuration = completedPauses.reduce(0.0) { total, interval in
-                guard press.time > interval.start else { return total }
-                return total + max(0, min(press.time, interval.end) - interval.start)
-            }
-            let time = press.time - sessionStartUptime - precedingPauseDuration
+        let timings = presses.compactMap { press -> RecordingKeyPress? in
+            let time = ledger.movieTime(for: press.time, sessionStart: sessionStartUptime)
             guard time >= 0, time <= duration else { return nil }
             return RecordingKeyPress(time: time, hold: press.hold, kind: press.kind)
         }
-
-        presses = []
-        heldPresses = [:]
-        pauseIntervals = []
-        pauseStartedUptime = nil
-        return mapped
+        return (chords, timings)
     }
 
     // MARK: - Event sources
@@ -325,7 +292,7 @@ final class RecordingKeystrokeRecorder {
     }
 
     private func record(modifiers: [String], key: String, uptime: TimeInterval, isPlainKey: Bool = false) {
-        guard pauseStartedUptime == nil else { return }
+        guard !ledger.isPaused else { return }
         events.append(CapturedKeystroke(uptime: uptime, modifiers: modifiers, key: key, isPlainKey: isPlainKey))
         if events.count > 4_000 {
             events.removeFirst(events.count - 4_000)
@@ -333,7 +300,7 @@ final class RecordingKeystrokeRecorder {
     }
 
     private func pressDown(keyCode: UInt16, kind: RecordingKeyPress.Kind, uptime: TimeInterval) {
-        guard pauseStartedUptime == nil else { return }
+        guard !ledger.isPaused else { return }
         // A down with no up seen (the release went to a secure field, say)
         // still gets a natural release rather than none.
         if let open = heldPresses[keyCode], presses.indices.contains(open), presses[open].hold == nil {

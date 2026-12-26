@@ -14,110 +14,76 @@
 //
 
 import AppKit
-import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 
-@MainActor
-enum NotchBarTrimmer {
+nonisolated enum NotchBarTrimmer {
     /// Luminance below which a channel is considered "black" (tolerates encoding
     /// noise around the genuinely-black menu-bar strip).
     private static let blackChannelThreshold: UInt8 = 14
     /// Maximum fraction of non-black pixels for the strip to count as empty.
     private static let maxNonBlackFraction = 0.002
-
-    /// Returns `image` with the empty black menu-bar strip removed, or the
-    /// original image when there's nothing to trim.
-    static func trimmingEmptyMenuBar(_ image: CGImage, displayID: CGDirectDisplayID) -> CGImage {
-        guard ScreendropPreferences.trimFullscreenMenuBar else { return image }
-
-        guard let screen = NSScreen.matching(displayID: displayID) else { return image }
-        let topInset = screen.safeAreaInsets.top
-        let screenHeight = screen.frame.height
-        // Non-notched displays report a zero top inset.
-        guard topInset > 0, screenHeight > 0 else { return image }
-
-        // Map the inset (points) onto the captured image's pixel height. Using
-        // the image's own height keeps this exact regardless of capture scale.
-        let stripHeight = Int((CGFloat(image.height) * topInset / screenHeight).rounded())
-        guard stripHeight > 0, stripHeight < image.height else { return image }
-
-        guard topStripIsBlack(image, stripHeight: stripHeight) else { return image }
-
-        // Hack: the captured black bar sits a hair taller than the safe-area
-        // inset, leaving a thin (1–2px) black line after a pixel-exact crop.
-        // Shave a couple of extra pixels to kill it. The black check above still
-        // gates trimming, so a visible menu bar is never cropped.
-        let trimHeight = min(stripHeight + Self.extraTrimPixels, image.height - 1)
-
-        let cropRect = CGRect(
-            x: 0,
-            y: trimHeight,
-            width: image.width,
-            height: image.height - trimHeight
-        )
-        return image.cropping(to: cropRect) ?? image
-    }
-
-    /// Extra pixel rows shaved below the computed safe-area strip to remove the
-    /// leftover thin black notch line.
+    /// The captured black bar is a hair taller than the safe-area inset and
+    /// would leave a 1-2px black line after an exact crop. These rows go too,
+    /// once the strip itself is known to be black.
     private static let extraTrimPixels = 2
 
-    /// Whether the top `stripHeight` pixel rows of `image` are essentially solid
-    /// black.
-    private static func topStripIsBlack(_ image: CGImage, stripHeight: Int) -> Bool {
-        guard let strip = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: stripHeight)) else {
-            return false
+    /// How much of the display's height the strip beside the notch takes, or
+    /// nil when there is nothing to trim: no notch, or the setting is off.
+    @MainActor
+    static func menuBarFraction(displayID: CGDirectDisplayID) -> CGFloat? {
+        guard ScreendropPreferences.trimFullscreenMenuBar,
+              let screen = ActiveDisplayResolver.screen(for: displayID),
+              screen.safeAreaInsets.top > 0, screen.frame.height > 0 else { return nil }
+        return screen.safeAreaInsets.top / screen.frame.height
+    }
+
+    /// Crops the empty strip off the PNG at `url`, keeping its properties
+    /// (such as DPI). Leaves the file alone when the strip isn't black.
+    @concurrent
+    static func trimEmptyMenuBar(at url: URL, fraction: CGFloat) async {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+        // Going by the image's own height keeps this exact at any scale.
+        let stripHeight = Int((CGFloat(image.height) * fraction).rounded())
+        guard stripHeight > 0, stripHeight < image.height,
+              isBlack(image, topRows: stripHeight) else { return }
+
+        let trimHeight = min(stripHeight + extraTrimPixels, image.height - 1)
+        let remainder = CGRect(x: 0, y: trimHeight, width: image.width, height: image.height - trimHeight)
+        guard let trimmed = image.cropping(to: remainder) else { return }
+        try? FileReplacement.write(to: url) { staging in
+            guard let destination = CGImageDestinationCreateWithURL(
+                staging as CFURL, UTType.png.identifier as CFString, 1, nil
+            ) else { throw CocoaError(.fileWriteUnknown) }
+            CGImageDestinationAddImage(destination, trimmed, CGImageSourceCopyPropertiesAtIndex(source, 0, nil))
+            guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
         }
+    }
 
-        let width = strip.width
-        let height = strip.height
-        let bytesPerPixel = 4
-        let bytesPerRow = width * bytesPerPixel
-        var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
-
-        guard let context = buffer.withUnsafeMutableBytes({ raw -> CGContext? in
-            CGContext(
-                data: raw.baseAddress,
-                width: width,
-                height: height,
+    private static func isBlack(_ image: CGImage, topRows: Int) -> Bool {
+        guard let strip = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: topRows)),
+              let context = CGContext(
+                data: nil,
+                width: strip.width,
+                height: strip.height,
                 bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
+                bytesPerRow: strip.width * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-        }) else {
-            return false
+              ) else { return false }
+        context.draw(strip, in: CGRect(x: 0, y: 0, width: strip.width, height: strip.height))
+        guard let data = context.data else { return false }
+
+        let pixelCount = strip.width * strip.height
+        let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: pixelCount * 4)
+        let allowed = Int(Double(pixelCount) * maxNonBlackFraction)
+        var nonBlack = 0
+        for index in stride(from: 0, to: pixels.count, by: 4)
+        where max(pixels[index], pixels[index + 1], pixels[index + 2]) > blackChannelThreshold {
+            nonBlack += 1
+            if nonBlack > allowed { return false }
         }
-
-        context.draw(strip, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        let total = width * height
-        guard total > 0 else { return false }
-
-        var nonBlackCount = 0
-        let allowedNonBlack = Int(Double(total) * maxNonBlackFraction)
-        var index = 0
-        while index < buffer.count {
-            if buffer[index] > blackChannelThreshold
-                || buffer[index + 1] > blackChannelThreshold
-                || buffer[index + 2] > blackChannelThreshold {
-                nonBlackCount += 1
-                if nonBlackCount > allowedNonBlack {
-                    return false
-                }
-            }
-            index += bytesPerPixel
-        }
-
         return true
-    }
-}
-
-private extension NSScreen {
-    /// Finds the screen backing the given Core Graphics display ID.
-    static func matching(displayID: CGDirectDisplayID) -> NSScreen? {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        return screens.first { screen in
-            (screen.deviceDescription[key] as? NSNumber)?.uint32Value == displayID
-        }
     }
 }

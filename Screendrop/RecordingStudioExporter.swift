@@ -270,10 +270,13 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             duration: CMTime(seconds: clipTimeline.duration, preferredTimescale: 600)
         )
 
-        let outputSize = Self.outputSize(
+        var outputSize = Self.outputSize(
             source: configuration.canvasSize,
             resolution: configuration.exportSettings.resolution
         )
+        if configuration.exportSettings.codec == .h264 {
+            outputSize = Self.fittingH264(outputSize)
+        }
         let canvasWidth = max(2, Int(outputSize.width.rounded()) & ~1)
         let canvasHeight = max(2, Int(outputSize.height.rounded()) & ~1)
         let canvasSize = CGSize(width: canvasWidth, height: canvasHeight)
@@ -410,6 +413,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             cutoutMattes?.cancel()
             if writer.status != .unknown { writer.cancelWriting() }
             try? FileManager.default.removeItem(at: outputURL)
+            FileReplacement.removeWriterLeftovers(of: outputURL)
         }
 
         do {
@@ -472,16 +476,23 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             }
         }
 
-        let screenAudioOutput = audioOutput
-        let writerAudioInput = audioInput
+        // Each pump has its own reader, input and output to itself; the two
+        // share only the writer, which takes appends to different inputs
+        // from different threads.
+        nonisolated(unsafe) let pumpedWriter = writer
+        nonisolated(unsafe) let pumpedVideoOutput = videoOutput
+        nonisolated(unsafe) let pumpedVideoInput = videoInput
+        nonisolated(unsafe) let pumpedAdaptor = adaptor
+        nonisolated(unsafe) let screenAudioOutput = audioOutput
+        nonisolated(unsafe) let writerAudioInput = audioInput
 
         do {
             async let videoDone: Void = cancelFlag.recordingFailure {
                 try await pumpVideo(
-                    output: videoOutput,
-                    input: videoInput,
-                    adaptor: adaptor,
-                    writer: writer,
+                    output: pumpedVideoOutput,
+                    input: pumpedVideoInput,
+                    adaptor: pumpedAdaptor,
+                    writer: pumpedWriter,
                     compositor: compositor,
                     cameraFeed: cameraFeed,
                     redactionFilter: RecordingRedactionFrameFilter(redactions: configuration.redactions),
@@ -495,7 +506,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
                 try await pumpAudio(
                     output: screenAudioOutput,
                     input: writerAudioInput,
-                    writer: writer,
+                    writer: pumpedWriter,
                     cancelFlag: cancelFlag
                 )
             }
@@ -514,6 +525,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
                 continuation.resume()
             }
         }
+        FileReplacement.removeWriterLeftovers(of: outputURL)
         guard writer.status == .completed else {
             try? FileManager.default.removeItem(at: outputURL)
             throw ExportError.writerFailed(writer.error)
@@ -715,6 +727,26 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         )
     }
 
+    /// H.264 level 5.2, the highest most hardware decoders take, ends at 4096
+    /// pixels a side and 36,864 blocks of 16x16 a frame. Padding takes a
+    /// 3840-wide recording past it, and the movie then won't play on many
+    /// phones, TVs and browsers. HEVC has no such limit at these sizes.
+    static func fittingH264(_ size: CGSize) -> CGSize {
+        let blocks = 36_864.0
+        func fits(_ size: CGSize) -> Bool {
+            max(size.width, size.height) <= 4096
+                && (size.width / 16).rounded(.up) * (size.height / 16).rounded(.up) <= blocks
+        }
+        guard !fits(size) else { return size }
+        var scale = min(1, 4096 / max(size.width, size.height), (blocks * 256 / (size.width * size.height)).squareRoot())
+        // Sides round up to whole blocks, so the area alone can overshoot.
+        while true {
+            let scaled = CGSize(width: size.width * scale, height: size.height * scale)
+            if fits(scaled) { return scaled }
+            scale *= 0.998
+        }
+    }
+
     private static func averageBitRate(
         width: Int,
         height: Int,
@@ -878,21 +910,31 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     /// The cutout's mattes, made ahead; nil when no layout cuts it out.
     var cutoutMattes: StudioCameraMatteTrack?
     /// Segments a frame the matte track missed, which should be none.
-    private lazy var fallbackMattes = StudioCameraMatteGenerator()
+    private var fallbackMattes: StudioCameraMatteGenerator? {
+        if let madeFallbackMattes { return madeFallbackMattes }
+        let generator = StudioCameraMatteGenerator()
+        madeFallbackMattes = .some(generator)
+        return generator
+    }
+    /// Nil until it is first needed; then holds nil if it can't be made.
+    private var madeFallbackMattes: StudioCameraMatteGenerator??
     /// Time finishing frames spent waiting for Vision.
     private(set) var cutoutWaitSeconds = 0.0
     /// A quarter-size canvas for the moving card's shadow. A shadow is a
     /// blur, so its resolution doesn't show, and full size costs ten times
     /// as much every frame.
-    private lazy var morphShadowContext: CGContext? = {
+    private var morphShadowContext: CGContext? {
+        if let madeMorphShadowContext { return madeMorphShadowContext }
         let width = max(1, Int((canvasSize.width / Self.morphShadowScale).rounded(.up)))
         let height = max(1, Int((canvasSize.height / Self.morphShadowScale).rounded(.up)))
-        return CGContext(
+        madeMorphShadowContext = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         )
-    }()
+        return madeMorphShadowContext
+    }
+    private var madeMorphShadowContext: CGContext?
     private static let morphShadowScale: CGFloat = 4
     /// Card-space overlays (pointer, captions) fade with the screen.
     private var overlayOpacity: CGFloat = 1
@@ -2436,6 +2478,25 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
     }
 
     /// The background, plus the card's shadow when `layout` is given.
+    /// A wallpaper's pixels turned the way its metadata says to show them,
+    /// as the preview has them.
+    private static func uprightImage(from source: CGImageSource) -> CGImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        guard orientation != 1, width > 0, height > 0 else {
+            return CGImageSourceCreateImageAtIndex(source, 0, options)
+        }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height)
+        ] as CFDictionary)
+    }
+
     private static func renderBackdrop(
         canvasSize: CGSize,
         layout: RecordingStudioLayout?,
@@ -2495,9 +2556,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             }
         case .customWallpaper(let wallpaper):
             if let source = CGImageSourceCreateWithURL(wallpaper.url as CFURL, nil),
-               let image = CGImageSourceCreateImageAtIndex(source, 0, [
-                   kCGImageSourceShouldCache: false
-               ] as CFDictionary) {
+               let image = Self.uprightImage(from: source) {
                 let imageSize = CGSize(width: image.width, height: image.height)
                 let scale = max(canvasSize.width / imageSize.width, canvasSize.height / imageSize.height)
                 let fillSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)

@@ -82,15 +82,13 @@ struct ClassicRecordingStudioContent: View {
                 }
 
                 Button {
-                    withAnimation(.canvasMoveIfAllowed) {
-                        model.beginVideoCrop()
-                    }
+                    model.beginVideoCrop()
                 } label: {
                     Label("Crop", systemImage: "crop")
                         .labelStyle(.titleAndIcon)
                 }
                 .disabled(!model.isLoaded || model.isCroppingVideo || model.exportState.isExporting)
-                .help("Crop the finished video canvas")
+                .help("Crop the video (C)")
 
                 if model.isProject {
                     saveButton
@@ -154,30 +152,23 @@ struct ClassicRecordingStudioContent: View {
     /// the inspector that normally holds them is hidden. Either one reserves
     /// a strip under the canvas so it never covers the picture.
     private var stage: some View {
-        ClassicStudioCanvas(model: model, bottomReserve: floatsChrome ? 72 : 0)
+        ClassicStudioCanvas(model: model, restingReserve: isInspectorPresented ? 0 : 72, cropReserve: 72)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(AnnotationEditorWorkspaceBackground(fill: InspectorControlPalette.groupedBackground))
             .overlay(alignment: .bottom) {
-                if model.isCroppingVideo {
-                    GlassCropBar(
-                        aspect: model.videoCropAspect,
-                        onAspectChange: { aspect in
-                            withAnimation(.canvasMoveIfAllowed) { model.setVideoCropAspect(aspect) }
-                        },
-                        onReset: {
-                            withAnimation(.canvasMoveIfAllowed) { model.resetVideoCrop() }
-                        },
-                        onCancel: {
-                            withAnimation(.canvasMoveIfAllowed) { model.cancelVideoCrop() }
-                        },
-                        onApply: {
-                            withAnimation(.canvasMoveIfAllowed) { model.applyVideoCrop() }
-                        },
-                        resetHelp: "Reset the selection to the whole video"
-                    )
-                    .padding(.bottom, 18)
-                    .transition(.rise)
+                // Its own animation: the picture moves by itself (StudioCropMove).
+                ZStack {
+                    if let crop = model.videoCrop {
+                        GlassCropBar(
+                            session: crop,
+                            onCancel: model.cancelVideoCrop,
+                            onApply: model.applyVideoCrop
+                        )
+                        .padding(.bottom, 18)
+                        .transition(.rise)
+                    }
                 }
+                .motion(.morph, value: model.isCroppingVideo)
             }
             .overlay(alignment: .bottomTrailing) {
                 if !isInspectorPresented, !model.isCroppingVideo {
@@ -187,7 +178,6 @@ struct ClassicRecordingStudioContent: View {
                         .transition(.rise)
                 }
             }
-            .motion(.canvasMove, value: model.isCroppingVideo)
             .motion(.panel, value: isInspectorPresented)
     }
 
@@ -198,10 +188,6 @@ struct ClassicRecordingStudioContent: View {
 
     private var showsScript: Bool {
         isScriptOpen && hasScript && (model.hasSubtitles || keepsScriptOpen)
-    }
-
-    private var floatsChrome: Bool {
-        model.isCroppingVideo || !isInspectorPresented
     }
 
     /// Save stays a toolbar button rather than a menu command: Studio is
@@ -282,7 +268,9 @@ struct ClassicRecordingStudioContent: View {
 private struct ClassicStudioCanvas: View {
     @Bindable var model: RecordingStudioModel
     /// Height kept clear under the canvas for floating stage chrome.
-    var bottomReserve: CGFloat = 0
+    var restingReserve: CGFloat = 0
+    /// The same while cropping, for the crop bar.
+    var cropReserve: CGFloat = 0
 
     /// A play/pause glyph that blooms in the middle of the canvas after a
     /// click toggles playback, then fades.
@@ -296,18 +284,21 @@ private struct ClassicStudioCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let available = CGSize(
-                width: max(proxy.size.width - 68, 100),
-                height: max(proxy.size.height - 56 - bottomReserve, 100)
-            )
-            let canvasSize = Self.aspectFit(model.previewCanvasSize, into: available)
-            let cropEditingLayout = RecordingStudioLayout.make(
-                canvasSize: canvasSize,
-                style: model.style,
-                usesUniformPadding: model.exportAspect == .original,
-                contentAspect: model.sourceVideoAspect,
-                contentMode: .fit
-            )
+            // Where the canvas goes, while cropping or not.
+            let canvasFrame = { (cropping: Bool) -> CGRect in
+                let bottomReserve = cropping ? cropReserve : restingReserve
+                let size = Self.aspectFit(model.previewCanvasSize(cropping: cropping), into: CGSize(
+                    width: max(proxy.size.width - 68, 100),
+                    height: max(proxy.size.height - 56 - bottomReserve, 100)
+                ))
+                return CGRect(
+                    x: (proxy.size.width - size.width) / 2,
+                    y: (proxy.size.height - bottomReserve - size.height) / 2,
+                    width: size.width, height: size.height
+                )
+            }
+            let frame = canvasFrame(model.isCroppingVideo)
+            let canvasSize = frame.size
 
             ZStack(alignment: .topLeading) {
                 StudioCanvasComposition(
@@ -324,18 +315,7 @@ private struct ClassicStudioCanvas: View {
                     including: model.isCroppingVideo ? .subviews : .all
                 )
 
-                if model.isCroppingVideo {
-                    VideoCropOverlay(
-                        model: model,
-                        canvasSize: canvasSize,
-                        videoFrame: cropEditingLayout.cardRect
-                    )
-
-                    CropResolutionBadge(size: model.videoCropPixelSize)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .allowsHitTesting(false)
-                } else if let skimTime {
+                if !model.isCroppingVideo, let skimTime {
                     StudioSkimBadge(time: skimTime)
                         .padding(10)
                         .allowsHitTesting(false)
@@ -360,7 +340,6 @@ private struct ClassicStudioCanvas: View {
                         .transition(.blurPop)
                 }
             }
-            .coordinateSpace(name: VideoCropOverlay.coordinateSpaceName)
             .frame(width: canvasSize.width, height: canvasSize.height)
             // Square like the exported video, set on the workspace the way
             // the inspector's cards sit on theirs: a hairline and a contact
@@ -378,8 +357,24 @@ private struct ClassicStudioCanvas: View {
                     .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.06), radius: 3, y: 1)
             }
             .motion(.morphQuick, value: skimTime == nil)
-            .position(x: proxy.size.width / 2, y: (proxy.size.height - bottomReserve) / 2)
+            // Outside the canvas's clip, so handles on its very edge show whole.
+            .overlay(alignment: .topLeading) {
+                if let crop = model.videoCrop {
+                    VideoCropOverlay(
+                        model: model,
+                        session: crop,
+                        canvasSize: canvasSize,
+                        videoFrame: RecordingStudioLayout.cropping(model, canvasSize: canvasSize).cardRect
+                    )
+                    .transition(.identity)
+                }
+            }
+            .coordinateSpace(name: VideoCropOverlay.coordinateSpaceName)
+            .modifier(StudioCropMove(model: model, canvasFrame: canvasFrame))
+            .position(x: frame.midX, y: frame.midY)
         }
+        // On its way into crop mode a zoomed picture can be larger than the stage.
+        .clipped()
     }
 
     /// The hovered timeline moment while the preview skims away from the
@@ -429,6 +424,9 @@ struct ClassicStudioZoomTargetOverlay: View {
     let canvasSize: CGSize
 
     @State private var dragStartPoint: CGPoint?
+    /// Falls back by itself when the system cancels the drag, which then
+    /// closes the edit.
+    @GestureState private var isPressed = false
     @State private var isHovering = false
 
     private var isMovable: Bool {
@@ -495,12 +493,17 @@ struct ClassicStudioZoomTargetOverlay: View {
                 .offset(x: rect.minX, y: rect.minY)
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+        .onChange(of: isPressed) { _, pressed in
+            if !pressed { finish() }
+        }
+        .onDisappear(perform: finish)
     }
 
     private func moveGesture(contentSize: CGSize) -> some Gesture {
         // Global coordinates: the target moves under the pointer, so local
         // translations would chase their own updates.
         DragGesture(coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
                 if dragStartPoint == nil {
                     dragStartPoint = cue.pinnedPoint
@@ -516,9 +519,12 @@ struct ClassicStudioZoomTargetOverlay: View {
                 )
                 model.updateZoomCue(updated)
             }
-            .onEnded { _ in
-                dragStartPoint = nil
-                model.endZoomCueEdit(actionName: "Aim Zoom")
-            }
+            .onEnded { _ in finish() }
+    }
+
+    private func finish() {
+        guard dragStartPoint != nil else { return }
+        dragStartPoint = nil
+        model.endZoomCueEdit(actionName: "Aim Zoom")
     }
 }

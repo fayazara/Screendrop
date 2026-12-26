@@ -7,5 +7,5 @@ import AppKit
 
 enum AnnotationTextMetrics {
     static let minimumFontSize: CGFloat = 9
-    static let defaultFontName: String = "SF Pro"
+    nonisolated static let defaultFontName: String = "SF Pro"
 }

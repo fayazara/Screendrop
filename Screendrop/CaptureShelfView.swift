@@ -9,7 +9,9 @@
 //
 //  Everything moves along one axis, through the docked edge: cards arrive
 //  and leave that way, tucking slides the column out that way, and the
-//  handle slides in from it.
+//  handle slides in from it. The view's own height is fixed and says nothing
+//  about the screen (see CaptureShelfMetrics.canvasHeight): anchor to the
+//  bottom, and use CaptureShelf.edgeHeight for the screen's height.
 //
 
 import SwiftUI
@@ -45,7 +47,7 @@ struct CaptureShelfView: View {
                     CaptureShelfHandle(
                         count: shelf.items.count,
                         isLeft: isLeft,
-                        trackHeight: proxy.size.height,
+                        trackHeight: shelf.edgeHeight,
                         position: $handlePosition
                     ) {
                         shelf.open()
@@ -56,15 +58,11 @@ struct CaptureShelfView: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: Alignment(horizontal: edge, vertical: .bottom))
-            .onAppear { shelf.capacity = CaptureShelfMetrics.capacity(forHeight: proxy.size.height) }
             .task {
                 // Wait a turn so the panel is on screen before the slide starts.
                 await Task.yield()
                 shelf.noteMotion()
                 withAnimation(CaptureShelf.slideIfAllowed) { hasEntered = true }
-            }
-            .onChange(of: proxy.size.height) { _, height in
-                shelf.capacity = CaptureShelfMetrics.capacity(forHeight: height)
             }
         }
         .onChange(of: positionRaw) { _, _ in
@@ -198,6 +196,8 @@ private struct CaptureShelfHandle: View {
     @State private var isHovered = false
     @State private var dragStartTop: CGFloat?
     @State private var dragTop: CGFloat?
+    /// Falls back by itself when the system cancels the drag.
+    @GestureState private var isPressed = false
 
     private static let height: CGFloat = 64
     /// Keeps the handle off the menu bar side and the Dock side.
@@ -213,8 +213,13 @@ private struct CaptureShelfHandle: View {
 
     var body: some View {
         tab
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(height: trackHeight, alignment: .top)
             .offset(y: dragTop ?? restingTop)
+            .onChange(of: isPressed) { _, pressed in
+                guard !pressed else { return }
+                dragTop = nil
+                dragStartTop = nil
+            }
     }
 
     private var tab: some View {
@@ -252,6 +257,7 @@ private struct CaptureShelfHandle: View {
 
     private var pressAndDrag: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
                 let start = dragStartTop ?? restingTop
                 dragStartTop = start

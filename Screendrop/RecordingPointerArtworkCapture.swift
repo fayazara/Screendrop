@@ -23,6 +23,23 @@ enum PointerArtworkCapture {
         Set([SystemPointer.arrow, SystemPointer.pointingHand].compactMap { $0 })
     }
 
+    /// What a cursor looks like, cheap enough to compare many times a second.
+    struct Fingerprint: Equatable, Sendable {
+        private let size: CGSize
+        private let hotSpot: CGPoint
+        private let pixels: Data
+
+        /// Nil when the picture can't be read without encoding it.
+        init?(_ cursor: NSCursor) {
+            let image = cursor.image
+            guard let bitmap = image.representations.lazy.compactMap({ $0 as? NSBitmapImageRep }).first,
+                  !bitmap.isPlanar, let bytes = bitmap.bitmapData, bitmap.bytesPerPlane > 0 else { return nil }
+            size = image.size
+            hotSpot = cursor.hotSpot
+            pixels = Data(bytes: bytes, count: bitmap.bytesPerPlane)
+        }
+    }
+
     static func capture(_ cursor: NSCursor, id: String) -> PointerArtwork? {
         let image = cursor.image
         guard let tiffData = image.tiffRepresentation,

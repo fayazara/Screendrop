@@ -18,6 +18,9 @@ actor AnnotationWallpaperPreviewCache {
     private let decoder = WallpaperDecoder()
     private var inFlightImages: [String: PendingImage] = [:]
 
+    /// Gives back decoded previews; those on screen keep their own.
+    nonisolated static func releaseMemory() { imageCache.evict() }
+
     nonisolated static func beginUse() -> BoundedCGImageCache.Lease { imageCache.beginUse() }
 
     func image(for url: URL, maxPixelSize: CGFloat) async -> CGImage? {

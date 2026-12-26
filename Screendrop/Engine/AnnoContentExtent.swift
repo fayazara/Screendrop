@@ -6,7 +6,7 @@ import Foundation
 /// The canvas, the background layout and the export all size themselves from this, so a pasted
 /// image dragged past the screenshot's edge enlarges the result instead of being cut off, and a
 /// background's aspect ratio applies to everything that is shown.
-enum AnnoContentExtent {
+nonisolated enum AnnoContentExtent {
     static func rect(imageSize: CGSize, shapes: [AnnoShape]) -> CGRect {
         var extent = CGRect(origin: .zero, size: imageSize)
         for shape in shapes {

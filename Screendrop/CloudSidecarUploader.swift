@@ -37,11 +37,10 @@ nonisolated private struct CloudTranscriptPayload: Encodable {
 
 nonisolated enum CloudSidecarUploader {
     /// Fire-and-forget sidecar upload for a video that just finished its
-    /// primary upload. `sessionDirectory` is nil for bare video files.
+    /// primary upload.
     static func uploadVideoSidecars(
         uploadID: String,
-        uploadedFileURL: URL,
-        sessionDirectory: URL?,
+        video: UploadSnapshot,
         createdAt: Date,
         customTitle: String? = nil,
         creds: CloudCredentials
@@ -52,20 +51,16 @@ nonisolated enum CloudSidecarUploader {
         let trimmedCustomTitle = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         fields.append(("title", trimmedCustomTitle?.isEmpty == false ? trimmedCustomTitle! : defaultTitle(for: createdAt)))
 
-        if let poster = await posterFrame(for: uploadedFileURL) {
+        if let poster = await posterFrame(for: video.fileURL) {
             files.append(("poster", "poster.jpg", "image/jpeg", poster))
         }
 
-        if let storyboard = await storyboard(for: uploadedFileURL) {
+        if let storyboard = await storyboard(for: video.fileURL) {
             files.append(("storyboard", "storyboard.jpg", "image/jpeg", storyboard.imageData))
             fields.append(("storyboard_meta", storyboard.metaJSON))
         }
 
-        if let sessionDirectory,
-           let transcript = transcriptPayload(
-               sessionDirectory: sessionDirectory,
-               uploadedFileURL: uploadedFileURL
-           ),
+        if let transcript = transcriptPayload(for: video),
            let encoded = try? JSONEncoder().encode(transcript) {
             fields.append(("transcript", String(decoding: encoded, as: UTF8.self)))
         }
@@ -78,7 +73,7 @@ nonisolated enum CloudSidecarUploader {
                 creds: creds
             )
         } catch {
-            print("Sidecar upload failed for \(uploadID): \(error)")
+            NSLog("[Screendrop] Sidecar upload failed for \(uploadID): \(error)")
         }
     }
 
@@ -236,26 +231,16 @@ nonisolated enum CloudSidecarUploader {
 
     // MARK: - Transcript
 
-    private static func transcriptPayload(
-        sessionDirectory: URL,
-        uploadedFileURL: URL
-    ) -> CloudTranscriptPayload? {
-        let session = RecordingSession(directoryURL: sessionDirectory)
-        // The upload was rendered from what the editor currently shows, so
-        // the transcript has to come from the same document - the draft when
-        // there is one, not the last saved state.
-        guard let document = session.effectiveEditDocument(),
-              let cues = document.subtitleCues, !cues.isEmpty else {
+    private static func transcriptPayload(for video: UploadSnapshot) -> CloudTranscriptPayload? {
+        guard let document = video.document, let cues = document.subtitleCues, !cues.isEmpty else {
             return nil
         }
         let words = document.subtitleWords
 
         // The raw screen movie shares the transcript's source timeline;
-        // only the exported cut needs its times remapped through the
-        // clip timeline (which also accounts for per-clip speed).
-        let uploadedFinalCut =
-            uploadedFileURL.standardizedFileURL == session.finalURL.standardizedFileURL
-        guard uploadedFinalCut else {
+        // only the edited cut needs its times remapped through the clip
+        // timeline (which also accounts for per-clip speed).
+        guard video.isEditedCut else {
             return CloudTranscriptPayload(
                 cues: cues.map { .init(start: $0.start, end: $0.end, text: $0.text) },
                 words: words?.map { .init(text: $0.text, start: $0.start, end: $0.end) }

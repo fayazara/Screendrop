@@ -40,13 +40,14 @@ final class HotkeyManager {
         unregisterHotkeys()
         registrationErrors.removeAll()
 
-        var registeredShortcuts: Set<HotkeyShortcut> = []
+        var owners: [HotkeyShortcut: CaptureHotkeyAction] = [:]
         for action in CaptureHotkeyAction.allCases {
             let shortcut = CaptureHotkeyPreferences.shortcut(for: action)
-            guard registeredShortcuts.insert(shortcut).inserted else {
-                print("Skipping duplicate hotkey for \(action.title): \(shortcut.displayString)")
+            if let owner = owners[shortcut] {
+                registrationErrors[action] = "\(shortcut.displayString) is already used for \(owner.title). Choose a different shortcut."
                 continue
             }
+            owners[shortcut] = action
 
             do {
                 hotKeyRefs[action] = try registerHotKey(action: action, shortcut: shortcut)
@@ -77,7 +78,7 @@ final class HotkeyManager {
         if status == noErr {
             eventHandlerRef = handlerRef
         } else {
-            print("Failed to install hotkey handler, status=\(status)")
+            NSLog("[Screendrop] Failed to install the hotkey handler, status=\(status)")
         }
     }
     

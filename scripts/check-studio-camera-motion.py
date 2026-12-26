@@ -17,7 +17,7 @@ def main():
         # The app's storage and preferences have unrelated AppKit dependencies.
         # Keep only their input fields; compile the real layout, edit map,
         # pointer event declarations, and both motion planners below.
-        storage = (SOURCE / "RecordingSession.swift").read_text()
+        storage = (SOURCE / "PointerCaptureFile.swift").read_text()
         events = storage[storage.index("nonisolated struct PointerTravelSample:"):
                          storage.index("/// A captured pointer image")]
         stubs = work / "Inputs.swift"

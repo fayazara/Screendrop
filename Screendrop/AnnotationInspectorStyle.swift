@@ -44,8 +44,6 @@ enum InspectorMetrics {
 
     /// Fixed width for left-aligned row labels so values line up.
     static let labelColumnWidth: CGFloat = 58
-    /// Radius for inset list surfaces (subtitle list, transcript).
-    static let listRadius: CGFloat = 8
 
     /// Inspector column widths shared by every editor.
     static let columnMinWidth: CGFloat = 260
@@ -532,16 +530,6 @@ extension InspectorSection {
             accessory: accessory,
             content: content
         )
-    }
-}
-
-/// The break between groups of related sections: more air than separates
-/// sections within a group, and no rule.
-struct InspectorGroupBreak: View {
-    var body: some View {
-        Color.clear
-            .frame(height: 16)
-            .accessibilityHidden(true)
     }
 }
 

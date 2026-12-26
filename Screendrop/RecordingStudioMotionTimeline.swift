@@ -11,7 +11,7 @@ import CoreGraphics
 import Foundation
 
 nonisolated struct RecordingStudioMotionTimeline: Sendable {
-    private struct Sample: Sendable {
+    private struct Sample: Equatable, Sendable {
         let frame: RecordingCameraLayoutFrame
         let drawRect: CGRect
         let isLayoutSettled: Bool
@@ -19,10 +19,14 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
     }
 
     private let base: RecordingStudioLayout?
+    /// Every state the motion passes through. Most of a recording holds
+    /// still, so frames share one sample while nothing moves.
     private let samples: [Sample]
+    /// Per step, which sample it shows.
+    private let sampleIndices: [Int32]
     private let duration: TimeInterval
 
-    static let none = RecordingStudioMotionTimeline(base: nil, samples: [], duration: 0)
+    static let none = RecordingStudioMotionTimeline(base: nil, samples: [], sampleIndices: [], duration: 0)
 
     static func build(
         canvasSize: CGSize,
@@ -52,6 +56,7 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
         let resolver = RecordingCameraLayoutResolver(
             base: base, style: style, showsCamera: showsCamera, cameraAspect: cameraAspect
         )
+        let destinations = DestinationCache(resolver: resolver, timeline: layoutTimeline)
         // Retain original subject points. Bounds apply to the destination
         // rectangle after camera clearance, never to the subject beforehand.
         let targets = ViewportTimeline.build(
@@ -61,14 +66,7 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
             sourceBounds: crop,
             smoothsMotion: false
         ) { time, magnification in
-            let layout = base.applying(resolver.frame(
-                for: layoutTimeline.layout(at: time),
-                zoomProgress: magnification > 1 ? 1 : 0
-            ))
-            return CGSize(
-                width: layout.cardRect.width / layout.contentFillSize.width,
-                height: layout.cardRect.height / layout.contentFillSize.height
-            )
+            destinations.destination(at: time, isZoomed: magnification > 1).visibleFraction
         }
         let initialFrame = resolver.frame(for: layoutTimeline.initial)
         var layoutSpring = StudioLayoutSpring(initialFrame)
@@ -79,7 +77,10 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
         let dt = 1 / ViewportTimeline.stepRate
         let count = max(2, Int((duration * ViewportTimeline.stepRate).rounded(.up)) + 1)
         var samples: [Sample] = []
-        samples.reserveCapacity(count)
+        var sampleIndices: [Int32] = []
+        sampleIndices.reserveCapacity(count)
+        // The last goal, kept while what it was worked out from holds.
+        var goal: (target: ViewportTarget, isZoomed: Bool, layout: RecordingCameraLayout, drawnCrop: CGRect)?
 
         for index in 0..<count {
             let time = min(Double(index) * dt, duration)
@@ -87,46 +88,17 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
                 magnification: 1, point: CGPoint(x: crop.midX, y: crop.midY), boundsBias: 0
             )
             let zoomed = target.magnification > 1.0001
-            let cameraLayout = layoutTimeline.layout(at: time)
-            let destination = resolver.frame(for: cameraLayout, zoomProgress: zoomed ? 1 : 0)
-            let layout = base.applying(destination)
-            var draw = layout.frameRect(for: ViewportFrame(
-                magnification: target.magnification, anchor: target.point
-            ))
-            if zoomed {
-                // Place the subject in the clearest part of the screen,
-                // rather than under the camera that has become an overlay.
-                let focus = focusCenter(in: destination)
-                let original = CGPoint(
-                    x: layout.cardRect.minX + (target.point.x - crop.minX) / crop.width * layout.cardRect.width,
-                    y: layout.cardRect.minY + (target.point.y - crop.minY) / crop.height * layout.cardRect.height
+            let place = destinations.destination(at: time, isZoomed: zoomed)
+            let destination = place.frame
+            let drawnCrop: CGRect
+            if let goal, goal.target == target, goal.isZoomed == zoomed, goal.layout == place.cameraLayout {
+                drawnCrop = goal.drawnCrop
+            } else {
+                drawnCrop = drawnCropGoal(
+                    target: target, isZoomed: zoomed, place: place, crop: crop, showsCamera: showsCamera
                 )
-                var focused = draw
-                focused.origin.x += focus.x - layout.cardRect.midX
-                focused.origin.y += focus.y - layout.cardRect.midY
-                let bounded = contained(focused, in: layout.cardRect, crop: crop)
-                let bias = CGFloat(target.boundsBias)
-                draw.origin.x += focus.x + (original.x - focus.x) * bias - layout.cardRect.midX
-                draw.origin.y += focus.y + (original.y - focus.y) * bias - layout.cardRect.midY
-                // The Edge preference can move an interior subject, but
-                // must not undo the reference geometry's source-edge clamp.
-                let boundedCrop = cropRect(bounded, crop: crop)
-                if abs(boundedCrop.minX - layout.cardRect.minX) < 0.0001
-                    || abs(boundedCrop.maxX - layout.cardRect.maxX) < 0.0001 {
-                    draw.origin.x = bounded.minX
-                }
-                if abs(boundedCrop.minY - layout.cardRect.minY) < 0.0001
-                    || abs(boundedCrop.maxY - layout.cardRect.maxY) < 0.0001 {
-                    draw.origin.y = bounded.minY
-                }
-            } else if showsCamera, cameraLayout.kind == .split, cameraLayout.screenFit == .fill {
-                draw = restingSplitRect(draw, layout: layout, cameraLayout: cameraLayout, anchor: target.point)
+                goal = (target, zoomed, place.cameraLayout, drawnCrop)
             }
-            draw = contained(draw, in: destination.screenRect, crop: crop)
-            // Spring the selected region's edges. With a manual crop, its
-            // origin is fullOrigin + cropOrigin * fullSize; independent
-            // clamped springs on those terms do not preserve that relation.
-            let drawnCrop = cropRect(draw, crop: crop)
             if targets.snaps(at: time) {
                 layoutSpring = StudioLayoutSpring(destination)
                 drawSpring = StudioRectSpring(drawnCrop)
@@ -135,14 +107,109 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
                 drawSpring.step(toward: drawnCrop, dt: dt)
             }
             let frame = layoutSpring.frame
-            samples.append(Sample(
+            let sample = Sample(
                 frame: frame,
                 drawRect: contained(sourceRect(drawSpring.rect, crop: crop), in: frame.screenRect, crop: crop),
                 isLayoutSettled: layoutSpring.isSettled(on: destination),
                 isZoomed: zoomed
-            ))
+            )
+            if samples.last != sample { samples.append(sample) }
+            sampleIndices.append(Int32(samples.count - 1))
         }
-        return RecordingStudioMotionTimeline(base: base, samples: samples, duration: duration)
+        return RecordingStudioMotionTimeline(
+            base: base, samples: samples, sampleIndices: sampleIndices, duration: duration
+        )
+    }
+
+    /// Where the visible part of the recording should sit for a target,
+    /// before any easing.
+    private static func drawnCropGoal(
+        target: ViewportTarget,
+        isZoomed: Bool,
+        place: Destination,
+        crop: CGRect,
+        showsCamera: Bool
+    ) -> CGRect {
+        let cameraLayout = place.cameraLayout
+        let destination = place.frame
+        let layout = place.layout
+        var draw = layout.frameRect(for: ViewportFrame(
+            magnification: target.magnification, anchor: target.point
+        ))
+        if isZoomed {
+            // Place the subject in the clearest part of the screen,
+            // rather than under the camera that has become an overlay.
+            let focus = focusCenter(in: destination)
+            let original = CGPoint(
+                x: layout.cardRect.minX + (target.point.x - crop.minX) / crop.width * layout.cardRect.width,
+                y: layout.cardRect.minY + (target.point.y - crop.minY) / crop.height * layout.cardRect.height
+            )
+            var focused = draw
+            focused.origin.x += focus.x - layout.cardRect.midX
+            focused.origin.y += focus.y - layout.cardRect.midY
+            let bounded = contained(focused, in: layout.cardRect, crop: crop)
+            let bias = CGFloat(target.boundsBias)
+            draw.origin.x += focus.x + (original.x - focus.x) * bias - layout.cardRect.midX
+            draw.origin.y += focus.y + (original.y - focus.y) * bias - layout.cardRect.midY
+            // The Edge preference can move an interior subject, but
+            // must not undo the reference geometry's source-edge clamp.
+            let boundedCrop = cropRect(bounded, crop: crop)
+            if abs(boundedCrop.minX - layout.cardRect.minX) < 0.0001
+                || abs(boundedCrop.maxX - layout.cardRect.maxX) < 0.0001 {
+                draw.origin.x = bounded.minX
+            }
+            if abs(boundedCrop.minY - layout.cardRect.minY) < 0.0001
+                || abs(boundedCrop.maxY - layout.cardRect.maxY) < 0.0001 {
+                draw.origin.y = bounded.minY
+            }
+        } else if showsCamera, cameraLayout.kind == .split, cameraLayout.screenFit == .fill {
+            draw = restingSplitRect(draw, layout: layout, cameraLayout: cameraLayout, anchor: target.point)
+        }
+        draw = contained(draw, in: destination.screenRect, crop: crop)
+        // Spring the selected region's edges. With a manual crop, its
+        // origin is fullOrigin + cropOrigin * fullSize; independent
+        // clamped springs on those terms do not preserve that relation.
+        return cropRect(draw, crop: crop)
+    }
+
+    /// Where a layout puts everything once it has settled.
+    private struct Destination {
+        let cameraLayout: RecordingCameraLayout
+        let frame: RecordingCameraLayoutFrame
+        let layout: RecordingStudioLayout
+        let visibleFraction: CGSize
+    }
+
+    /// A take holds the same layout for thousands of steps, so the last
+    /// destination, zoomed and not, is kept.
+    private final class DestinationCache {
+        private let resolver: RecordingCameraLayoutResolver
+        private let timeline: RecordingCameraLayoutTimeline
+        private var zoomed: Destination?
+        private var resting: Destination?
+
+        init(resolver: RecordingCameraLayoutResolver, timeline: RecordingCameraLayoutTimeline) {
+            self.resolver = resolver
+            self.timeline = timeline
+        }
+
+        func destination(at time: TimeInterval, isZoomed: Bool) -> Destination {
+            let cameraLayout = timeline.layout(at: time)
+            if let last = isZoomed ? zoomed : resting, last.cameraLayout == cameraLayout { return last }
+            let frame = resolver.frame(for: cameraLayout, zoomProgress: isZoomed ? 1 : 0)
+            let layout = resolver.base.applying(frame)
+            let result = Destination(
+                cameraLayout: cameraLayout,
+                frame: frame,
+                layout: layout,
+                visibleFraction: CGSize(
+                    width: layout.cardRect.width / layout.contentFillSize.width,
+                    height: layout.cardRect.height / layout.contentFillSize.height
+                )
+            )
+            if isZoomed { zoomed = result } else { resting = result }
+            return result
+        }
     }
 
     func layoutFrame(at time: TimeInterval, canvasSize: CGSize) -> RecordingCameraLayoutFrame? {
@@ -177,12 +244,15 @@ nonisolated struct RecordingStudioMotionTimeline: Sendable {
     func isZoomed(at time: TimeInterval) -> Bool { sample(at: time)?.isZoomed ?? false }
 
     private func sample(at time: TimeInterval) -> Sample? {
-        guard !samples.isEmpty else { return nil }
+        guard !sampleIndices.isEmpty else { return nil }
         let position = min(max(time, 0), duration) * ViewportTimeline.stepRate
-        let index = min(Int(position), samples.count - 1)
-        guard index < samples.count - 1 else { return samples[index] }
+        let index = min(Int(position), sampleIndices.count - 1)
+        let current = sampleIndices[index]
+        guard index < sampleIndices.count - 1, sampleIndices[index + 1] != current else {
+            return samples[Int(current)]
+        }
         let t = CGFloat(position - Double(index))
-        let a = samples[index], b = samples[index + 1]
+        let a = samples[Int(current)], b = samples[Int(sampleIndices[index + 1])]
         return Sample(
             frame: RecordingCameraLayoutFrame(
                 screenRect: a.frame.screenRect.motionLerp(b.frame.screenRect, t),
@@ -361,7 +431,7 @@ nonisolated private struct StudioLayoutSpring {
     }
 }
 
-private extension DampedSpring {
+private nonisolated extension DampedSpring {
     mutating func motionStep(toward target: Double, dt: Double) {
         step(toward: target, using: ViewportTimeline.motionProfile, dt: dt)
         if isSettled(on: target) { snap(to: target) }
@@ -372,7 +442,7 @@ private extension DampedSpring {
     }
 }
 
-private extension CGRect {
+private nonisolated extension CGRect {
     nonisolated func motionLerp(_ other: CGRect, _ t: CGFloat) -> CGRect {
         CGRect(x: minX + (other.minX - minX) * t, y: minY + (other.minY - minY) * t,
                width: width + (other.width - width) * t, height: height + (other.height - height) * t)

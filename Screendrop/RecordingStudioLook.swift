@@ -2,7 +2,7 @@
 //  RecordingStudioLook.swift
 //  Screendrop
 //
-//  Studio's Style field, and the saved looks it opens, drawn from the
+//  Studio's Preset field, and the saved looks it opens, drawn from the
 //  recording’s own frame.
 //
 
@@ -65,7 +65,7 @@ struct RecordingStudioStyleStrip: View {
 
                 Spacer(minLength: 4)
 
-                Text("Style")
+                Text("Preset")
                     .font(.inspectorLabel)
                     .foregroundStyle(.tertiary)
 
@@ -86,8 +86,8 @@ struct RecordingStudioStyleStrip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .help("Saved styles")
-        .accessibilityLabel("Style")
+        .help("Saved presets")
+        .accessibilityLabel("Preset")
         .accessibilityValue(appliedPreset?.name ?? "Custom")
         .popover(isPresented: $isPickerPresented, arrowEdge: .leading) {
             picker
@@ -96,7 +96,7 @@ struct RecordingStudioStyleStrip: View {
             poster = await Self.poster(for: model.screenURL)
         }
         .alert(
-            "Delete Style?",
+            "Delete Preset?",
             isPresented: Binding(
                 get: { presetPendingDeletion != nil },
                 set: { if !$0 { presetPendingDeletion = nil } }
@@ -114,7 +114,7 @@ struct RecordingStudioStyleStrip: View {
                 presetPendingDeletion = nil
             }
         } message: { preset in
-            Text("“\(preset.name)” will be removed from your styles. This recording won’t change.")
+            Text("“\(preset.name)” will be removed from your presets. This recording won’t change.")
         }
     }
 
@@ -127,7 +127,7 @@ struct RecordingStudioStyleStrip: View {
 
     private var picker: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Styles")
+            Text("Presets")
                 .font(.system(size: 13, weight: .semibold))
                 .padding(.horizontal, 14)
                 .frame(height: 44)
@@ -217,8 +217,8 @@ struct RecordingStudioStyleStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Save this look as a style")
-            .accessibilityLabel("Save Style")
+            .help("Save this look as a preset")
+            .accessibilityLabel("Save Preset")
             .popover(isPresented: $isNameEditorPresented, arrowEdge: .bottom) {
                 nameEditor
             }
@@ -244,7 +244,7 @@ struct RecordingStudioStyleStrip: View {
 
     private var nameEditor: some View {
         InspectorPopover(
-            title: "New Style",
+            title: "New Preset",
             message: "Saves the background, frame, border, cursor size and camera, to put on any recording in one click.",
             confirmTitle: "Save",
             isConfirmDisabled: !canSaveName,
@@ -253,7 +253,7 @@ struct RecordingStudioStyleStrip: View {
             onConfirm: savePreset
         ) {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Style name", text: $draftName)
+                TextField("Preset name", text: $draftName)
                     .inspectorTextField()
                     .focused($isNameFieldFocused)
                     .onSubmit(savePreset)
@@ -275,7 +275,7 @@ struct RecordingStudioStyleStrip: View {
                     .foregroundStyle(Palette.record)
                 } else if duplicateNamePreset != nil {
                     Label(
-                        "A style with this name already exists.",
+                        "A preset with this name already exists.",
                         systemImage: "exclamationmark.circle.fill"
                     )
                     .font(.inspectorLabel)

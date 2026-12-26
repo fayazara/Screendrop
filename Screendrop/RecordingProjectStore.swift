@@ -92,34 +92,6 @@ final class RecordingProjectStore {
         NSWorkspace.shared.activateFileViewerSelecting([project.session.directoryURL])
     }
 
-    // MARK: - Posters
-
-    /// A cached first frame, written into the package so the browser doesn't
-    /// decode video every time it opens.
-    static func poster(for session: RecordingSession) async -> NSImage? {
-        if let cached = NSImage(contentsOf: session.posterURL) {
-            return cached
-        }
-        // Prefer the flattened deliverable when there is one: it shows the
-        // background and camera, which is what the project actually looks like.
-        let source = session.existingFinalURL ?? session.screenURL
-        guard let image = await VideoPreviewImageLoader.thumbnail(at: source, maxPixelSize: 640) else {
-            return nil
-        }
-        writePoster(image, to: session.posterURL)
-        return image
-    }
-
-    private static func writePoster(_ image: NSImage, to url: URL) {
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.72])
-        else {
-            return
-        }
-        try? jpeg.write(to: url, options: .atomic)
-    }
-
     // MARK: - Summaries
 
     nonisolated private static func summarize(_ session: RecordingSession) -> RecordingProjectSummary {
@@ -200,10 +172,6 @@ final class StudioProjectRegistry {
         return models.values.lazy.compactMap(\.model).first {
             $0.isLoaded && !$0.isAgentSession && $0.sessionURL.standardizedFileURL.path == path
         }
-    }
-
-    var unsavedProjectCount: Int {
-        models.values.compactMap(\.model).filter(\.hasUnsavedChanges).count
     }
 
     /// Called before the app goes away. The autosave is debounced, so without

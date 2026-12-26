@@ -37,6 +37,8 @@ struct OverlayCardEditor: View {
 
     @State private var drag: CardDrag?
     @State private var cardFrame: CGRect = .zero
+    /// Falls back by itself when the system cancels the drag.
+    @GestureState private var isPressed = false
     @State private var trayFrame: CGRect = .zero
     @State private var trayChipFrames: [OverlayCardAction: CGRect] = [:]
 
@@ -76,6 +78,10 @@ struct OverlayCardEditor: View {
         .coordinateSpace(.named(Self.space))
         .overlay(alignment: .topLeading) { liftedChip }
         .motion(.morphQuick, value: kind)
+        .onChange(of: isPressed) { _, pressed in
+            // A cancelled drag puts the button back where it was.
+            if !pressed, let drag, !drag.isSettling { flyHome(drag) }
+        }
     }
 
     private var caption: String {
@@ -302,6 +308,7 @@ struct OverlayCardEditor: View {
 
     private func dragGesture(for action: OverlayCardAction) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.space))
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
                 guard drag?.isSettling != true else { return }
                 if drag == nil {

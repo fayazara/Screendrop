@@ -6,6 +6,22 @@
 import AppKit
 import SwiftUI
 
+/// Keys that act on the shapes themselves.
+enum AnnotationEditCommand: Equatable {
+    case nudge(CGSize)
+    case escape, editText
+    case duplicate, copy, cut, paste
+    case order(AnnoEditor.OrderChange)
+
+    /// Keys that a button or a slider with the focus has its own use for.
+    var isPlain: Bool {
+        switch self {
+        case .nudge, .escape, .editText: true
+        default: false
+        }
+    }
+}
+
 struct AnnotationKeyCommandHandler: NSViewRepresentable {
     let isEnabled: () -> Bool
     let onDelete: () -> Void
@@ -13,8 +29,7 @@ struct AnnotationKeyCommandHandler: NSViewRepresentable {
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onSelectAll: () -> Void
-    /// Pastes a clipboard image; returns false when there was none to paste.
-    let onPaste: () -> Bool
+    let onEdit: (AnnotationEditCommand) -> Bool
     let onSelectTool: (AnnotationTool) -> Void
     let onZoomIn: () -> Void
     let onZoomOut: () -> Void
@@ -43,7 +58,7 @@ struct AnnotationKeyCommandHandler: NSViewRepresentable {
         view.onUndo = onUndo
         view.onRedo = onRedo
         view.onSelectAll = onSelectAll
-        view.onPaste = onPaste
+        view.onEdit = onEdit
         view.onSelectTool = onSelectTool
         view.onZoomIn = onZoomIn
         view.onZoomOut = onZoomOut
@@ -64,7 +79,7 @@ final class AnnotationKeyCommandHandlerView: NSView {
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     var onSelectAll: (() -> Void)?
-    var onPaste: (() -> Bool)?
+    var onEdit: ((AnnotationEditCommand) -> Bool)?
     var onSelectTool: ((AnnotationTool) -> Void)?
     var onZoomIn: (() -> Void)?
     var onZoomOut: (() -> Void)?
@@ -130,6 +145,12 @@ final class AnnotationKeyCommandHandlerView: NSView {
                 return nil
             }
 
+            if let command = Self.editCommand(for: event),
+               !command.isPlain || Self.isCanvasFocused(in: self.window),
+               self.onEdit?(command) == true {
+                return nil
+            }
+
             if Self.isCropToggle(event) {
                 self.onToggleCrop?()
                 return nil
@@ -152,10 +173,6 @@ final class AnnotationKeyCommandHandlerView: NSView {
 
             if Self.isSelectAll(event) {
                 self.onSelectAll?()
-                return nil
-            }
-
-            if Self.isPaste(event), self.onPaste?() == true {
                 return nil
             }
 
@@ -214,6 +231,38 @@ final class AnnotationKeyCommandHandlerView: NSView {
         }
     }
 
+    private static func editCommand(for event: NSEvent) -> AnnotationEditCommand? {
+        if let delta = arrowNudge(event) { return .nudge(delta) }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if flags.isEmpty {
+            if isEscape(event) { return .escape }
+            if isReturn(event) { return .editText }
+        }
+        // By place on the keyboard: ⌥ turns the brackets into other characters.
+        switch (flags, event.keyCode) {
+        case (.command, 30): return .order(.forward)
+        case (.command, 33): return .order(.backward)
+        case ([.command, .option], 30): return .order(.front)
+        case ([.command, .option], 33): return .order(.back)
+        default: break
+        }
+        guard flags == .command else { return nil }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "d": return .duplicate
+        case "c": return .copy
+        case "x": return .cut
+        case "v": return .paste
+        default: return nil
+        }
+    }
+
+    /// The canvas has the keys unless a control in the inspector was given them.
+    private static func isCanvasFocused(in window: NSWindow?) -> Bool {
+        guard let responder = window?.firstResponder else { return true }
+        return responder === window || responder is AnnoCanvasInputView
+            || String(describing: type(of: responder)).contains("HostingView")
+    }
+
     private static func isCropToggle(_ event: NSEvent) -> Bool {
         event.modifierFlags.intersection([.command, .option, .control]).isEmpty
             && event.charactersIgnoringModifiers?.lowercased() == "c"
@@ -249,12 +298,6 @@ final class AnnotationKeyCommandHandlerView: NSView {
         event.modifierFlags.contains(.command)
             && !event.modifierFlags.contains(.shift)
             && event.charactersIgnoringModifiers?.lowercased() == "a"
-    }
-
-    private static func isPaste(_ event: NSEvent) -> Bool {
-        event.modifierFlags.contains(.command)
-            && event.modifierFlags.intersection([.shift, .option, .control]).isEmpty
-            && event.charactersIgnoringModifiers?.lowercased() == "v"
     }
 
     private static func isZoomIn(_ event: NSEvent) -> Bool {
@@ -296,7 +339,8 @@ final class AnnotationKeyCommandHandlerView: NSView {
         case "p": return .pixelate
         case "b": return .blur
         case "1": return .numberedCircle
-        case "h": return .select
+        case "d": return .freehand
+        case "h", "v": return .select
         default: return nil
         }
     }

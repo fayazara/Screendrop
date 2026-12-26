@@ -19,9 +19,9 @@ enum AnnotationPastedImage {
         var pixelSize: CGSize
     }
 
-    static func read(from pasteboard: NSPasteboard) -> Payload? {
+    static func read(from pasteboard: NSPasteboard) throws -> Payload? {
         for data in candidates(in: pasteboard) {
-            if let payload = normalized(data) { return payload }
+            if let payload = try normalized(data) { return payload }
         }
         return nil
     }
@@ -44,13 +44,18 @@ enum AnnotationPastedImage {
         return types.compactMap { pasteboard.data(forType: $0) }
     }
 
-    private static func normalized(_ data: Data) -> Payload? {
+    private static func normalized(_ data: Data) throws -> Payload? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else { return nil }
+        guard AnnoImageCache.allowsSource(width: width, height: height) else {
+            throw CocoaError(.fileReadTooLarge, userInfo: [
+                NSLocalizedDescriptionKey: "Paste an image up to 32 megapixels and 16,384 pixels per side."
+            ])
+        }
 
         let orientation = properties[kCGImagePropertyOrientation] as? UInt32 ?? 1
         let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }

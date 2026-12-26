@@ -235,6 +235,9 @@ final class AnnotationWallpaperStore {
         lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
     }
 
+    /// `@concurrent`, so unpacking and moving the archive never holds up the
+    /// main actor this is called from.
+    @concurrent
     nonisolated private static func downloadAndInstall(
         remoteURL: URL,
         wallpapersDirectory: URL,
@@ -246,9 +249,6 @@ final class AnnotationWallpaperStore {
             throw AnnotationWallpaperStoreError.downloadFailed(httpResponse.statusCode)
         }
 
-        // This function is `nonisolated`, so the synchronous extraction and
-        // large-file moves below run on the global executor rather than the
-        // main actor - the UI never stalls while `ditto` unpacks the archive.
         try installDownloadedArchive(
             downloadedURL: downloadedURL,
             wallpapersDirectory: wallpapersDirectory,

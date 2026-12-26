@@ -42,15 +42,17 @@ enum RecordingExportPreferences {
                 UserDefaults.standard.set(true, forKey: hevcDefaultKey)
                 if decoded.codec == .h264 {
                     decoded.codec = .hevc
-                    lastSettings = decoded
+                    store(decoded)
                 }
             }
             return decoded
         }
-        set {
-            guard let data = try? JSONEncoder().encode(newValue) else { return }
-            UserDefaults.standard.set(data, forKey: settingsKey)
-        }
+        set { store(newValue) }
+    }
+
+    private static func store(_ settings: VideoCompressionSettings) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        UserDefaults.standard.set(data, forKey: settingsKey)
     }
 }
 

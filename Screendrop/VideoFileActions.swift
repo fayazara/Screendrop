@@ -57,7 +57,7 @@ enum VideoPreviewImageLoader {
     }
 }
 
-extension VideoExportContainer {
+nonisolated extension VideoExportContainer {
     var contentType: UTType {
         switch self {
         case .mov: .quickTimeMovie
@@ -100,7 +100,7 @@ enum VideoFileActions {
             withIntermediateDirectories: true
         )
 
-        let destinationURL = uniqueDestinationURL(
+        let destinationURL = FileReplacement.uniqueURL(
             for: suggestedFileName ?? exportFileName(for: url),
             in: destinationDirectory
         )
@@ -114,16 +114,16 @@ enum VideoFileActions {
     /// reject - the remux is what makes the rename honest. Matching containers
     /// take the copy path, which on APFS is a clone rather than a byte copy.
     static func save(from sourceURL: URL, to destinationURL: URL) async throws {
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            try FileManager.default.removeItem(at: destinationURL)
-        }
-
         guard let target = remuxTarget(from: sourceURL, to: destinationURL) else {
-            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+            try await Task.detached(priority: .userInitiated) {
+                try FileReplacement.copy(from: sourceURL, to: destinationURL)
+            }.value
             return
         }
 
-        try await VideoContainerRemuxer.remux(from: sourceURL, to: destinationURL, as: target)
+        try await FileReplacement.write(to: destinationURL) { staging in
+            try await VideoContainerRemuxer.remux(from: sourceURL, to: staging, as: target)
+        }
     }
 
     /// The container to rewrite into, or nil when a plain copy is correct.
@@ -146,32 +146,6 @@ enum VideoFileActions {
             .deletingPathExtension()
             .appendingPathExtension(container.fileExtension)
             .lastPathComponent
-    }
-
-    static func uniqueDestinationURL(for fileName: String, in directory: URL) -> URL {
-        let originalURL = directory.appendingPathComponent(fileName)
-
-        guard FileManager.default.fileExists(atPath: originalURL.path) else {
-            return originalURL
-        }
-
-        let baseName = originalURL.deletingPathExtension().lastPathComponent
-        let pathExtension = originalURL.pathExtension
-
-        for index in 1...10_000 {
-            let numberedName = "\(baseName) \(index)"
-            let candidateURL = directory
-                .appendingPathComponent(numberedName)
-                .appendingPathExtension(pathExtension)
-
-            if !FileManager.default.fileExists(atPath: candidateURL.path) {
-                return candidateURL
-            }
-        }
-
-        return directory
-            .appendingPathComponent("\(baseName) \(UUID().uuidString)")
-            .appendingPathExtension(pathExtension)
     }
 }
 
@@ -205,6 +179,8 @@ nonisolated enum VideoContainerRemuxer {
             throw RemuxError.unsupported(container)
         }
         session.shouldOptimizeForNetworkUse = container.supportsFastStart
+        // `destinationURL` is a staging file with a name of its own.
+        defer { FileReplacement.removeWriterLeftovers(of: destinationURL) }
         try await session.export(to: destinationURL, as: container.fileType)
     }
 }

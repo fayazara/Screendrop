@@ -207,10 +207,12 @@ private struct PinnedScreenshotView: View {
         panel.title = "Save Screenshot"
         panel.begin { response in
             guard response == .OK, let destURL = panel.url else { return }
-            do {
-                try ScreenshotFileActions.save(from: url, to: destURL)
-            } catch {
-                FailureAlert.present(message: "The screenshot could not be saved", error: error)
+            Task {
+                do {
+                    try await ScreenshotFileActions.save(from: url, to: destURL)
+                } catch {
+                    FailureAlert.present(message: "The screenshot could not be saved", error: error)
+                }
             }
         }
     }

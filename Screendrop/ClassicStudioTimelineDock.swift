@@ -36,7 +36,9 @@ struct ClassicStudioTimelineDock: View {
     /// kept across projects and launches; 0 shows every track.
     @AppStorage("StudioTimelineTracksHeight") private var storedTracksHeight: Double = 0
     /// The tracks' height when a resize drag began.
-    @State private var resizeBase: CGFloat?
+    /// The tracks' height as the drag began. Falls back by itself when the
+    /// system cancels the drag.
+    @GestureState private var resizeBase: CGFloat?
     /// How far the tracks are scrolled down, which the gutter follows.
     @State private var scrollY: CGFloat = 0
     @State private var verticalScrollPosition = ScrollPosition(edge: .top)
@@ -272,9 +274,11 @@ struct ClassicStudioTimelineDock: View {
             .pointerStyle(.frameResize(position: .top))
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($resizeBase) { _, base, _ in
+                        if base == nil { base = visibleTracksHeight }
+                    }
                     .onChanged { value in
                         let base = resizeBase ?? visibleTracksHeight
-                        if resizeBase == nil { resizeBase = base }
                         let full = fullTracksHeight
                         let height = min(full, max(ClassicStudioTimelineMetrics.minimumTracksHeight, base - value.translation.height))
                         // Dragged all the way open means "every track", so a
@@ -282,7 +286,6 @@ struct ClassicStudioTimelineDock: View {
                         storedTracksHeight = height >= full - 0.5 ? 0 : Double(height)
                         keepClipsInView(height: height)
                     }
-                    .onEnded { _ in resizeBase = nil }
             )
             .onTapGesture(count: 2) {
                 withAnimation(.foldIfAllowed) { storedTracksHeight = 0 }
@@ -1117,7 +1120,8 @@ struct ClassicStudioTimelineDock: View {
             last: presses.last
         )
         if pressCache.key == key { return pressCache.times }
-        let times = presses.compactMap { timeline.editorTime(forSourceTime: $0) }
+        let clips = RecordingClipLookup(timeline)
+        let times = presses.compactMap { clips.editorTime(forSourceTime: $0) }
         pressCache.key = key
         pressCache.times = times
         return times

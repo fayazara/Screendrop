@@ -114,11 +114,11 @@ struct AnnotationFrameHandles: View {
         guard var next = viewport.layout else { return 0 }
         var settings = model.backgroundSettings
         settings.padding = padding
-        let layout = AnnotationBackgroundLayout.make(contentSize: model.imageSize, settings: settings)
+        let layout = model.backgroundLayout(for: settings)
         next.canvasSize = layout.canvasSize
         var viewport = viewport
         viewport.configure(next)
-        return gripEdge(of: layout.scaled(to: viewport.frame).cardFrame)
+        return gripEdge(of: model.screenshotCard(in: layout.scaled(to: viewport.frame)))
     }
 
     // MARK: Corners

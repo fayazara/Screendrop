@@ -6,7 +6,7 @@ import Foundation
 /// The three system faces annotations can be set in. Screendrop used to expose every installed
 /// family; the SF faces are the only ones that look right over a macOS screenshot and the only ones
 /// guaranteed to be present, so the picker is limited to them.
-enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
+nonisolated enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
     case pro
     case compact
     case rounded
@@ -32,7 +32,7 @@ enum AnnoFontFamily: String, CaseIterable, Codable, Identifiable {
 ///    outlines once; the canvas draws that path through the camera transform and the exporter draws
 ///    it at 1:1. Preview and export are then identical by construction, and typing costs one cached
 ///    layout rather than a re-measure per frame.
-enum TextMeasure {
+nonisolated enum TextMeasure {
     /// Layout runs on the main actor for the canvas and on a detached task for exports, so both the
     /// caches and the TextKit objects they hold are serialized behind this.
     private static let lock = NSLock()
@@ -170,7 +170,7 @@ enum TextMeasure {
 
     private static var widthCache: [TextProps: CGFloat] = [:]
     private static var sizeCache: [TextProps: CGSize] = [:]
-    private static var pathCache: [TextProps: CGPath] = [:]
+    private static var glyphCache: [TextProps: Glyphs] = [:]
 
     /// The box the text occupies: as wide as the text when growing, otherwise the fixed width with
     /// the text wrapped into it.
@@ -203,28 +203,39 @@ enum TextMeasure {
 
     // MARK: - Glyph outlines
 
-    /// The text's glyph outlines, origin at the top left of its box, y down.
+    /// Laid-out text, origin at the top left of its box, y down.
+    struct Glyphs {
+        var outlines = CGMutablePath()
+        /// Emoji, which are pictures and have no outline.
+        var pictures: [(font: CTFont, glyph: CGGlyph, origin: CGPoint)] = []
+    }
+
+    /// The text's glyph outlines.
+    static func glyphPath(_ props: TextProps) -> CGPath { glyphs(props).outlines }
+
+    /// The text as it is drawn.
     ///
     /// Outlines rather than drawn text because they are the same on both render paths, cache
     /// cleanly, and survive the canvas's rotation transform without re-laying anything out.
-    static func glyphPath(_ props: TextProps) -> CGPath {
+    static func glyphs(_ props: TextProps) -> Glyphs {
         lock.lock()
         defer { lock.unlock() }
-        if let cached = pathCache[props] { return cached }
+        if let cached = glyphCache[props] { return cached }
 
-        let path = buildGlyphPath(props)
-        if pathCache.count > 256 { pathCache.removeAll(keepingCapacity: true) }
-        pathCache[props] = path
-        return path
+        let glyphs = buildGlyphs(props)
+        if glyphCache.count > 256 { glyphCache.removeAll(keepingCapacity: true) }
+        glyphCache[props] = glyphs
+        return glyphs
     }
 
-    private static func buildGlyphPath(_ props: TextProps) -> CGPath {
-        guard !props.text.isEmpty else { return CGMutablePath() }
+    private static func buildGlyphs(_ props: TextProps) -> Glyphs {
+        guard !props.text.isEmpty else { return Glyphs() }
 
         let (storage, layoutManager, container) = layout(props, containerWidth: lockedContainerWidth(props))
+        var pictures: [(font: CTFont, glyph: CGGlyph, origin: CGPoint)] = []
         let result = CGMutablePath()
         let glyphRange = layoutManager.glyphRange(for: container)
-        guard glyphRange.length > 0 else { return result }
+        guard glyphRange.length > 0 else { return Glyphs() }
         defer { withExtendedLifetime(storage) {} }
 
         layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, _, lineRange, _ in
@@ -250,6 +261,13 @@ enum TextMeasure {
                 lineFont = font
                 baseline = fragment.origin.y + location.y
 
+                if CTFontGetSymbolicTraits(font as CTFont).contains(.traitColorGlyphs) {
+                    pictures.append((font as CTFont, glyph, CGPoint(
+                        x: fragment.origin.x + location.x, y: fragment.origin.y + location.y
+                    )))
+                    continue
+                }
+
                 guard let outline = CTFontCreatePathForGlyph(font as CTFont, glyph, nil) else { continue }
 
                 // Outlines are y-up from the baseline; the box's space is y-down from the top.
@@ -273,6 +291,6 @@ enum TextMeasure {
                 ))
             }
         }
-        return result
+        return Glyphs(outlines: result, pictures: pictures)
     }
 }

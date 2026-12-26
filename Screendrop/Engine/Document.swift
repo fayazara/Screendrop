@@ -3,9 +3,16 @@ import Foundation
 /// The shape store: shapes in z-order (back to front), arrow bindings, and the derived geometry
 /// every other system reads. This plays the role of old-apps's `Editor` for the parts the ported
 /// engines need - `getShape`, `getShapeGeometry`, `getShapePageTransform`, `getShapePageBounds`.
-final class AnnoDocument {
+nonisolated final class AnnoDocument {
     private(set) var shapes: [AnnoShape] = []
     private(set) var bindings: [ArrowBinding] = []
+
+    /// Changes with every edit, so a view can tell whether it has anything to redraw.
+    private(set) var version = 0
+
+    /// The version in which each shape last came to look different, an arrow's
+    /// when what it is attached to moved included.
+    private var changedIn: [AnnoShapeID: Int] = [:]
 
     private var indexById: [AnnoShapeID: Int] = [:]
     private var geometryCache: [AnnoShapeID: Geometry2d] = [:]
@@ -103,6 +110,7 @@ final class AnnoDocument {
     /// arrows attached to it - but nothing else. Clearing every cache on every edit meant dragging
     /// one shape recomputed the geometry of all the others.
     private func invalidate(_ ids: Set<AnnoShapeID>) {
+        version &+= 1
         var stale = ids
         for binding in bindings where ids.contains(binding.toId) {
             stale.insert(binding.arrowId)
@@ -111,15 +119,11 @@ final class AnnoDocument {
             geometryCache.removeValue(forKey: id)
             arrowInfoCache.removeValue(forKey: id)
             renderCache.removeValue(forKey: id)
+            changedIn[id] = indexById[id] == nil ? nil : version
         }
     }
 
-    /// For edits that can touch anything: undo, restoring a snapshot, loading a scratchpad.
-    private func invalidateAll() {
-        geometryCache.removeAll(keepingCapacity: true)
-        arrowInfoCache.removeAll(keepingCapacity: true)
-        renderCache.removeAll(keepingCapacity: true)
-    }
+    func hasChanged(_ id: AnnoShapeID, since version: Int) -> Bool { changedIn[id, default: 0] > version }
 
     private func reindex() {
         indexById.removeAll(keepingCapacity: true)
@@ -154,6 +158,33 @@ final class AnnoDocument {
         invalidate(stale)
     }
 
+    /// Moves shapes up or down among those painted in the same pass. Redactions, highlights and the
+    /// rest each keep to their own, so stepping past a shape of another kind would do nothing.
+    func reorder(_ ids: Set<AnnoShapeID>, _ change: AnnoEditor.OrderChange) {
+        var next = shapes
+        for pass in 0..<3 {
+            let slots = shapes.indices.filter { Self.pass(shapes[$0]) == pass }
+            var order = slots.map { shapes[$0] }
+            switch change {
+            case .front: order = order.filter { !ids.contains($0.id) } + order.filter { ids.contains($0.id) }
+            case .back: order = order.filter { ids.contains($0.id) } + order.filter { !ids.contains($0.id) }
+            case .forward:
+                for i in order.indices.dropLast().reversed()
+                where ids.contains(order[i].id) && !ids.contains(order[i + 1].id) { order.swapAt(i, i + 1) }
+            case .backward:
+                for i in order.indices.dropFirst()
+                where ids.contains(order[i].id) && !ids.contains(order[i - 1].id) { order.swapAt(i, i - 1) }
+            }
+            for (slot, shape) in zip(slots, order) { next[slot] = shape }
+        }
+        guard next != shapes else { return }
+        shapes = next
+        reindex()
+        invalidate(ids)
+    }
+
+    private static func pass(_ shape: AnnoShape) -> Int { shape.isRedaction ? 0 : shape.isHighlight ? 1 : 2 }
+
     func setBinding(_ binding: ArrowBinding) {
         bindings.removeAll { $0.arrowId == binding.arrowId && $0.terminal == binding.terminal }
         bindings.append(binding)
@@ -167,7 +198,7 @@ final class AnnoDocument {
 
     // MARK: - Snapshots (undo/redo)
 
-    struct Snapshot: Codable {
+    struct Snapshot: Codable, Equatable {
         var shapes: [AnnoShape]
         var bindings: [ArrowBinding]
     }
@@ -176,16 +207,24 @@ final class AnnoDocument {
         Snapshot(shapes: shapes, bindings: bindings)
     }
 
+    /// Only what differs is worked out again, so undoing a move, or cancelling one, doesn't
+    /// rebuild every other shape.
     func restore(_ snapshot: Snapshot) {
+        var stale = Set(shapes.map(\.id)).subtracting(snapshot.shapes.map(\.id))
+        for shape in snapshot.shapes where self.shape(shape.id) != shape { stale.insert(shape.id) }
+        if bindings != snapshot.bindings {
+            for binding in bindings where !snapshot.bindings.contains(binding) { stale.insert(binding.arrowId) }
+            for binding in snapshot.bindings where !bindings.contains(binding) { stale.insert(binding.arrowId) }
+        }
         shapes = snapshot.shapes
         bindings = snapshot.bindings
         reindex()
-        invalidateAll()
+        invalidate(stale)
     }
 }
 
 /// Builds the local-space geometry for a shape, mirroring each shape util's `getGeometry`.
-enum AnnoShapeGeometry {
+nonisolated enum AnnoShapeGeometry {
     static func build(_ shape: AnnoShape, in document: AnnoDocument) -> Geometry2d {
         switch shape.kind {
         case let .draw(props):

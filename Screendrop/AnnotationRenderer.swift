@@ -4,22 +4,20 @@
 //
 
 import AppKit
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import ImageIO
 import UniformTypeIdentifiers
 
-enum AnnotationRenderer {
-    /// `CIContext` is immutable after creation and documented for reuse across
-    /// render calls (same contract as `AnnotationMockupEffectsRenderer`).
-    nonisolated(unsafe) private static let ciContext = CIContext(options: [.cacheIntermediates: false])
-
+nonisolated enum AnnotationRenderer {
     /// Off-main variants: large exports (full-resolution compose + Core Image
     /// blur) are slow enough to beachball the UI, and the whole render graph
     /// is nonisolated, so hop to a background thread and await the result.
+    ///
+    /// `sourceCrop` is the part of the source, in its pixels, the shapes lie on.
     static func renderInBackground(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings(),
         destinationURL: URL,
         contentType: UTType
@@ -27,7 +25,9 @@ enum AnnotationRenderer {
         try await Task.detached(priority: .userInitiated) {
             try render(
                 sourceURL: sourceURL,
+                sourceCrop: sourceCrop,
                 shapes: shapes,
+                bindings: bindings,
                 backgroundSettings: backgroundSettings,
                 destinationURL: destinationURL,
                 contentType: contentType
@@ -37,13 +37,17 @@ enum AnnotationRenderer {
 
     static func renderToTemporaryFileInBackground(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings()
     ) async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
             try renderToTemporaryFile(
                 sourceURL: sourceURL,
+                sourceCrop: sourceCrop,
                 shapes: shapes,
+                bindings: bindings,
                 backgroundSettings: backgroundSettings
             )
         }.value
@@ -51,14 +55,18 @@ enum AnnotationRenderer {
 
     nonisolated static func renderToTemporaryFile(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings()
     ) throws -> URL {
         let destinationURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("Screendrop_Annotated_\(UUID().uuidString.prefix(6)).png")
         try render(
             sourceURL: sourceURL,
+            sourceCrop: sourceCrop,
             shapes: shapes,
+            bindings: bindings,
             backgroundSettings: backgroundSettings,
             destinationURL: destinationURL,
             contentType: .png
@@ -68,27 +76,28 @@ enum AnnotationRenderer {
 
     nonisolated static func render(
         sourceURL: URL,
+        sourceCrop: CGRect? = nil,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings(),
         destinationURL: URL,
         contentType: UTType
     ) throws {
         defer {
-            ciContext.clearCaches()
             AnnotationMockupEffectsRenderer.clearCaches()
             AnnoShapeDrawing.clearCaches()
         }
 
         try autoreleasepool {
-            let sourceImage = try loadSourceImage(sourceURL: sourceURL)
+            let sourceImage = try loadSourceImage(sourceURL: sourceURL, crop: sourceCrop)
             // Keep the screenshot's own (typically Display P3) color space so
             // wide-gamut colors survive the export instead of being pulled
             // down to device RGB. Previews already render this way.
             let colorSpace = exportColorSpace(for: sourceImage)
             let extent = AnnoContentExtent.rect(
-                imageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
-                shapes: shapes
+                imageSize: CGSize(width: sourceImage.width, height: sourceImage.height), shapes: shapes
             )
+            try AnnoImageCache.checkCanvas(extent.size)
             let renderedImage: CGImage
             if backgroundSettings.hasRenderableContent {
                 renderedImage = try AnnotationBackgroundRenderer.compose(
@@ -99,9 +108,9 @@ enum AnnotationRenderer {
                     foregroundOverlay: { context, layout, imageRect, imageClipPath in
                         try drawAnnotations(
                             shapes,
+                            bindings: bindings,
                             in: imageRect,
                             pageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
-                            canvasSize: layout.canvasSize,
                             context: context,
                             colorSpace: colorSpace,
                             highlightClipPath: imageClipPath
@@ -116,20 +125,9 @@ enum AnnotationRenderer {
                     }
                 )
             } else {
-                renderedImage = try renderAnnotatedImage(sourceImage, shapes: shapes, extent: extent, colorSpace: colorSpace)
-            }
-
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try FileManager.default.removeItem(at: destinationURL)
-            }
-
-            guard let destination = CGImageDestinationCreateWithURL(
-                destinationURL as CFURL,
-                contentType.identifier as CFString,
-                1,
-                nil
-            ) else {
-                throw CocoaError(.fileWriteUnknown)
+                renderedImage = try renderAnnotatedImage(
+                    sourceImage, shapes: shapes, bindings: bindings, extent: extent, colorSpace: colorSpace
+                )
             }
 
             // Keep the capture's DPI: the background grows the canvas, not its pixel density.
@@ -138,16 +136,25 @@ enum AnnotationRenderer {
                 options[kCGImageDestinationLossyCompressionQuality] = ScreendropPreferences.compressionQuality
             }
 
-            CGImageDestinationAddImage(destination, renderedImage, options as CFDictionary)
-
-            guard CGImageDestinationFinalize(destination) else {
-                throw CocoaError(.fileWriteUnknown)
+            // A failed save must not cost the file it was replacing.
+            try FileReplacement.write(to: destinationURL) { staging in
+                guard let destination = CGImageDestinationCreateWithURL(
+                    staging as CFURL,
+                    contentType.identifier as CFString,
+                    1,
+                    nil
+                ) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                CGImageDestinationAddImage(destination, renderedImage, options as CFDictionary)
+                guard CGImageDestinationFinalize(destination) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
             }
         }
-
     }
 
-    nonisolated private static func loadSourceImage(sourceURL: URL) throws -> CGImage {
+    nonisolated private static func loadSourceImage(sourceURL: URL, crop: CGRect?) throws -> CGImage {
         guard let source = CGImageSourceCreateWithURL(
             sourceURL as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary
@@ -160,10 +167,12 @@ enum AnnotationRenderer {
             throw CocoaError(.fileReadCorruptFile)
         }
 
-        return cgImage
+        guard let crop else { return cgImage }
+        guard let cropped = cgImage.cropping(to: crop) else { throw CocoaError(.fileReadCorruptFile) }
+        return cropped
     }
 
-    nonisolated private static func exportColorSpace(for image: CGImage) -> CGColorSpace {
+    nonisolated static func exportColorSpace(for image: CGImage) -> CGColorSpace {
         // Fall back to device RGB unless the source space can actually back
         // the 8-bit premultiplied contexts the render pipeline creates -
         // otherwise an exotic embedded profile would fail the whole export.
@@ -183,11 +192,10 @@ enum AnnotationRenderer {
         return colorSpace
     }
 
-    /// `extent` is the content in page space; anywhere it reaches past the screenshot (pasted
-    /// images dragged off its edge) is left transparent.
     nonisolated private static func renderAnnotatedImage(
         _ cgImage: CGImage,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         extent: CGRect,
         colorSpace: CGColorSpace
     ) throws -> CGImage {
@@ -206,20 +214,14 @@ enum AnnotationRenderer {
             throw CocoaError(.fileWriteUnknown)
         }
 
-        // The bitmap is y-up and starts at the extent's corner, so the screenshot's top-left sits at
-        // (-minX, maxY - height).
-        let screenshotRect = CGRect(
-            x: -extent.minX,
-            y: extent.maxY - CGFloat(cgImage.height),
-            width: CGFloat(cgImage.width),
-            height: CGFloat(cgImage.height)
-        )
-        context.draw(cgImage, in: screenshotRect)
+        let fullRect = CGRect(x: -extent.minX, y: extent.maxY - CGFloat(cgImage.height),
+                              width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
+        context.draw(cgImage, in: fullRect)
         try drawAnnotations(
             shapes,
-            in: screenshotRect,
-            pageSize: screenshotRect.size,
-            canvasSize: CGSize(width: width, height: height),
+            bindings: bindings,
+            in: fullRect,
+            pageSize: fullRect.size,
             context: context,
             colorSpace: colorSpace,
             highlightClipPath: nil
@@ -238,9 +240,9 @@ enum AnnotationRenderer {
     /// pixel space, so the transform between them is the only thing that differs from the canvas.
     nonisolated static func drawAnnotations(
         _ shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         in imageRect: CGRect,
         pageSize: CGSize,
-        canvasSize: CGSize,
         context: CGContext,
         colorSpace: CGColorSpace,
         highlightClipPath: CGPath?
@@ -248,11 +250,23 @@ enum AnnotationRenderer {
         guard !shapes.isEmpty else { return }
 
         let document = AnnoDocument()
-        document.restore(AnnoDocument.Snapshot(shapes: shapes, bindings: []))
+        document.restore(AnnoDocument.Snapshot(shapes: shapes, bindings: bindings))
+        try drawAnnotations(
+            document, in: imageRect, pageSize: pageSize,
+            context: context, highlightClipPath: highlightClipPath
+        )
+    }
 
+    nonisolated static func drawAnnotations(
+        _ document: AnnoDocument,
+        in imageRect: CGRect,
+        pageSize: CGSize,
+        context: CGContext,
+        highlightClipPath: CGPath?
+    ) throws {
         // Page space is the screenshot's own pixels; `imageRect` is where those pixels ended up in
         // this context, which is smaller than page space whenever the render is downscaled (the
-        // settled scene preview does exactly that).
+        // editor's live scene does exactly that).
         guard pageSize.width > 0, pageSize.height > 0 else { return }
         let scale = imageRect.width / pageSize.width
 
@@ -264,31 +278,58 @@ enum AnnotationRenderer {
             tx: imageRect.minX, ty: imageRect.maxY
         )
 
+        var failed = false
         let target = AnnoShapeDrawing.Target(
             transform: transform,
             pageSize: pageSize,
-            sample: { rect in
-                // Snapshot what has been composed so far, so a blur picks up the background behind
-                // a transparent screenshot as well as the screenshot itself.
-                guard let snapshot = context.makeImage() else { return nil }
-                // Perspective may translate the foreground bitmap to leave room for shadows.
-                let pixels = rect.applying(context.ctm)
-                let flipped = CGRect(
-                    x: pixels.minX,
-                    y: CGFloat(snapshot.height) - pixels.maxY,
-                    width: pixels.width,
-                    height: pixels.height
-                ).integral.intersection(
-                    CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
-                )
-                guard flipped.width >= 1, flipped.height >= 1 else { return nil }
-                return snapshot.cropping(to: flipped)
-            },
+            samplesPerPageUnit: scale,
+            // What has been composed so far, so a blur picks up the background behind a transparent
+            // screenshot as well as the screenshot itself.
+            sample: { pixels(under: $0, in: context) },
+            samplableRect: context.convertToUserSpace(
+                CGRect(x: 0, y: 0, width: context.width, height: context.height)
+            ),
             spotlightClip: highlightClipPath,
-            isFlippedContext: false
+            isFlippedContext: false,
+            imageFailed: { failed = true }
         )
 
-        _ = canvasSize
-        try AnnoShapeDrawing.draw(document, in: context, target: target)
+        AnnoShapeDrawing.draw(document, in: context, target: target)
+        if failed {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [
+                NSLocalizedDescriptionKey: "A pasted image could not be decoded. Paste it again before exporting."
+            ])
+        }
+    }
+
+    /// Copies just the pixels under `rect` (user space) out of a bitmap context. Snapshotting the
+    /// whole canvas instead costs a full copy of it for every redaction.
+    nonisolated static func pixels(under rect: CGRect, in context: CGContext) -> CGImage? {
+        let device = context.convertToDeviceSpace(rect).integral
+            .intersection(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        guard device.width >= 1, device.height >= 1,
+              let source = { context.flush(); return context.data }(),
+              let colorSpace = context.colorSpace,
+              let copy = CGContext(
+                data: nil,
+                width: Int(device.width),
+                height: Int(device.height),
+                bitsPerComponent: context.bitsPerComponent,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: context.bitmapInfo.rawValue
+              ),
+              let destination = copy.data else { return nil }
+        let bytesPerPixel = context.bitsPerPixel / 8
+        // Device space is y-up; the first row in memory is the top one.
+        let firstRow = context.height - Int(device.maxY)
+        for row in 0..<Int(device.height) {
+            memcpy(
+                destination + row * copy.bytesPerRow,
+                source + (firstRow + row) * context.bytesPerRow + Int(device.minX) * bytesPerPixel,
+                Int(device.width) * bytesPerPixel
+            )
+        }
+        return copy.makeImage()
     }
 }
