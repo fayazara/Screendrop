@@ -84,6 +84,35 @@ struct ScreenshotSaveChecks {
         precondition(!manager.fileExists(atPath: base.path))
         precondition(!manager.fileExists(atPath: document.path))
         try expectNoStagingFiles()
-        print("Screenshot save checks passed: commit, rollback, new-file cleanup, staging failure, and annotation removal.")
+        // Simulate a process exit at each boundary, including the two-sidecar state.
+        let journal = root.appendingPathComponent("display.png.screendrop-migration")
+        let layered = [root.appendingPathComponent("display.png.screendrop-base"), display,
+                       root.appendingPathComponent("display.png.layers.screendrop")]
+        let legacy = [base, document]
+        let contents = ["original pixels", "new composite", "editable layers"]
+        try ScreenshotEditFileTransaction.apply(
+            replacements: [(display, layered[0]), (render, display), (newDocument, layered[2])],
+            removing: legacy, journal: journal
+        )
+        try expect(layered[0], "original pixels")
+        try expect(display, "edited pixels")
+        try expect(layered[2], "new document")
+        precondition(!manager.fileExists(atPath: journal.path))
+        for completed in 0...5 {
+            try manager.createDirectory(at: journal, withIntermediateDirectories: false)
+            for url in layered + legacy { try? manager.removeItem(at: url) }
+            for url in legacy + [display] { try Data("legacy".utf8).write(to: url) }
+            for (index, value) in contents.enumerated() {
+                try Data(value.utf8).write(to: journal.appendingPathComponent("new-\(index)"))
+                if index < completed { try Data(value.utf8).write(to: layered[index]) }
+            }
+            try Data().write(to: journal.appendingPathComponent("ready"))
+            for url in legacy.prefix(max(0, completed - 3)) { try manager.removeItem(at: url) }
+            try ScreenshotEditFileTransaction.recover(journal: journal, destinations: layered, removing: legacy)
+            try ScreenshotEditFileTransaction.recover(journal: journal, destinations: layered, removing: legacy)
+            for (url, value) in zip(layered, contents) { try expect(url, value) }
+            precondition((legacy + [journal]).allSatisfy { !manager.fileExists(atPath: $0.path) })
+        }
+        print("Screenshot save checks passed, including interrupted migration recovery.")
     }
 }

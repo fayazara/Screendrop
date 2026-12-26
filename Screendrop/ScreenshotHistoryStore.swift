@@ -148,9 +148,23 @@ final class ScreenshotHistoryStore {
         var exists: Bool { FileManager.default.fileExists(atPath: document.path) }
         var urls: [URL] { [base, document] }
 
-        static func all(for url: URL) -> [URL] {
-            EditFiles(url, layered: false).urls + EditFiles(url, layered: true).urls
+        static func journal(for url: URL) -> URL {
+            url.appendingPathExtension("screendrop-migration")
         }
+
+        static func all(for url: URL) -> [URL] {
+            EditFiles(url, layered: false).urls + EditFiles(url, layered: true).urls + [journal(for: url)]
+        }
+    }
+
+    private func recoverMigration(for url: URL) throws {
+        guard isHistoryURL(url) else { return }
+        let files = EditFiles(url, layered: true)
+        try ScreenshotEditFileTransaction.recover(
+            journal: EditFiles.journal(for: url),
+            destinations: [files.base, url, files.document],
+            removing: EditFiles(url, layered: false).urls
+        )
     }
 
     private static func editFiles(for url: URL) -> EditFiles {
@@ -163,6 +177,7 @@ final class ScreenshotHistoryStore {
     }
 
     func loadEditDocument(for displayURL: URL) throws -> AnnotationDocument? {
+        try recoverMigration(for: displayURL)
         let legacy = EditFiles(displayURL, layered: false)
         let layered = EditFiles(displayURL, layered: true)
         let files = layered.exists ? layered : legacy
@@ -200,6 +215,14 @@ final class ScreenshotHistoryStore {
     private init() {
         // Callers expect the history to be ready as soon as the store exists.
         items = file.load() ?? []
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: Self.historyDirectory.path)) ?? []
+        let pending = Set(names.filter { $0.hasSuffix(".screendrop-migration") })
+        if !pending.isEmpty {
+            for item in items where !item.isVideo && pending.contains(item.fileName + ".screendrop-migration") {
+                do { try recoverMigration(for: item.url) }
+                catch { Self.logger.error("Unable to recover a screenshot migration: \(error.localizedDescription)") }
+            }
+        }
     }
 
     @discardableResult
@@ -300,12 +323,16 @@ final class ScreenshotHistoryStore {
             return try commitAnnotations(displayURL: imported, baseURL: baseURL,
                                          renderedURL: renderedURL, document: document)
         }
+        try recoverMigration(for: displayURL)
         let previous = Self.editFiles(for: displayURL)
         let files = document.shapes.contains(where: { $0.isImage })
             ? EditFiles(displayURL, layered: true) : previous
         let baseDestination = files.base
         var replacements: [(source: URL, destination: URL)] = []
-        if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
+        let migrating = previous.exists && previous.document != files.document
+        if migrating {
+            replacements.append((baseURL, baseDestination))
+        } else if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
             if baseURL.standardizedFileURL != displayURL.standardizedFileURL
                 || !FileManager.default.fileExists(atPath: baseDestination.path) {
                 replacements.append((baseURL, baseDestination))
@@ -320,8 +347,10 @@ final class ScreenshotHistoryStore {
         replacements.append((renderedURL, displayURL))
         replacements.append((temporaryDocument, files.document))
         // Stage the base before retiring the old pair, in the same recoverable transaction.
-        let obsolete = previous.exists && previous.document != files.document ? previous.urls : []
-        try ScreenshotEditFileTransaction.apply(replacements: replacements, removing: obsolete)
+        try ScreenshotEditFileTransaction.apply(
+            replacements: replacements, removing: migrating ? previous.urls : [],
+            journal: migrating ? EditFiles.journal(for: displayURL) : nil
+        )
 
         if let index = index(for: displayURL) {
             let imageSize = ScreenshotImageLoader.imageSize(at: displayURL) ?? .zero
@@ -338,6 +367,7 @@ final class ScreenshotHistoryStore {
     @discardableResult
     func removeAnnotations(displayURL: URL) throws -> URL {
         guard isHistoryURL(displayURL) else { return displayURL }
+        try recoverMigration(for: displayURL)
         let baseDestination = Self.baseImageURL(for: displayURL)
         let documentURL = Self.editFiles(for: displayURL).document
         // Missing base pixels are a failed restore, not a successful clear.
@@ -467,6 +497,7 @@ final class ScreenshotHistoryStore {
             throw CocoaError(.fileNoSuchFile)
         }
         let sourceURL = original.url
+        try recoverMigration(for: sourceURL)
         let ext = sourceURL.pathExtension
         let stem = sourceURL.deletingPathExtension().lastPathComponent
         let fileManager = FileManager.default
