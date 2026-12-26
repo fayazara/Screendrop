@@ -53,7 +53,7 @@ extension AnnoEditor {
     private func bindingTarget(at page: Vec, excluding arrow: AnnoShapeID) -> AnnoShape? {
         let margin = pageDistance(forScreen: Self.hitDistance)
         return document.shapes.last { shape in
-            guard shape.id != arrow, !shape.isArrow, !shape.isHighlight, !shape.isRedaction else { return false }
+            guard shape.id != arrow, !shape.isArrow, !shape.isImage, !shape.isHighlight, !shape.isRedaction else { return false }
             let distance = document.geometry(shape).distanceToPoint(
                 document.pointInShapeSpace(shape, page), hitInside: shape.isFilled
             )

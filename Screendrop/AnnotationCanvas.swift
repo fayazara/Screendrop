@@ -23,19 +23,16 @@ struct AnnotationCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let backgroundLayout = AnnotationBackgroundLayout.make(
-                contentSize: model.imageSize,
-                settings: model.backgroundSettings
-            )
+            let backgroundLayout = model.backgroundLayout(for: model.backgroundSettings)
             let viewport = configuredViewport(in: proxy.size)
             let canvasFrame = viewport.frame
             let displayLayout = backgroundLayout.scaled(to: canvasFrame)
-            let imageFrame = displayLayout.imageFrame
-            let boundaryFrame = model.backgroundSettings.usesCanvasLayout ? displayLayout.canvasFrame : imageFrame
+            let imageFrame = model.screenshotFrame(in: displayLayout.imageFrame)
+            let boundaryFrame = model.backgroundSettings.usesCanvasLayout ? displayLayout.canvasFrame : displayLayout.imageFrame
             let allowedBounds = model.annotationBounds(for: imageFrame, boundaryFrame: boundaryFrame)
             let screenshotGeometry = AnnotationScreenshotFrameGeometry(
                 imageRect: imageFrame,
-                cardRect: displayLayout.cardFrame,
+                cardRect: model.screenshotCard(in: displayLayout),
                 settings: model.backgroundSettings
             )
             let clipCorners = swiftUICornerRadii(screenshotGeometry.imageCornerRadii)
@@ -451,6 +448,8 @@ struct AnnotationCanvas: View {
         if settings.isEnabled { settings.style = model.displayedBackgroundStyle }
         return AnnotationLiveSceneRequest(
             source: source,
+            pageSize: model.imageSize,
+            extent: model.contentExtent,
             shapes: model.shapes,
             bindings: model.bindings,
             settings: settings,
@@ -537,6 +536,7 @@ struct AnnotationCanvas: View {
         }
         input.crop = model.isCropping ? cropInput : nil
         input.revision = model.revision
+        input.onPasteImage = { _ = model.pasteImage() }
         input.onPress = onEditorInteraction
         input.onRelease = { model.syncStyleFromSelection() }
         input.onIdleHover = { isPointerIdle = $0 }

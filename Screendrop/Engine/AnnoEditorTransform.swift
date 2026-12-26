@@ -57,6 +57,7 @@ extension AnnoEditor {
         // An arrow moved away from what it is attached to lets go of it, or it wouldn't move.
         detachArrows(selectedIds)
         drag.positions = Dictionary(uniqueKeysWithValues: selectedShapes.map { ($0.id, Vec($0.x, $0.y)) })
+        drag.constrainedBox = constrainedSelectionBounds
         drag.startBox = Box.common(selectedIds.compactMap { document.pageBounds($0) })
         drag.snap = snapEngine(excluding: selectedIds)
     }
@@ -92,7 +93,7 @@ extension AnnoEditor {
             snapped.snappedX ? move.x + snapped.delta.x : move.x.rounded(),
             snapped.snappedY ? move.y + snapped.delta.y : move.y.rounded()
         )
-        let held = limitedMove(move, of: drag.startBox)
+        let held = drag.constrainedBox.map { limitedMove(move, of: $0) } ?? move
         // A guide for a place the limits kept it from would point at nothing.
         setSnapGuides(Vec.equals(held, move) ? guides : [])
         for (id, start) in drag.positions {
@@ -111,7 +112,8 @@ extension AnnoEditor {
         let shapes = selectedShapes
         let position = handle.position ?? Vec(1, 1)
         // A lone one of these only comes in one shape. A text's sides wrap it instead.
-        let keepsAspect = shapes.count == 1 && shapes[0].keepsProportions && !(shapes[0].isText && !handle.scalesY)
+        let keepsAspect = (shapes.count == 1 && shapes[0].keepsProportions && !(shapes[0].isText && !handle.scalesY))
+            || (handle.isCorner && shapes.contains(where: { $0.isImage }))
         setInteraction(.resizing(AnnoResizeDrag(
             handle: handle,
             bounds: bounds,
@@ -147,7 +149,7 @@ extension AnnoEditor {
                 snapped.snappedY ? page.y + snapped.delta.y : page.y.rounded()
             )
             edge = bounds.transform.inverse.applyToPoint(page)
-        } else if !isUpright {
+        } else if !isUpright, !drag.shapes[0].isImage {
             edge = Vec.add(bounds.transform.inverse.applyToPoint(limited(pointer).pagePoint), drag.grab)
         }
 
@@ -161,13 +163,15 @@ extension AnnoEditor {
         if handle.scalesX, box.w > 0 { scale.x = (edge.x - anchor.x) / (from.x - anchor.x) }
         if handle.scalesY, box.h > 0 { scale.y = (edge.y - anchor.y) / (from.y - anchor.y) }
 
+        // The selection anchor is shared, but only ordinary shapes must stay on the page.
+        let constrained = drag.shapes.contains(where: { $0.isImage }) ? constrainedSelectionBounds : box
         let wanted = scale
         if locksAspect {
             var size = Swift.max(
                 handle.scalesX && box.w > 0 ? abs(scale.x) : 0,
                 handle.scalesY && box.h > 0 ? abs(scale.y) : 0
             )
-            if isUpright {
+            if isUpright, let box = constrained {
                 size = Swift.min(
                     size,
                     largestScale(box.minX - anchor.x, box.maxX - anchor.x, bounds, anchor, \.x, scale.x < 0),
@@ -177,7 +181,7 @@ extension AnnoEditor {
             size = Swift.max(size, 1 / Swift.max(1, box.w, box.h))
             scale = Vec(scale.x < 0 ? -size : size, scale.y < 0 ? -size : size)
         } else {
-            if isUpright {
+            if isUpright, let box = constrained {
                 scale.x = held(scale.x, largestScale(box.minX - anchor.x, box.maxX - anchor.x, bounds, anchor, \.x, scale.x < 0))
                 scale.y = held(scale.y, largestScale(box.minY - anchor.y, box.maxY - anchor.y, bounds, anchor, \.y, scale.y < 0))
             }
@@ -369,6 +373,10 @@ nonisolated extension AnnoShape {
         case let .geo(p): setBoxSize(width: p.w * sx, height: p.h * sy)
         case let .redaction(p): setBoxSize(width: p.w * sx, height: p.h * sy)
         case let .highlight(p): setBoxSize(width: p.w * sx, height: p.h * sy)
+        case var .image(p):
+            p.w *= sx
+            p.h *= sy
+            kind = .image(p)
         case var .numbered(p):
             p.diameter = Swift.max(8, p.diameter * uniform)
             kind = .numbered(p)

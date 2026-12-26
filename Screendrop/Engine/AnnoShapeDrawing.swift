@@ -11,9 +11,9 @@ import Foundation
 /// reduction of the export rather than a second implementation that happens to agree.
 ///
 /// Three passes, in this order:
-///  1. Redactions, which transform screenshot pixels and so must sit under everything.
+///  1. Redactions of the screenshot alone.
 ///  2. The spotlight: one dimming layer over the image with a hole punched per highlight shape.
-///  3. Every other shape, in z-order.
+///  3. All other shapes in z-order, with each remaining mask after the last image it covers.
 nonisolated enum AnnoShapeDrawing {
     /// Everything a draw needs to know about where the page sits and what it is drawn over.
     struct Target {
@@ -40,6 +40,9 @@ nonisolated enum AnnoShapeDrawing {
         /// flipped case has to invert it back.
         var isFlippedContext = false
         var redactionPreviewCache: AnnoRedactionPreviewCache? = nil
+
+        var previewSource: CGImage? = nil
+        var imageFailed: (() -> Void)? = nil
 
         var pageRect: CGRect { CGRect(origin: .zero, size: pageSize) }
     }
@@ -68,9 +71,24 @@ nonisolated enum AnnoShapeDrawing {
     static func steps(_ document: AnnoDocument) -> [Step] {
         let shapes = document.shapes
         let highlights = shapes.filter(\.isHighlight)
-        return shapes.filter(\.isRedaction).map(Step.redaction)
-            + (highlights.isEmpty ? [] : [.spotlight(highlights)])
-            + shapes.filter { !$0.isRedaction && !$0.isHighlight }.map(Step.shape)
+        let layers = shapes.filter { !$0.isRedaction && !$0.isHighlight }
+        var steps: [Step] = []
+        var deferred: [Int: [Step]] = [:]
+        for mask in shapes where mask.isRedaction {
+            if let bounds = document.pageBounds(mask.id), let index = layers.lastIndex(where: {
+                $0.isImage && document.pageBounds($0.id)?.cgRect.intersects(bounds.cgRect) == true
+            }) {
+                deferred[index, default: []].append(.redaction(mask))
+            } else {
+                steps.append(.redaction(mask))
+            }
+        }
+        if !highlights.isEmpty { steps.append(.spotlight(highlights)) }
+        for (index, layer) in layers.enumerated() {
+            steps.append(.shape(layer))
+            if let masks = deferred[index] { steps.append(contentsOf: masks) }
+        }
+        return steps
     }
 
     static func draw(_ document: AnnoDocument, in context: CGContext, target: Target) {
@@ -78,13 +96,55 @@ nonisolated enum AnnoShapeDrawing {
     }
 
     static func draw(_ steps: ArraySlice<Step>, of document: AnnoDocument, in context: CGContext, target: Target) {
-        for step in steps {
-            switch step {
-            case let .redaction(shape): drawRedaction(shape, document: document, in: context, target: target)
+        var hasImage = false
+        for index in steps.indices {
+            switch steps[index] {
+            case let .redaction(shape):
+                var composite = target
+                if hasImage && target.isFlippedContext {
+                    composite.redactionPreviewCache = nil
+                    composite.samplableRect = context.boundingBoxOfClipPath
+                    composite.sample = { rect in
+                        previewComposite(in: rect, steps: steps[..<index], document: document, target: target)
+                    }
+                }
+                drawRedaction(shape, document: document, in: context, target: composite)
             case let .spotlight(shapes): drawSpotlight(shapes, in: context, target: target)
-            case let .shape(shape): drawShape(shape, document: document, in: context, target: target)
+            case let .shape(shape):
+                hasImage = hasImage || shape.isImage
+                drawShape(shape, document: document, in: context, target: target)
             }
         }
+    }
+
+    /// The editor's transparent overlay can't snapshot the screenshot beneath it. Rebuild just
+    /// the requested region in a y-up bitmap; export samples the live bitmap directly.
+    private static func previewComposite(
+        in rect: CGRect, steps: ArraySlice<Step>, document: AnnoDocument, target: Target
+    ) -> CGImage? {
+        guard let source = target.previewSource else { return nil }
+        let frame = target.pageRect.applying(target.transform)
+        guard frame.width > 0 else { return nil }
+        let scale = CGFloat(source.width) / frame.width
+        let width = ceil(rect.width * scale), height = ceil(rect.height * scale)
+        guard AnnoImageCache.allowsBitmap(width: width, height: height), let bitmap = CGContext(
+            data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        var viewToBitmap = CGAffineTransform(scaleX: width / rect.width, y: -height / rect.height)
+            .translatedBy(x: -rect.minX, y: -rect.maxY)
+        bitmap.draw(source, in: frame.applying(viewToBitmap))
+        var local = target
+        local.transform = target.transform.concatenating(viewToBitmap)
+        local.isFlippedContext = false
+        // Replay the same prefix as export, including the spotlight and earlier redactions.
+        local.spotlightClip = target.spotlightClip?.copy(using: &viewToBitmap)
+        local.samplableRect = CGRect(x: 0, y: 0, width: width, height: height)
+        local.sample = { AnnotationRenderer.pixels(under: $0, in: bitmap) }
+        local.redactionPreviewCache = nil
+        draw(steps, of: document, in: bitmap, target: local)
+        return bitmap.makeImage()
     }
 
     // MARK: - One shape
@@ -133,6 +193,17 @@ nonisolated enum AnnoShapeDrawing {
                 drawNumbered(props, in: context)
             case let .pointer(props):
                 drawPointer(props, in: context)
+            case let .image(props):
+                guard let image = AnnoImageCache.image(for: props) else {
+                    target.imageFailed?()
+                    continue
+                }
+                context.saveGState()
+                context.translateBy(x: 0, y: props.h)
+                context.scaleBy(x: 1, y: -1)
+                context.interpolationQuality = .high
+                context.draw(image, in: CGRect(x: 0, y: 0, width: props.w, height: props.h))
+                context.restoreGState()
             case .redaction, .spotlight:
                 // Handled by their own passes, which need the screenshot underneath.
                 break
@@ -269,11 +340,15 @@ nonisolated enum AnnoShapeDrawing {
         } else {
             processed = render()
         }
-        guard let processed else { return }
-
         context.saveGState()
+        defer { context.restoreGState() }
         context.concatenate(full)
         context.clip(to: localRect)
+        guard let processed else {
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(localRect)
+            return
+        }
         // Back to context space, where the sampled rect is axis-aligned.
         context.concatenate(full.inverted())
         context.interpolationQuality = props.kind == .pixelate ? .none : .high
@@ -282,8 +357,8 @@ nonisolated enum AnnoShapeDrawing {
             context.scaleBy(x: 1, y: -1)
             context.translateBy(x: 0, y: -contextBounds.midY)
         }
+        context.setBlendMode(.copy)
         context.draw(processed, in: contextBounds)
-        context.restoreGState()
     }
 
     private static func blurred(

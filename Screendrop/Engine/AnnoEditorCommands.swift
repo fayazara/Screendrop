@@ -12,6 +12,27 @@ extension AnnoEditor {
         notifyChanged()
     }
 
+    /// Adds a pasted image on top of every shape and selects it, ready to move or resize.
+    func insertImage(_ props: ImageProps, centeredAt center: Vec) {
+        guard interaction.isIdle else { return }
+        stopEditingText()
+        markUndo()
+        let shape = AnnoShape(
+            x: center.x - props.w / 2,
+            y: center.y - props.h / 2,
+            kind: .image(props)
+        )
+        document.add(shape)
+        tool = .select
+        selectedIds = [shape.id]
+        notifyChanged()
+    }
+
+    var constrainedSelectionBounds: Box? {
+        let boxes = selectedShapes.filter { !$0.isImage }.compactMap { document.pageBounds($0.id) }
+        return boxes.isEmpty ? nil : Box.common(boxes)
+    }
+
     func deleteSelected() {
         cancelInteraction()
         stopEditingText()
@@ -39,7 +60,8 @@ extension AnnoEditor {
     /// Moves the selection by whole steps. Holding an arrow key is one step to undo.
     func nudgeSelected(dx: Double, dy: Double) {
         guard interaction.isIdle, !selectedIds.isEmpty else { return }
-        let move = limitedMove(Vec(dx, dy), of: Box.common(selectedIds.compactMap { document.pageBounds($0) }))
+        let delta = Vec(dx, dy)
+        let move = constrainedSelectionBounds.map { limitedMove(delta, of: $0) } ?? delta
         guard move.x != 0 || move.y != 0 else { return }
         performStream(.nudge) {
             detachArrows(selectedIds)

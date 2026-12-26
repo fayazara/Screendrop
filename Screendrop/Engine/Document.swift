@@ -264,6 +264,8 @@ nonisolated enum AnnoShapeGeometry {
         case let .pointer(props):
             let size = props.size
             return Rectangle2d(width: Double(size.width), height: Double(size.height), isFilled: true)
+        case let .image(props):
+            return Rectangle2d(width: props.w, height: props.h, isFilled: true)
         }
     }
 

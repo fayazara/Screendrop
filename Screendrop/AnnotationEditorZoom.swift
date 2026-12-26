@@ -1,8 +1,21 @@
 import CoreGraphics
 
 extension AnnotationEditorModel {
+    func backgroundLayout(for settings: AnnotationBackgroundSettings) -> AnnotationBackgroundLayout {
+        AnnotationBackgroundLayout.make(contentSize: contentExtent.size, screenshotSize: imageSize, settings: settings)
+    }
+
+    func screenshotFrame(in frame: CGRect) -> CGRect {
+        AnnoContentExtent.screenshotFrame(in: frame, extent: contentExtent, imageSize: imageSize)
+    }
+
+    func screenshotCard(in display: AnnotationBackgroundDisplayLayout) -> CGRect {
+        let inset = display.imageFrame.minX - display.cardFrame.minX
+        return screenshotFrame(in: display.imageFrame).insetBy(dx: -inset, dy: -inset)
+    }
+
     var canvasPixelSize: CGSize {
-        AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings).canvasSize
+        backgroundLayout(for: backgroundSettings).canvasSize
     }
 
     var zoomPercent: Int { canvasViewport.zoomPercent }
@@ -14,9 +27,8 @@ extension AnnotationEditorModel {
     /// Where the image sits in the viewport right now, in viewport points.
     var displayedImageFrame: CGRect? {
         guard canvasViewport.layout != nil else { return nil }
-        return AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings)
-            .scaled(to: canvasViewport.frame)
-            .imageFrame
+        let display = backgroundLayout(for: backgroundSettings).scaled(to: canvasViewport.frame)
+        return screenshotFrame(in: display.imageFrame)
     }
 
     /// Entering or leaving crop mode, or undoing a crop: shows the current
@@ -24,7 +36,7 @@ extension AnnotationEditorModel {
     /// canvas to animate to the fit. A crop thereby grows out of the box it
     /// was cut from.
     func revealCanvas(imageAt imageRect: CGRect?) {
-        let background = AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings)
+        let background = backgroundLayout(for: backgroundSettings)
         guard let imageRect, var layout = canvasViewport.layout,
               background.imageRect.width > 0 else {
             resetZoom()
@@ -36,10 +48,12 @@ extension AnnotationEditorModel {
         layout.canvasSize = background.canvasSize
         layout.fitInsets = CGSize(width: layout.fitInsets.width + margin, height: layout.fitInsets.height + margin)
         layout.overscroll = isCropping ? Self.cropHandleMargin : 0
-        let scale = imageRect.width / background.imageRect.width
+        let screenshot = screenshotFrame(in: background.imageRect)
+        guard screenshot.width > 0 else { return }
+        let scale = imageRect.width / screenshot.width
         canvasViewport.show(CGRect(
-            x: imageRect.minX - background.imageRect.minX * scale,
-            y: imageRect.minY - background.imageRect.minY * scale,
+            x: imageRect.minX - screenshot.minX * scale,
+            y: imageRect.minY - screenshot.minY * scale,
             width: background.canvasSize.width * scale,
             height: background.canvasSize.height * scale
         ), in: layout)

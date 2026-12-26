@@ -18,7 +18,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         _ layout: AnnotationBackgroundLayout,
         _ imageRect: CGRect,
         _ imageClipPath: CGPath
-    ) -> Void
+    ) throws -> Void
     typealias CanvasOverlay = (_ context: CGContext, _ layout: AnnotationBackgroundLayout, _ imageRect: CGRect) -> Void
 
     static func compose(
@@ -37,12 +37,14 @@ nonisolated enum AnnotationBackgroundRenderer {
         contentImage: CGImage,
         settings: AnnotationBackgroundSettings,
         colorSpace: CGColorSpace,
+        contentExtent: CGRect? = nil,
         foregroundOverlay: ForegroundOverlay? = nil,
         canvasOverlay: CanvasOverlay? = nil
     ) throws -> CGImage {
         let scene = Scene(
-            contentSize: CGSize(width: contentImage.width, height: contentImage.height), settings: settings
+            contentSize: CGSize(width: contentImage.width, height: contentImage.height), settings: settings, extent: contentExtent
         )
+        if contentExtent != nil { try scene.checkImageBudget() }
         let context = try scene.makeBackdrop(colorSpace: colorSpace)
         let displayedImage = if settings.progressiveBlur.edgeMode == .clipped {
             try AnnotationMockupEffectsRenderer.progressiveBlur(
@@ -56,7 +58,7 @@ nonisolated enum AnnotationBackgroundRenderer {
 
         if let projection = scene.projection {
             let foreground = try scene.makeForeground(displayedImage, colorSpace: colorSpace)
-            foregroundOverlay?(foreground, scene.layout, scene.imageRect, scene.clipPath)
+            try foregroundOverlay?(foreground, scene.layout, scene.imageRect, scene.clipPath)
             guard let foregroundImage = foreground.makeImage() else {
                 throw CocoaError(.fileWriteUnknown)
             }
@@ -70,7 +72,7 @@ nonisolated enum AnnotationBackgroundRenderer {
             )
         } else {
             scene.drawCard(displayedImage, in: context)
-            foregroundOverlay?(context, scene.layout, scene.imageRect, scene.clipPath)
+            try foregroundOverlay?(context, scene.layout, scene.imageRect, scene.clipPath)
         }
 
         if scene.usesSceneBlur {
@@ -114,21 +116,26 @@ nonisolated enum AnnotationBackgroundRenderer {
         let foregroundBounds: CGRect
         private let geometry: AnnotationScreenshotFrameGeometry
 
-        init(contentSize: CGSize, settings: AnnotationBackgroundSettings) {
+        init(contentSize: CGSize, settings: AnnotationBackgroundSettings, extent: CGRect? = nil) {
+            let extent = extent ?? CGRect(origin: .zero, size: contentSize)
             self.settings = settings
             self.contentSize = contentSize
-            layout = AnnotationBackgroundLayout.make(contentSize: contentSize, settings: settings)
+            layout = AnnotationBackgroundLayout.make(contentSize: extent.size, screenshotSize: contentSize, settings: settings)
             let canvasRect = CGRect(
                 x: 0, y: 0,
                 width: max(1, ceil(layout.canvasSize.width)),
                 height: max(1, ceil(layout.canvasSize.height))
             )
             let borderWidth = settings.border.pixelThickness(for: contentSize)
-            let imageRect = AnnotationBackgroundRenderer.pixelAlignedImageRect(
+            let contentRect = AnnotationBackgroundRenderer.pixelAlignedImageRect(
                 AnnotationBackgroundRenderer.flipped(layout.imageRect, canvasHeight: canvasRect.height),
-                contentSize: contentSize,
+                contentSize: extent.size,
                 canvasSize: canvasRect.size,
                 minimumInset: borderWidth
+            )
+            let imageRect = CGRect(
+                x: contentRect.minX - extent.minX, y: contentRect.maxY + extent.minY - contentSize.height,
+                width: contentSize.width, height: contentSize.height
             )
             let geometry = AnnotationScreenshotFrameGeometry(
                 imageRect: imageRect,
@@ -166,6 +173,11 @@ nonisolated enum AnnotationBackgroundRenderer {
         }
 
         var clipPath: CGPath { geometry.imagePath }
+
+        func checkImageBudget() throws {
+            try AnnoImageCache.checkCanvas(canvasRect.size)
+            try AnnoImageCache.checkCanvas(foregroundBounds.size)
+        }
 
         var usesSceneBlur: Bool {
             settings.progressiveBlur.isActive && settings.progressiveBlur.edgeMode == .bleed

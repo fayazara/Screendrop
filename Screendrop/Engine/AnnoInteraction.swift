@@ -160,6 +160,7 @@ struct AnnoTranslateDrag {
     var isCopying = false
     var positions: [AnnoShapeID: Vec] = [:]
     var startBox = Box()
+    var constrainedBox: Box?
     var snap = SnapEngine()
 }
 

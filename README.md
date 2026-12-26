@@ -206,6 +206,8 @@ Available tools include:
 - Pixelate and blur
 - Select, move, resize, multi-select, delete, undo, and redo
 
+Press **Command-V** to paste an image from the clipboard on top of the screenshot, or a copied image file from Finder. It arrives selected, keeps its proportions when resized from a corner, and can be moved, rotated, and drawn over with any tool. Dragging it past the screenshot's edge grows the canvas to fit, and backgrounds keep their chosen aspect ratio around the larger area. Projects with pasted images use a `.layers.screendrop` sidecar and a `.screendrop-base` original. Older builds see only the flattened screenshot. Avoid editing the same project in both versions: if both edit histories exist, the editor preserves both and refuses to overwrite either.
+
 Smart Redaction scans the screenshot for sensitive text and can add blur or pixelation automatically. Redaction strength remains editable after detection.
 
 ### Crop

@@ -23,6 +23,7 @@ nonisolated struct RenderElement {
         case numbered(NumberedProps)
         /// The mouse pointer's artwork, filling the shape's box.
         case pointer(PointerProps)
+        case image(ImageProps)
         /// Text, already positioned in the shape's local space.
         case glyphs(TextMeasure.Glyphs)
     }
@@ -64,6 +65,8 @@ nonisolated enum AnnoShapeRenderer {
             [RenderElement(content: .spotlight(CGSize(width: props.w, height: props.h)))]
         case let .numbered(props):
             [RenderElement(content: .numbered(props))]
+        case let .image(props):
+            [RenderElement(content: .image(props))]
         case let .pointer(props):
             [RenderElement(content: .pointer(props))]
         }

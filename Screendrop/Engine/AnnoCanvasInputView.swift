@@ -31,6 +31,7 @@ struct AnnoCanvasInput: NSViewRepresentable {
     /// Bumped by the model on every change, for the cursor to follow.
     var revision = 0
 
+    var onPasteImage: (() -> Void)?
     var onPress: () -> Void = {}
     /// After a click or a drag, with the engine already up to date.
     var onRelease: () -> Void = {}
@@ -391,7 +392,13 @@ final class AnnoCanvasInputView: NSView, NSGestureRecognizerDelegate, NSMenuItem
     override func selectAll(_ sender: Any?) { perform { $0.selectAll() } }
     @objc func copy(_ sender: Any?) { perform { $0.copySelected() } }
     @objc func cut(_ sender: Any?) { perform { $0.cutSelected() } }
-    @objc func paste(_ sender: Any?) { perform { $0.paste() } }
+    @objc func paste(_ sender: Any?) {
+        perform { editor in
+            guard editor.interaction.isIdle else { return }
+            if AnnoEditor.canPaste() { editor.paste() }
+            else { input?.onPasteImage?() }
+        }
+    }
     @objc func delete(_ sender: Any?) { perform { $0.deleteSelected() } }
     @objc private func duplicateShapes(_ sender: Any?) { perform { $0.duplicateSelected() } }
     @objc private func editText(_ sender: Any?) { perform { _ = $0.editSelectedText() } }
@@ -404,7 +411,9 @@ final class AnnoCanvasInputView: NSView, NSGestureRecognizerDelegate, NSMenuItem
         guard let editor, input?.crop == nil else { return false }
         switch item.action {
         case #selector(selectAll(_:)): return !editor.shapes.isEmpty
-        case #selector(paste(_:)): return AnnoEditor.canPaste()
+        case #selector(paste(_:)):
+            return editor.interaction.isIdle && (AnnoEditor.canPaste()
+                || (input?.onPasteImage != nil && NSPasteboard.general.canReadObject(forClasses: [NSImage.self], options: nil)))
         default: return !editor.selectedIds.isEmpty
         }
     }

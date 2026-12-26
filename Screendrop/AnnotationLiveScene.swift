@@ -19,6 +19,8 @@ import SwiftUI
 /// Everything one frame of the scene depends on.
 nonisolated struct AnnotationLiveSceneRequest: Equatable, @unchecked Sendable {
     let source: CGImage
+    let pageSize: CGSize
+    let extent: CGRect
     let shapes: [AnnoShape]
     let bindings: [ArrowBinding]
     let settings: AnnotationBackgroundSettings
@@ -31,7 +33,7 @@ nonisolated struct AnnotationLiveSceneRequest: Equatable, @unchecked Sendable {
 
     /// The same picture, whatever its size.
     func showsSame(as other: Self) -> Bool {
-        source === other.source && settings == other.settings
+        source === other.source && settings == other.settings && pageSize == other.pageSize && extent == other.extent
             && bindings == other.bindings && shapes == other.shapes
     }
 }
@@ -117,6 +119,7 @@ actor AnnotationLiveSceneRenderer {
     private var context: (context: CIContext, space: CGColorSpace)?
     private var content: (source: CGImage, image: CGImage)?
     private var backdrop: (part: Part, texture: MTLTexture)?
+    private var cardRect: CGRect?
     private var card: Part?
     /// The card (over the backdrop, when no camera moves it) with the shapes on it.
     private var foreground: (shapes: AnnoDocument.Snapshot, texture: MTLTexture)?
@@ -156,9 +159,19 @@ actor AnnotationLiveSceneRenderer {
     private func draw(_ request: AnnotationLiveSceneRequest) throws -> IOSurface {
         let space = AnnotationRenderer.exportColorSpace(for: request.source)
         let image = try displaySized(request.source, width: request.contentPixelWidth, space: space)
+        guard request.pageSize.width > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let scale = CGFloat(image.width) / request.pageSize.width
+        let hasImages = request.shapes.contains(where: { $0.isImage })
+        let extent = hasImages ? request.extent.applying(CGAffineTransform(scaleX: scale, y: scale)) : nil
         let scene = AnnotationBackgroundRenderer.Scene(
-            contentSize: CGSize(width: image.width, height: image.height), settings: request.settings
+            contentSize: CGSize(width: image.width, height: image.height), settings: request.settings, extent: extent
         )
+        if hasImages { try scene.checkImageBudget() }
+        if cardRect != scene.imageRect {
+            cardRect = scene.imageRect
+            card = nil
+            backdrop = nil
+        }
         let isTilted = scene.projection != nil
 
         // What none of the parts show doesn't make them out of date.
@@ -218,10 +231,10 @@ actor AnnotationLiveSceneRenderer {
         if foreground?.shapes != shapes {
             let bitmap = try copy(of: card.bitmap, bounds: scene.foregroundBounds, space: space)
             document.restore(shapes)
-            AnnotationRenderer.drawAnnotations(
+            try AnnotationRenderer.drawAnnotations(
                 document,
                 in: scene.imageRect,
-                pageSize: CGSize(width: request.source.width, height: request.source.height),
+                pageSize: request.pageSize,
                 context: bitmap,
                 highlightClipPath: scene.clipPath
             )

@@ -239,7 +239,10 @@ final class AnnoCanvasNSView: NSView {
             shownVersion = document.version
             shownOrder = order
         }
-        guard layout == shapeLayout, order == shownOrder else {
+        // A mask samples the layers beneath it. Keep them in one pane so moving an image
+        // also invalidates the mask and its spotlight sample.
+        let composite = document.shapes.contains(where: { $0.isImage }) && document.shapes.contains(where: { $0.isRedaction })
+        guard !composite, layout == shapeLayout, order == shownOrder else {
             lastChanged = nil
             show(split: nil, isEmpty: !role.drawsShapes || steps.isEmpty)
             return
@@ -316,7 +319,8 @@ final class AnnoCanvasNSView: NSView {
             samplableRect: imageFrame,
             spotlightClip: spotlightClip,
             isFlippedContext: true,
-            redactionPreviewCache: editor.redactionPreviews
+            redactionPreviewCache: editor.redactionPreviews,
+            previewSource: sourceImage
         )
 
         let steps = AnnoShapeDrawing.steps(editor.document)

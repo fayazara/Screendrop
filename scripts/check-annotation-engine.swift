@@ -65,7 +65,7 @@ struct AnnotationEngineCheck {
         context.interpolationQuality = .high
         let rect = CGRect(origin: .zero, size: size)
         context.draw(image, in: rect)
-        AnnotationRenderer.drawAnnotations(
+        try! AnnotationRenderer.drawAnnotations(
             shapes, bindings: bindings, in: rect,
             pageSize: CGSize(width: image.width, height: image.height),
             context: context, colorSpace: space, highlightClipPath: nil
@@ -124,6 +124,44 @@ struct AnnotationEngineCheck {
         let detached = difference(live, export(image, shapes: editor.shapes))
         require(detached.max > 20, "leaving the attachments out should show, or this checks nothing")
         print("PASS: attached arrows export where the canvas shows them")
+    }
+
+    static func checkPastedImages() {
+        let editor = makeEditor()
+        let source = screenshot(800, 600)
+        let data = NSBitmapImageRep(cgImage: screenshot(180, 120)).representation(using: .png, properties: [:])!
+        let image = ImageProps(data: data, w: 180, h: 120)
+        editor.insertImage(image, centeredAt: Vec(400, 300))
+        let start = Vec(490, 360)
+        editor.beginResize(.bottomRight, editor.selectionBounds!, PointerInfo(screenPoint: start, pagePoint: start))
+        let end = Vec(580, 420)
+        editor.pointerMove(PointerInfo(screenPoint: end, pagePoint: end))
+        editor.insertImage(image, centeredAt: Vec(70, 70))
+        require(editor.shapes.count == 1, "a paste during resize must not outlive the drag snapshot")
+        editor.pointerUp(PointerInfo(screenPoint: end, pagePoint: end))
+        let resized = editor.shapes
+        editor.insertImage(image, centeredAt: Vec(70, 70))
+        editor.undo()
+        require(editor.shapes == resized, "undo paste must preserve the completed resize")
+
+        // The mask spans both a pasted image and the dimmed screenshot. The view must
+        // replay the spotlight in the sample, even with a transformed clip.
+        let highlight = AnnoShape(x: 100, y: 100, kind: .highlight(HighlightProps()))
+        let mask = redaction(.pixelate, CGRect(x: 70, y: 80, width: 460, height: 320))
+        editor.replaceDocument(shapes: [highlight, mask] + resized)
+        let rect = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let live = bitmap(800, 600)
+        live.draw(source, in: rect)
+        live.translateBy(x: 0, y: 600)
+        live.scaleBy(x: 1, y: -1)
+        AnnoShapeDrawing.draw(editor.document, in: live, target: .init(
+            transform: .identity, pageSize: rect.size,
+            spotlightClip: CGPath(rect: rect, transform: nil), isFlippedContext: true, previewSource: source
+        ))
+        let rendered = export(source, shapes: editor.shapes)
+        require(difference(rendered, export(source, shapes: [highlight] + resized)).max > 20, "mask had no effect")
+        require(difference(live, rendered).mean < 1, "pasted-image redaction differs from export")
+        print("PASS: paste respects active transforms, undo and spotlight redaction")
     }
 
     static func checkRedactions() {
@@ -384,7 +422,9 @@ struct AnnotationEngineCheck {
         var worst = (max: 0, mean: 0.0)
         func compare(_ what: String, _ width: CGFloat) async {
             guard let surface = await renderer.render(AnnotationLiveSceneRequest(
-                source: image, shapes: shapes, bindings: [], settings: settings, contentPixelWidth: width
+                source: image, pageSize: CGSize(width: 450, height: 300),
+                extent: CGRect(x: 0, y: 0, width: 450, height: 300),
+                shapes: shapes, bindings: [], settings: settings, contentPixelWidth: width
             )) else { return require(false, "the live scene did not render (\(what))") }
             let scale = width / 450
             let content = scale < 1
@@ -392,7 +432,7 @@ struct AnnotationEngineCheck {
             let exported = try! AnnotationBackgroundRenderer.compose(
                 contentImage: content, settings: settings, colorSpace: space,
                 foregroundOverlay: { context, _, rect, clip in
-                    AnnotationRenderer.drawAnnotations(
+                    try! AnnotationRenderer.drawAnnotations(
                         shapes, bindings: [], in: rect, pageSize: CGSize(width: 450, height: 300),
                         context: context, colorSpace: space, highlightClipPath: clip
                     )
@@ -569,6 +609,7 @@ struct AnnotationEngineCheck {
         _ = NSApplication.shared
         checkBoundArrow()
         checkRedactions()
+        checkPastedImages()
         checkUndo()
         checkInteraction()
         writePictures()

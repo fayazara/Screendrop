@@ -94,14 +94,20 @@ nonisolated enum AnnotationRenderer {
             // wide-gamut colors survive the export instead of being pulled
             // down to device RGB. Previews already render this way.
             let colorSpace = exportColorSpace(for: sourceImage)
+            let extent = AnnoContentExtent.rect(
+                imageSize: CGSize(width: sourceImage.width, height: sourceImage.height), shapes: shapes
+            )
+            let hasImages = shapes.contains(where: { $0.isImage })
+            if hasImages { try AnnoImageCache.checkCanvas(extent.size) }
             let renderedImage: CGImage
             if backgroundSettings.hasRenderableContent {
                 renderedImage = try AnnotationBackgroundRenderer.compose(
                     contentImage: sourceImage,
                     settings: backgroundSettings,
                     colorSpace: colorSpace,
+                    contentExtent: hasImages ? extent : nil,
                     foregroundOverlay: { context, layout, imageRect, imageClipPath in
-                        drawAnnotations(
+                        try drawAnnotations(
                             shapes,
                             bindings: bindings,
                             in: imageRect,
@@ -121,7 +127,7 @@ nonisolated enum AnnotationRenderer {
                 )
             } else {
                 renderedImage = try renderAnnotatedImage(
-                    sourceImage, shapes: shapes, bindings: bindings, colorSpace: colorSpace
+                    sourceImage, shapes: shapes, bindings: bindings, extent: extent, colorSpace: colorSpace
                 )
             }
 
@@ -191,10 +197,11 @@ nonisolated enum AnnotationRenderer {
         _ cgImage: CGImage,
         shapes: [AnnoShape],
         bindings: [ArrowBinding],
+        extent: CGRect,
         colorSpace: CGColorSpace
     ) throws -> CGImage {
-        let width = cgImage.width
-        let height = cgImage.height
+        let width = Int(extent.width)
+        let height = Int(extent.height)
 
         guard let context = CGContext(
             data: nil,
@@ -208,9 +215,10 @@ nonisolated enum AnnotationRenderer {
             throw CocoaError(.fileWriteUnknown)
         }
 
-        let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
+        let fullRect = CGRect(x: -extent.minX, y: extent.maxY - CGFloat(cgImage.height),
+                              width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
         context.draw(cgImage, in: fullRect)
-        drawAnnotations(
+        try drawAnnotations(
             shapes,
             bindings: bindings,
             in: fullRect,
@@ -239,12 +247,12 @@ nonisolated enum AnnotationRenderer {
         context: CGContext,
         colorSpace: CGColorSpace,
         highlightClipPath: CGPath?
-    ) {
+    ) throws {
         guard !shapes.isEmpty else { return }
 
         let document = AnnoDocument()
         document.restore(AnnoDocument.Snapshot(shapes: shapes, bindings: bindings))
-        drawAnnotations(
+        try drawAnnotations(
             document, in: imageRect, pageSize: pageSize,
             context: context, highlightClipPath: highlightClipPath
         )
@@ -256,7 +264,7 @@ nonisolated enum AnnotationRenderer {
         pageSize: CGSize,
         context: CGContext,
         highlightClipPath: CGPath?
-    ) {
+    ) throws {
         // Page space is the screenshot's own pixels; `imageRect` is where those pixels ended up in
         // this context, which is smaller than page space whenever the render is downscaled (the
         // editor's live scene does exactly that).
@@ -271,6 +279,7 @@ nonisolated enum AnnotationRenderer {
             tx: imageRect.minX, ty: imageRect.maxY
         )
 
+        var failed = false
         let target = AnnoShapeDrawing.Target(
             transform: transform,
             pageSize: pageSize,
@@ -282,15 +291,21 @@ nonisolated enum AnnotationRenderer {
                 CGRect(x: 0, y: 0, width: context.width, height: context.height)
             ),
             spotlightClip: highlightClipPath,
-            isFlippedContext: false
+            isFlippedContext: false,
+            imageFailed: { failed = true }
         )
 
         AnnoShapeDrawing.draw(document, in: context, target: target)
+        if failed {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [
+                NSLocalizedDescriptionKey: "A pasted image could not be decoded. Paste it again before exporting."
+            ])
+        }
     }
 
     /// Copies just the pixels under `rect` (user space) out of a bitmap context. Snapshotting the
     /// whole canvas instead costs a full copy of it for every redaction.
-    nonisolated private static func pixels(under rect: CGRect, in context: CGContext) -> CGImage? {
+    nonisolated static func pixels(under rect: CGRect, in context: CGContext) -> CGImage? {
         let device = context.convertToDeviceSpace(rect).integral
             .intersection(CGRect(x: 0, y: 0, width: context.width, height: context.height))
         guard device.width >= 1, device.height >= 1,

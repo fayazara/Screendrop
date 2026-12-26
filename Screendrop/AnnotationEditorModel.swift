@@ -36,7 +36,17 @@ final class AnnotationEditorModel {
     /// the source (low-resolution preview preference). Exports are unaffected.
     var isPreviewDownscaled = false
     /// The size of what is on the canvas: the original's, or a crop's.
-    var imageSize: CGSize = .zero
+    var imageSize: CGSize = .zero {
+        didSet { refreshContentExtent() }
+    }
+    private(set) var contentExtent: CGRect = .zero
+
+    private func refreshContentExtent() {
+        guard engine.interaction.isIdle else { return }
+        let next = AnnoContentExtent.rect(imageSize: imageSize, shapes: engine.shapes)
+        guard next != contentExtent else { return }
+        contentExtent = next
+    }
 
     var selectedTool: AnnotationTool = .rectangle
     var selectedSwatch: AnnotationSwatch = .red
@@ -109,6 +119,7 @@ final class AnnotationEditorModel {
         engine.onChange = { [weak self] in
             guard let self else { return }
             revision &+= 1
+            refreshContentExtent()
             if selectedTool != engine.tool { selectedTool = engine.tool }
             if engine.selectedIds != syncedSelection { syncStyleFromSelection() }
         }
@@ -170,7 +181,20 @@ final class AnnotationEditorModel {
         resetZoom()
         sourceURL = url
 
-        let document = ScreenshotHistoryStore.shared.loadEditDocument(for: url)
+        let document: AnnotationDocument?
+        do {
+            document = try ScreenshotHistoryStore.shared.loadEditDocument(for: url)
+            for shape in document?.shapes ?? [] {
+                if case let .image(props) = shape.kind, AnnoImageCache.image(for: props) == nil {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        } catch {
+            // Never let Done or Upload interpret an unreadable project as an intentional clear.
+            releaseEditorResources()
+            errorMessage = "Unable to open the saved edit. \(error.localizedDescription)"
+            return
+        }
         let candidateBaseURL = ScreenshotHistoryStore.baseImageURL(for: url)
         let renderSourceURL: URL
         // Background-only and crop-only edits still have a preserved base.
@@ -395,7 +419,7 @@ final class AnnotationEditorModel {
             case var .arrow(p): p.swatch = swatch; shape.kind = .arrow(p)
             case var .text(p): p.swatch = swatch; shape.kind = .text(p)
             case var .numbered(p): p.swatch = swatch; shape.kind = .numbered(p)
-            case .redaction, .highlight, .pointer: break
+            case .redaction, .highlight, .pointer, .image: break
             }
         }
     }
@@ -467,6 +491,41 @@ final class AnnotationEditorModel {
         engine.deleteSelected()
     }
 
+    /// Pastes the clipboard's image over the screenshot, selected so it can be moved and resized
+    /// straight away. Returns false when there is no image, so Command-V falls through.
+    @discardableResult
+    func pasteImage() -> Bool {
+        guard engine.interaction.isIdle, !isCropping, imageSize.width > 0, imageSize.height > 0 else { return false }
+        let payload: AnnotationPastedImage.Payload
+        do {
+            guard let image = try AnnotationPastedImage.read(from: .general) else { return false }
+            payload = image
+        } catch {
+            errorMessage = error.localizedDescription
+            return true
+        }
+        // Page space is the screenshot's pixels, so the paste keeps its own pixel size unless it
+        // wouldn't fit comfortably inside the screenshot.
+        let fit = min(
+            1,
+            imageSize.width * 0.8 / payload.pixelSize.width,
+            imageSize.height * 0.8 / payload.pixelSize.height
+        )
+        let props = ImageProps(
+            data: payload.data,
+            w: Double(payload.pixelSize.width * fit),
+            h: Double(payload.pixelSize.height * fit)
+        )
+        // Metadata alone can be readable even when the pixel stream is truncated.
+        guard AnnoImageCache.image(for: props) != nil else {
+            errorMessage = "The pasted image could not be decoded."
+            return true
+        }
+        selectedTool = .select
+        engine.insertImage(props, centeredAt: Vec(Double(imageSize.width) / 2, Double(imageSize.height) / 2))
+        return true
+    }
+
     func selectAllAnnotations() {
         engine.selectAll()
     }
@@ -492,7 +551,8 @@ final class AnnotationEditorModel {
             guard hasSelection else { return false }
             engine.cutSelected()
         case .paste:
-            guard AnnoEditor.canPaste() else { return false }
+            guard engine.interaction.isIdle else { return false }
+            guard AnnoEditor.canPaste() else { return pasteImage() }
             engine.paste()
         case let .order(change):
             engine.reorderSelected(change)

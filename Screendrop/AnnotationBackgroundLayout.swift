@@ -11,7 +11,7 @@ nonisolated struct AnnotationBackgroundLayout {
     let imageRect: CGRect
     let padding: CGFloat
 
-    static func make(contentSize: CGSize, settings: AnnotationBackgroundSettings) -> AnnotationBackgroundLayout {
+    static func make(contentSize: CGSize, screenshotSize: CGSize? = nil, settings: AnnotationBackgroundSettings) -> AnnotationBackgroundLayout {
         guard contentSize.width > 0, contentSize.height > 0 else {
             return AnnotationBackgroundLayout(
                 canvasSize: .zero,
@@ -33,7 +33,7 @@ nonisolated struct AnnotationBackgroundLayout {
 
         let alignment = settings.effectiveCanvasAlignment
         let shortestEdge = min(contentSize.width, contentSize.height)
-        let borderThickness = settings.border.pixelThickness(for: contentSize)
+        let borderThickness = settings.border.pixelThickness(for: screenshotSize ?? contentSize)
         let cardSize = CGSize(
             width: contentSize.width + borderThickness * 2,
             height: contentSize.height + borderThickness * 2
