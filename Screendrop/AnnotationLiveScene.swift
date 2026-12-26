@@ -161,10 +161,12 @@ actor AnnotationLiveSceneRenderer {
         let image = try displaySized(request.source, width: request.contentPixelWidth, space: space)
         guard request.pageSize.width > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let scale = CGFloat(image.width) / request.pageSize.width
-        let extent = request.extent.applying(CGAffineTransform(scaleX: scale, y: scale))
+        let hasImages = request.shapes.contains(where: { $0.isImage })
+        let extent = hasImages ? request.extent.applying(CGAffineTransform(scaleX: scale, y: scale)) : nil
         let scene = AnnotationBackgroundRenderer.Scene(
             contentSize: CGSize(width: image.width, height: image.height), settings: request.settings, extent: extent
         )
+        if hasImages { try scene.checkImageBudget() }
         if cardRect != scene.imageRect {
             cardRect = scene.imageRect
             card = nil

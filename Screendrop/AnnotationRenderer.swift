@@ -97,14 +97,15 @@ nonisolated enum AnnotationRenderer {
             let extent = AnnoContentExtent.rect(
                 imageSize: CGSize(width: sourceImage.width, height: sourceImage.height), shapes: shapes
             )
-            try AnnoImageCache.checkCanvas(extent.size)
+            let hasImages = shapes.contains(where: { $0.isImage })
+            if hasImages { try AnnoImageCache.checkCanvas(extent.size) }
             let renderedImage: CGImage
             if backgroundSettings.hasRenderableContent {
                 renderedImage = try AnnotationBackgroundRenderer.compose(
                     contentImage: sourceImage,
                     settings: backgroundSettings,
                     colorSpace: colorSpace,
-                    contentExtent: extent,
+                    contentExtent: hasImages ? extent : nil,
                     foregroundOverlay: { context, layout, imageRect, imageClipPath in
                         try drawAnnotations(
                             shapes,

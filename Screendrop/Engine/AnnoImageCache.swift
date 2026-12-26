@@ -33,6 +33,8 @@ nonisolated enum AnnoImageCache {
         return cache
     }()
 
+    static func releaseMemory() { cache.removeAllObjects() }
+
     static func image(for props: ImageProps) -> CGImage? {
         let key = props.assetID as NSString
         if let cached = cache.object(forKey: key) { return cached }

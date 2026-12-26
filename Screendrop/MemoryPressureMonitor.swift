@@ -30,6 +30,7 @@ final class MemoryPressureMonitor {
         AnnotationWallpaperPreviewCache.releaseMemory()
         AnnotationMockupEffectsRenderer.clearCaches()
         AnnoShapeDrawing.clearCaches()
+        AnnoImageCache.releaseMemory()
         Task { await CaptureLibraryThumbnails.shared.removeAll() }
     }
 }

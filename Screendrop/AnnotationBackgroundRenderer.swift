@@ -44,6 +44,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         let scene = Scene(
             contentSize: CGSize(width: contentImage.width, height: contentImage.height), settings: settings, extent: contentExtent
         )
+        if contentExtent != nil { try scene.checkImageBudget() }
         let context = try scene.makeBackdrop(colorSpace: colorSpace)
         let displayedImage = if settings.progressiveBlur.edgeMode == .clipped {
             try AnnotationMockupEffectsRenderer.progressiveBlur(
@@ -173,6 +174,11 @@ nonisolated enum AnnotationBackgroundRenderer {
 
         var clipPath: CGPath { geometry.imagePath }
 
+        func checkImageBudget() throws {
+            try AnnoImageCache.checkCanvas(canvasRect.size)
+            try AnnoImageCache.checkCanvas(foregroundBounds.size)
+        }
+
         var usesSceneBlur: Bool {
             settings.progressiveBlur.isActive && settings.progressiveBlur.edgeMode == .bleed
         }
@@ -230,7 +236,6 @@ nonisolated enum AnnotationBackgroundRenderer {
 
     /// A clear bitmap of `bounds`, whose coordinates it is drawn in.
     static func makeBitmap(_ bounds: CGRect, colorSpace: CGColorSpace) throws -> CGContext {
-        try AnnoImageCache.checkCanvas(bounds.size)
         guard let context = CGContext(
             data: nil,
             width: Int(bounds.width),

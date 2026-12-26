@@ -20,19 +20,13 @@ enum AnnotationPastedImage {
     }
 
     static func read(from pasteboard: NSPasteboard) throws -> Payload? {
-        for data in candidates(in: pasteboard) {
-            if let payload = try normalized(data) { return payload }
-        }
-        return nil
-    }
-
-    private static func candidates(in pasteboard: NSPasteboard) -> [Data] {
         let fileOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if pasteboard.canReadObject(forClasses: [NSURL.self], options: fileOptions) {
             var imageOptions = fileOptions
             imageOptions[.urlReadingContentsConformToTypes] = [UTType.image.identifier]
             let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: imageOptions) as? [URL] ?? []
-            return urls.prefix(1).compactMap { try? Data(contentsOf: $0) }
+            guard let url = urls.first else { return nil }
+            return try normalized(Data(contentsOf: url))
         }
 
         let types: [NSPasteboard.PasteboardType] = [
@@ -41,7 +35,13 @@ enum AnnotationPastedImage {
             NSPasteboard.PasteboardType(UTType.heic.identifier),
             .tiff,
         ]
-        return types.compactMap { pasteboard.data(forType: $0) }
+        // Request one representation at a time: asking for TIFF can itself decode the source.
+        for type in types {
+            if let data = pasteboard.data(forType: type), let payload = try normalized(data) {
+                return payload
+            }
+        }
+        return nil
     }
 
     private static func normalized(_ data: Data) throws -> Payload? {
