@@ -90,6 +90,9 @@ struct ClassicRecordingStudioContent: View {
                 .disabled(!model.isLoaded || model.isCroppingVideo || model.exportState.isExporting)
                 .help("Crop the video (C)")
 
+                SocialPreviewButton(action: showSocialPreview)
+                    .disabled(!model.isLoaded || model.isCroppingVideo || model.exportState.isExporting)
+
                 if model.isProject {
                     saveButton
                 }
@@ -188,6 +191,21 @@ struct ClassicRecordingStudioContent: View {
 
     private var showsScript: Bool {
         isScriptOpen && hasScript && (model.hasSubtitles || keepsScriptOpen)
+    }
+
+    /// Previews the frame under the playhead. The window asks again whenever
+    /// it comes forward, so the model is held weakly.
+    private func showSocialPreview() {
+        model.pause()
+        SocialPreviewWindowController.show(key: model.sessionURL) { [weak model] in
+            guard let model else { return nil }
+            let image = try await model.previewStill()
+            return SocialPreviewMedia(
+                image: image,
+                kind: .video(duration: model.duration),
+                title: SocialPreviewMedia.title(fileName: model.projectDisplayName)
+            )
+        }
     }
 
     /// Save stays a toolbar button rather than a menu command: Studio is

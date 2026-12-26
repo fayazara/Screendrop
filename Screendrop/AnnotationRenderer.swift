@@ -83,47 +83,16 @@ nonisolated enum AnnotationRenderer {
         destinationURL: URL,
         contentType: UTType
     ) throws {
-        defer {
-            AnnotationMockupEffectsRenderer.clearCaches()
-            AnnoShapeDrawing.clearCaches()
-        }
+        defer { clearRenderCaches() }
 
         try autoreleasepool {
-            let sourceImage = try loadSourceImage(sourceURL: sourceURL, crop: sourceCrop)
-            // Keep the screenshot's own (typically Display P3) color space so
-            // wide-gamut colors survive the export instead of being pulled
-            // down to device RGB. Previews already render this way.
-            let colorSpace = exportColorSpace(for: sourceImage)
-            let renderedImage: CGImage
-            if backgroundSettings.hasRenderableContent {
-                renderedImage = try AnnotationBackgroundRenderer.compose(
-                    contentImage: sourceImage,
-                    settings: backgroundSettings,
-                    colorSpace: colorSpace,
-                    foregroundOverlay: { context, layout, imageRect, imageClipPath in
-                        drawAnnotations(
-                            shapes,
-                            bindings: bindings,
-                            in: imageRect,
-                            pageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
-                            context: context,
-                            colorSpace: colorSpace,
-                            highlightClipPath: imageClipPath
-                        )
-                    },
-                    canvasOverlay: { context, layout, _ in
-                        AnnotationBackgroundRenderer.drawWatermark(
-                            backgroundSettings.watermark,
-                            in: CGRect(origin: .zero, size: layout.canvasSize),
-                            context: context
-                        )
-                    }
-                )
-            } else {
-                renderedImage = try renderAnnotatedImage(
-                    sourceImage, shapes: shapes, bindings: bindings, colorSpace: colorSpace
-                )
-            }
+            let renderedImage = try composedImage(
+                sourceURL: sourceURL,
+                sourceCrop: sourceCrop,
+                shapes: shapes,
+                bindings: bindings,
+                backgroundSettings: backgroundSettings
+            )
 
             // Keep the capture's DPI: the background grows the canvas, not its pixel density.
             var options = ImageResolutionMetadata.properties(of: sourceURL)
@@ -146,6 +115,75 @@ nonisolated enum AnnotationRenderer {
                     throw CocoaError(.fileWriteUnknown)
                 }
             }
+        }
+    }
+
+    /// What `render` would write, as an image and off the main actor.
+    @concurrent nonisolated static func renderImageInBackground(
+        sourceURL: URL,
+        sourceCrop: CGRect? = nil,
+        shapes: [AnnoShape],
+        bindings: [ArrowBinding],
+        backgroundSettings: AnnotationBackgroundSettings
+    ) async throws -> CGImage {
+        defer { clearRenderCaches() }
+
+        return try autoreleasepool {
+            try composedImage(
+                sourceURL: sourceURL,
+                sourceCrop: sourceCrop,
+                shapes: shapes,
+                bindings: bindings,
+                backgroundSettings: backgroundSettings
+            )
+        }
+    }
+
+    nonisolated private static func clearRenderCaches() {
+        AnnotationMockupEffectsRenderer.clearCaches()
+        AnnoShapeDrawing.clearCaches()
+    }
+
+    nonisolated private static func composedImage(
+        sourceURL: URL,
+        sourceCrop: CGRect?,
+        shapes: [AnnoShape],
+        bindings: [ArrowBinding],
+        backgroundSettings: AnnotationBackgroundSettings
+    ) throws -> CGImage {
+        let sourceImage = try loadSourceImage(sourceURL: sourceURL, crop: sourceCrop)
+        // Keep the screenshot's own (typically Display P3) color space so
+        // wide-gamut colors survive the export instead of being pulled
+        // down to device RGB. Previews already render this way.
+        let colorSpace = exportColorSpace(for: sourceImage)
+        if backgroundSettings.hasRenderableContent {
+            return try AnnotationBackgroundRenderer.compose(
+                contentImage: sourceImage,
+                settings: backgroundSettings,
+                colorSpace: colorSpace,
+                foregroundOverlay: { context, layout, imageRect, imageClipPath in
+                    drawAnnotations(
+                        shapes,
+                        bindings: bindings,
+                        in: imageRect,
+                        pageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
+                        context: context,
+                        colorSpace: colorSpace,
+                        highlightClipPath: imageClipPath
+                    )
+                },
+                canvasOverlay: { context, layout, _ in
+                    AnnotationBackgroundRenderer.drawWatermark(
+                        backgroundSettings.watermark,
+                        in: CGRect(origin: .zero, size: layout.canvasSize),
+                        context: context
+                    )
+                }
+            )
+        } else {
+            return try renderAnnotatedImage(
+                sourceImage, shapes: shapes, bindings: bindings, colorSpace: colorSpace
+            )
         }
     }
 

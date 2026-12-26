@@ -177,6 +177,7 @@ struct AnnotationEditorWindow: View {
                 }
                 .disabled(!hasImage || isBusy || model.isCropping)
                 .help("Crop the screenshot (C)")
+                socialPreviewButton
                 saveButton
             }
 
@@ -203,6 +204,7 @@ struct AnnotationEditorWindow: View {
             finishingToolbarActions
         }
 
+        socialPreviewButton
         saveButton
 
         Button {
@@ -212,6 +214,11 @@ struct AnnotationEditorWindow: View {
             Image(systemName: "sidebar.right")
         }
         .help(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
+    }
+
+    private var socialPreviewButton: some View {
+        SocialPreviewButton(action: showSocialPreview)
+            .disabled(!hasImage || isBusy || model.isCropping)
     }
 
     private var saveButton: some View {
@@ -458,6 +465,25 @@ struct AnnotationEditorWindow: View {
                     model.errorMessage = "Failed to save annotation: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    /// Previews the edit as it stands, saved or not. The window asks again
+    /// whenever it comes forward, so the model is held weakly.
+    private func showSocialPreview() {
+        clearInspectorFocus()
+        guard let sourceURL = model.sourceURL else { return }
+        SocialPreviewWindowController.show(key: sourceURL) { [weak model] in
+            guard let model, let sourceURL = model.sourceURL else { return nil }
+            let name = sourceURL.deletingPathExtension().lastPathComponent
+            let image = try await AnnotationRenderer.renderImageInBackground(
+                sourceURL: model.baseImageURL ?? sourceURL,
+                sourceCrop: model.appliedCrop,
+                shapes: model.shapes,
+                bindings: model.bindings,
+                backgroundSettings: model.backgroundSettings
+            )
+            return SocialPreviewMedia(image: image, kind: .image, title: SocialPreviewMedia.title(fileName: name))
         }
     }
 
