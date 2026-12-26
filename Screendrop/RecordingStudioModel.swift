@@ -4453,6 +4453,17 @@ final class RecordingStudioModel {
         return configuration
     }
 
+    /// One frame of the unsaved edit as an export would draw it, at `time`
+    /// on the edited clock, or at the playhead. Leaves playback, the export
+    /// state, undo and the draft alone.
+    func previewStill(at time: TimeInterval? = nil, maxPixels: CGFloat = 2400) async throws -> CGImage {
+        guard isLoaded else { throw RecordingStudioExporter.ExportError.noVideoTrack }
+        let configuration = makeExportConfiguration()
+        return try await RecordingStudioExporter().still(
+            configuration, at: time ?? currentTime, maxPixels: maxPixels
+        )
+    }
+
     /// Shared screen and camera motion, on the same canvas used by export.
     private func makeMotionTimeline(reframe: ReframeTrack?) -> RecordingStudioMotionTimeline {
         motionTimelineBuilder(reframe: reframe)()

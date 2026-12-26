@@ -244,6 +244,255 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         }
     }
 
+    // MARK: - Still
+
+    /// The frame an export would show at `editorTime`, on its frame clock,
+    /// no larger than `maxPixels` on the long edge. Reads only the footage
+    /// around that moment and leaves sound out.
+    @concurrent
+    func still(
+        _ configuration: Configuration,
+        at editorTime: TimeInterval,
+        maxPixels: CGFloat
+    ) async throws -> CGImage {
+        try Task.checkCancellation()
+        let timing = RecordingExportTiming(settings: configuration.exportSettings)
+        let sourceAsset = AVURLAsset(url: configuration.screenURL)
+        let sourceDuration = try await sourceAsset.load(.duration).seconds
+        let clipTimeline = configuration.clipTimeline.normalized(to: sourceDuration)
+        guard clipTimeline.duration >= RecordingClipSegment.minimumDuration else {
+            throw VideoTrimExportError.invalidRange
+        }
+
+        // The export's own frame that is on screen at that moment.
+        let wanted = editorTime.isFinite ? min(max(editorTime, 0), clipTimeline.duration) : 0
+        let lastFrame = timing.frameCount(for: clipTimeline.duration) - 1
+        let frame = min(max(Int((wanted * timing.framesPerSecond + 0.000_001).rounded(.down)), 0), lastFrame)
+        let time = timing.time(forFrame: frame)
+        guard let location = clipTimeline.location(at: time) else {
+            throw VideoTrimExportError.invalidRange
+        }
+        // The export drops its screen frame at a cut, so only frames after
+        // the previous clip's last tick can show in this one.
+        let earliest: TimeInterval = location.segmentIndex == 0
+            ? -.infinity
+            : timing.time(forFrame: Int((location.editorStart * timing.framesPerSecond).rounded(.up)) - 1)
+
+        let screenAsset = try RecordingCompositionBuilder.makeAsset(
+            from: sourceAsset,
+            timeline: clipTimeline,
+            sourceDuration: sourceDuration
+        )
+        guard let videoTrack = try await screenAsset.loadTracks(withMediaType: .video).first else {
+            throw ExportError.noVideoTrack
+        }
+        let decoded = try Self.screenFrame(
+            at: time, after: earliest, track: videoTrack, of: screenAsset, duration: clipTimeline.duration
+        )
+        let screenFrame = RecordingRedactionFrameFilter(redactions: configuration.redactions)?
+            .apply(to: decoded, atSourceTime: location.sourceTime) ?? decoded
+
+        let cameraFeed = try await CameraFrameFeed(
+            url: configuration.cameraURL,
+            offset: configuration.cameraOffset,
+            beauty: StudioCameraBeautyFrameFilter(beauty: configuration.style.camera.beauty),
+            startingAt: location.sourceTime
+        )
+        defer { cameraFeed?.cancel() }
+
+        var canvasSize = Self.canvasSize(for: configuration)
+        let longEdge = max(canvasSize.width, canvasSize.height)
+        if maxPixels.isFinite, longEdge > maxPixels {
+            let scale = max(maxPixels, 2) / longEdge
+            canvasSize = CGSize(
+                width: max(2, Int((canvasSize.width * scale).rounded(.down)) & ~1),
+                height: max(2, Int((canvasSize.height * scale).rounded(.down)) & ~1)
+            )
+        }
+        var pool: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(
+            kCFAllocatorDefault, nil,
+            Self.canvasBufferAttributes(width: Int(canvasSize.width), height: Int(canvasSize.height)) as CFDictionary,
+            &pool
+        )
+        guard let pool else { throw ExportError.writerFailed(nil) }
+
+        // A cutout's matte is left to the compositor, which segments the one
+        // frame it shows; the export's matte track would decode the camera
+        // from its start.
+        let compositor = Self.makeCompositor(
+            configuration, canvasSize: canvasSize, includeBubble: cameraFeed != nil, timing: timing
+        )
+        let camera = cameraFeed?.latestFrame(at: location.sourceTime)
+        try Task.checkCancellation()
+        let rendered = try autoreleasepool {
+            let begun = try compositor.begin(
+                screenFrame: screenFrame,
+                cameraFrame: camera?.buffer,
+                cameraTime: camera?.time ?? 0,
+                editorTime: time,
+                sourceTime: location.sourceTime,
+                sourceRepeatsOnNextFrame: false,
+                pool: pool
+            )
+            try compositor.finish(begun)
+            return begun.destination
+        }
+        try Task.checkCancellation()
+        guard let image = Self.copiedImage(from: rendered) else { throw ExportError.writerFailed(nil) }
+        return image
+    }
+
+    /// The screen frame the export holds at `time`: the newest at or before
+    /// it that is later than `earliest`, else the next one. Screen captures
+    /// only have frames where pixels changed, so the look back widens until
+    /// it finds one.
+    private static func screenFrame(
+        at time: TimeInterval,
+        after earliest: TimeInterval,
+        track: AVAssetTrack,
+        of asset: AVAsset,
+        duration: TimeInterval
+    ) throws -> CVPixelBuffer {
+        var lookBack: TimeInterval = 2
+        while true {
+            try Task.checkCancellation()
+            let start = max(0, time - lookBack)
+            let reader = try AVAssetReader(asset: asset)
+            let output = screenOutput(for: track)
+            reader.add(output)
+            reader.timeRange = CMTimeRange(
+                start: CMTime(seconds: start, preferredTimescale: 600),
+                end: CMTime(seconds: duration, preferredTimescale: 600)
+            )
+            guard reader.startReading() else {
+                throw reader.error ?? ExportError.writerFailed(nil)
+            }
+            defer { reader.cancelReading() }
+
+            var held: (buffer: CVPixelBuffer, time: TimeInterval)?
+            var next: CVPixelBuffer?
+            while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
+                guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+                let sampleTime = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                guard sampleTime <= time else {
+                    next = buffer
+                    break
+                }
+                held = (buffer, sampleTime)
+            }
+            if let held, held.time > earliest { return held.buffer }
+            // Nothing at or before the moment may only mean the look back
+            // was too short for it.
+            if held == nil, start > 0 {
+                lookBack *= 4
+                continue
+            }
+            guard let buffer = next ?? held?.buffer else { throw reader.error ?? ExportError.noVideoTrack }
+            return buffer
+        }
+    }
+
+    /// A copy of a rendered canvas, so the image outlives its pixel buffer.
+    private static func copiedImage(from buffer: CVPixelBuffer) -> CGImage? {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        guard let provider = CGDataProvider(data: Data(bytes: base, count: bytesPerRow * height) as CFData) else {
+            return nil
+        }
+        return CGImage(
+            width: CVPixelBufferGetWidth(buffer),
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+
+    // MARK: - Shared setup
+
+    /// The exported movie's even pixel dimensions.
+    private static func canvasSize(for configuration: Configuration) -> CGSize {
+        var size = outputSize(
+            source: configuration.canvasSize,
+            resolution: configuration.exportSettings.resolution
+        )
+        if configuration.exportSettings.codec == .h264 {
+            size = fittingH264(size)
+        }
+        return CGSize(
+            width: max(2, Int(size.width.rounded()) & ~1),
+            height: max(2, Int(size.height.rounded()) & ~1)
+        )
+    }
+
+    private static func screenOutput(for track: AVAssetTrack) -> AVAssetReaderTrackOutput {
+        let output = AVAssetReaderTrackOutput(
+            track: track,
+            outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferMetalCompatibilityKey as String: true,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+            ]
+        )
+        output.alwaysCopiesSampleData = false
+        return output
+    }
+
+    private static func canvasBufferAttributes(width: Int, height: Int) -> [String: Any] {
+        [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()
+        ]
+    }
+
+    private static func makeCompositor(
+        _ configuration: Configuration,
+        canvasSize: CGSize,
+        includeBubble: Bool,
+        timing: RecordingExportTiming
+    ) -> StudioFrameCompositor {
+        StudioFrameCompositor(
+            canvasSize: canvasSize,
+            videoCropRect: configuration.videoCropRect,
+            style: configuration.style,
+            cameraLayoutTimeline: configuration.cameraLayoutTimeline,
+            viewportTimeline: configuration.viewportTimeline,
+            pointerTimeline: configuration.pointerTimeline,
+            showsPressEffects: configuration.showsPressEffects,
+            keystrokeTimeline: configuration.keystrokeTimeline,
+            keystrokePlacement: configuration.keystrokePlacement,
+            speedBadgeTimeline: configuration.speedBadgeTimeline,
+            speedBadgePlacement: configuration.speedBadgePlacement,
+            subtitleTimeline: configuration.subtitleTimeline,
+            subtitleStyle: configuration.subtitleStyle,
+            karaokeTimeline: configuration.karaokeTimeline,
+            includeBubble: includeBubble,
+            cameraAspect: configuration.cameraAspect ?? RecordingCameraLayoutResolver.defaultCameraAspect,
+            timing: timing,
+            reframe: configuration.reframe,
+            fitContentAspect: configuration.fitContentAspect,
+            usesUniformPadding: configuration.usesUniformPadding,
+            motionTimeline: configuration.motionTimeline,
+            textOverlays: configuration.textOverlays,
+            imageOverlays: configuration.imageOverlays,
+            mediaDirectory: configuration.mediaDirectory
+        )
+    }
+
     private func run(
         _ configuration: Configuration,
         cancelFlag: CancelFlag,
@@ -270,28 +519,13 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             duration: CMTime(seconds: clipTimeline.duration, preferredTimescale: 600)
         )
 
-        var outputSize = Self.outputSize(
-            source: configuration.canvasSize,
-            resolution: configuration.exportSettings.resolution
-        )
-        if configuration.exportSettings.codec == .h264 {
-            outputSize = Self.fittingH264(outputSize)
-        }
-        let canvasWidth = max(2, Int(outputSize.width.rounded()) & ~1)
-        let canvasHeight = max(2, Int(outputSize.height.rounded()) & ~1)
-        let canvasSize = CGSize(width: canvasWidth, height: canvasHeight)
+        let canvasSize = Self.canvasSize(for: configuration)
+        let canvasWidth = Int(canvasSize.width)
+        let canvasHeight = Int(canvasSize.height)
 
         // Readers
         let screenReader = try AVAssetReader(asset: screenAsset)
-        let videoOutput = AVAssetReaderTrackOutput(
-            track: videoTrack,
-            outputSettings: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferMetalCompatibilityKey as String: true,
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:]
-            ]
-        )
-        videoOutput.alwaysCopiesSampleData = false
+        let videoOutput = Self.screenOutput(for: videoTrack)
         screenReader.add(videoOutput)
         screenReader.timeRange = exportTimeRange
 
@@ -382,13 +616,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
 
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: videoInput,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: canvasWidth,
-                kCVPixelBufferHeightKey as String: canvasHeight,
-                kCVPixelBufferMetalCompatibilityKey as String: true,
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:]
-            ]
+            sourcePixelBufferAttributes: Self.canvasBufferAttributes(width: canvasWidth, height: canvasHeight)
         )
 
         var audioInput: AVAssetWriterInput?
@@ -432,31 +660,8 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         }
         writer.startSession(atSourceTime: exportStartTime)
 
-        let compositor = StudioFrameCompositor(
-            canvasSize: canvasSize,
-            videoCropRect: configuration.videoCropRect,
-            style: configuration.style,
-            cameraLayoutTimeline: configuration.cameraLayoutTimeline,
-            viewportTimeline: configuration.viewportTimeline,
-            pointerTimeline: configuration.pointerTimeline,
-            showsPressEffects: configuration.showsPressEffects,
-            keystrokeTimeline: configuration.keystrokeTimeline,
-            keystrokePlacement: configuration.keystrokePlacement,
-            speedBadgeTimeline: configuration.speedBadgeTimeline,
-            speedBadgePlacement: configuration.speedBadgePlacement,
-            subtitleTimeline: configuration.subtitleTimeline,
-            subtitleStyle: configuration.subtitleStyle,
-            karaokeTimeline: configuration.karaokeTimeline,
-            includeBubble: cameraFeed != nil,
-            cameraAspect: configuration.cameraAspect ?? RecordingCameraLayoutResolver.defaultCameraAspect,
-            timing: timing,
-            reframe: configuration.reframe,
-            fitContentAspect: configuration.fitContentAspect,
-            usesUniformPadding: configuration.usesUniformPadding,
-            motionTimeline: configuration.motionTimeline,
-            textOverlays: configuration.textOverlays,
-            imageOverlays: configuration.imageOverlays,
-            mediaDirectory: configuration.mediaDirectory
+        let compositor = Self.makeCompositor(
+            configuration, canvasSize: canvasSize, includeBubble: cameraFeed != nil, timing: timing
         )
 
         // A cutout's mattes are made ahead of the frames that show them, on
@@ -779,7 +984,14 @@ nonisolated private final class CameraFrameFeed: @unchecked Sendable {
     private var ahead: [(buffer: CVPixelBuffer, time: TimeInterval)] = []
     private var isFinished = false
 
-    init?(url: URL?, offset: TimeInterval, beauty: StudioCameraBeautyFrameFilter? = nil) async throws {
+    /// `startingAt`, on the screen's clock, is the first moment that will be
+    /// asked for: decoding starts just before it rather than at the top.
+    init?(
+        url: URL?,
+        offset: TimeInterval,
+        beauty: StudioCameraBeautyFrameFilter? = nil,
+        startingAt: TimeInterval? = nil
+    ) async throws {
         guard let url else { return nil }
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -798,6 +1010,18 @@ nonisolated private final class CameraFrameFeed: @unchecked Sendable {
         )
         output.alwaysCopiesSampleData = false
         reader.add(output)
+        if let startingAt {
+            // A second early, and never past the camera's last second, whose
+            // final frame is held once it has stopped.
+            let duration = try await asset.load(.duration).seconds
+            let start = min(startingAt - offset, duration) - 1
+            if start.isFinite, start > 0 {
+                reader.timeRange = CMTimeRange(
+                    start: CMTime(seconds: start, preferredTimescale: 600),
+                    duration: .positiveInfinity
+                )
+            }
+        }
         guard reader.startReading() else {
             throw reader.error ?? RecordingStudioExporter.ExportError.noVideoTrack
         }

@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if EditorLifetimeCheck.runIfRequested() { return }
         if AnnotationInputCheck.runIfRequested() { return }
         if StudioCropCheck.runIfRequested() { return }
+        if StudioStillCheck.runIfRequested() { return }
         #endif
         HotkeyManager.shared.registerHotkeys()
         MemoryPressureMonitor.shared.start()
