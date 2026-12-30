@@ -656,12 +656,15 @@ struct XIcon: View {
     }
 
     var body: some View {
-        XIconShape(kind: kind)
-            .stroke(style: StrokeStyle(lineWidth: size / 11.6, lineCap: .round, lineJoin: .round))
-            .overlay {
-                if kind == .grok { XGrokBlade() }
+        Group {
+            if kind == .grok {
+                XGrokMark()
+            } else {
+                XIconShape(kind: kind)
+                    .stroke(style: StrokeStyle(lineWidth: size / 11.6, lineCap: .round, lineJoin: .round))
             }
-            .frame(width: size, height: size)
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -711,12 +714,7 @@ private struct XIconShape: Shape {
             curve(3, 5.5, 10, 20.5, 3.5, 14)
             curve(5, 3.5, 3, 4.3, 3.8, 3.5)
         case .grok:
-            move(7.4, 17.6)
-            curve(6.6, 7.2, 4.4, 14.8, 4.2, 10.2)
-            curve(16.2, 5.6, 9, 4.2, 13.2, 3.6)
-            move(17.8, 9)
-            curve(16.6, 17, 19.6, 11.6, 19.2, 14.8)
-            curve(10, 19.4, 14.8, 19.2, 12.4, 20)
+            break // Filled, not stroked: XGrokMark.
         case .seal:
             let bumps = 8
             for i in 0...bumps {
@@ -814,17 +812,40 @@ private struct XIconShape: Shape {
     }
 }
 
-/// The tapered stroke through Grok's ring.
-struct XGrokBlade: Shape {
+/// Grok's mark, filled, from its 512 point SVG.
+struct XGrokMark: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        p.move(to: CGPoint(x: 1, y: 23))
-        p.addQuadCurve(to: CGPoint(x: 13.2, y: 12), control: CGPoint(x: 6.4, y: 17.6))
-        p.addQuadCurve(to: CGPoint(x: 1, y: 23), control: CGPoint(x: 8.8, y: 19.8))
-        p.move(to: CGPoint(x: 9, y: 15.2))
-        p.addQuadCurve(to: CGPoint(x: 23, y: 1), control: CGPoint(x: 15.6, y: 6.8))
-        p.addQuadCurve(to: CGPoint(x: 11, y: 16.6), control: CGPoint(x: 17.6, y: 10.6))
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        func move(_ x: CGFloat, _ y: CGFloat) { p.move(to: pt(x, y)) }
+        func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: pt(x, y)) }
+        func curve(_ x: CGFloat, _ y: CGFloat, _ ax: CGFloat, _ ay: CGFloat, _ bx: CGFloat, _ by: CGFloat) {
+            p.addCurve(to: pt(x, y), control1: pt(ax, ay), control2: pt(bx, by))
+        }
+        move(197.7, 325.7)
+        line(368, 199.9)
+        curve(392.2, 205.7, 376.3, 193.7, 388.3, 196.1)
+        curve(362.1, 358.6, 413.1, 256.2, 403.8, 316.9)
+        curve(209.6, 388.6, 320.5, 400.3, 262.5, 409.4)
+        line(151.8, 415.4)
+        curve(398.5, 395.1, 234.8, 472.2, 335.5, 458.1)
+        curve(449.4, 215.5, 448.4, 345.1, 463.9, 277)
+        line(449.5, 215.6)
+        curve(508.2, 15.4, 428.5, 125.3, 454.7, 89.2)
+        curve(512, 10.1, 509.5, 13.7, 510.7, 11.9)
+        line(441.6, 80.6)
+        line(441.6, 80.4)
         p.closeSubpath()
-        return p.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
+        move(162.6, 356.3)
+        curve(164.1, 160.4, 103.1, 299.3, 113.3, 211.2)
+        curve(317, 130, 201.7, 122.8, 263.2, 107.4)
+        line(374.7, 103.3)
+        curve(335.7, 82, 364.3, 95.8, 351, 87.7)
+        curve(127.6, 123.9, 266.6, 53.5, 183.8, 67.7)
+        curve(85.7, 332.2, 73.6, 178, 56.6, 261.2)
+        curve(35.8, 460.7, 107.5, 385.3, 71.8, 422.8)
+        curve(0, 501.8, 23.1, 474.1, 10.3, 487.5)
+        p.closeSubpath()
+        return p.applying(CGAffineTransform(scaleX: rect.width / 512, y: rect.height / 512))
     }
 }
