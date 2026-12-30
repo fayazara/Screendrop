@@ -13,7 +13,18 @@
 
 /* Begin PBXFileReference section */
 		3163891D2F9DC05A002A7AF3 /* Screendrop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Screendrop.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7E5700022FF0000000000001 /* ScreendropTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ScreendropTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		7E5700032FF0000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 316389152F9DC05A002A7AF3 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3163891C2F9DC05A002A7AF3;
+			remoteInfo = Screendrop;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		31A1F0012FB0000000000001 /* Exceptions for "Screendrop" folder in "Screendrop" target */ = {
@@ -34,6 +45,11 @@
 			path = Screendrop;
 			sourceTree = "<group>";
 		};
+		7E5700042FF0000000000001 /* ScreendropTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ScreendropTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,6 +62,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7E5700052FF0000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -53,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				3163891F2F9DC05A002A7AF3 /* Screendrop */,
+				7E5700042FF0000000000001 /* ScreendropTests */,
 				3163891E2F9DC05A002A7AF3 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -61,6 +85,7 @@
 			isa = PBXGroup;
 			children = (
 				3163891D2F9DC05A002A7AF3 /* Screendrop.app */,
+				7E5700022FF0000000000001 /* ScreendropTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -92,6 +117,27 @@
 			productReference = 3163891D2F9DC05A002A7AF3 /* Screendrop.app */;
 			productType = "com.apple.product-type.application";
 		};
+		7E5700012FF0000000000001 /* ScreendropTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7E5700092FF0000000000001 /* Build configuration list for PBXNativeTarget "ScreendropTests" */;
+			buildPhases = (
+				7E5700062FF0000000000001 /* Sources */,
+				7E5700052FF0000000000001 /* Frameworks */,
+				7E5700072FF0000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7E5700082FF0000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				7E5700042FF0000000000001 /* ScreendropTests */,
+			);
+			name = ScreendropTests;
+			productName = ScreendropTests;
+			productReference = 7E5700022FF0000000000001 /* ScreendropTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -104,6 +150,10 @@
 				TargetAttributes = {
 					3163891C2F9DC05A002A7AF3 = {
 						CreatedOnToolsVersion = 26.4;
+					};
+					7E5700012FF0000000000001 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = 3163891C2F9DC05A002A7AF3;
 					};
 				};
 			};
@@ -126,12 +176,20 @@
 			projectRoot = "";
 			targets = (
 				3163891C2F9DC05A002A7AF3 /* Screendrop */,
+				7E5700012FF0000000000001 /* ScreendropTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		3163891B2F9DC05A002A7AF3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E5700072FF0000000000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -148,7 +206,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7E5700062FF0000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7E5700082FF0000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3163891C2F9DC05A002A7AF3 /* Screendrop */;
+			targetProxy = 7E5700032FF0000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		316389262F9DC05B002A7AF3 /* Debug */ = {
@@ -441,6 +514,7 @@
 				MARKETING_VERSION = 0.49.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.Screendrop.dev;
 				SCREENDROP_URL_SCHEME = screendrop-dev;
+				PRODUCT_MODULE_NAME = Screendrop;
 				PRODUCT_NAME = "$(TARGET_NAME) Dev";
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -451,6 +525,63 @@
 				SWIFT_VERSION = 5.0;
 			};
 			name = "Debug Dev";
+		};
+		7E5700102FF0000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = TB2S44TFQS;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.ScreendropTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Screendrop.app/Contents/MacOS/Screendrop";
+			};
+			name = Debug;
+		};
+		7E5700112FF0000000000001 /* Debug Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = TB2S44TFQS;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.ScreendropTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Screendrop Dev.app/Contents/MacOS/Screendrop Dev";
+			};
+			name = "Debug Dev";
+		};
+		7E5700122FF0000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = TB2S44TFQS;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fayazahmed.ScreendropTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Screendrop.app/Contents/MacOS/Screendrop";
+			};
+			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
@@ -471,6 +602,16 @@
 				316389292F9DC05B002A7AF3 /* Debug */,
 				31CA951B2FCB2749003035C6 /* Debug Dev */,
 				3163892A2F9DC05B002A7AF3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7E5700092FF0000000000001 /* Build configuration list for PBXNativeTarget "ScreendropTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7E5700102FF0000000000001 /* Debug */,
+				7E5700112FF0000000000001 /* Debug Dev */,
+				7E5700122FF0000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

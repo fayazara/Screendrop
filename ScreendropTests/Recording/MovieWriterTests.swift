@@ -1,25 +1,9 @@
-// Drives the production movie writer in real time with synthetic samples,
-// without launching Screendrop or touching a recording. Takes about 5 s.
-//
-// DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc -parse-as-library \
-//   -module-cache-path /tmp/screendrop-writer-module-cache \
-//   Screendrop/RecordingPauseLedger.swift Screendrop/RecordingMovieWriter.swift \
-//   scripts/check-recording-writer.swift -o /tmp/screendrop-writer-check && /tmp/screendrop-writer-check
-
 import AVFoundation
 import Foundation
+import Testing
+@testable import Screendrop
 
-func require(_ condition: Bool, _ message: @autoclosure () -> String) {
-    guard !condition else { return }
-    FileHandle.standardError.write(Data("FAIL: \(message())\n".utf8))
-    exit(1)
-}
-
-func requireClose(_ value: Double, _ expected: Double, _ tolerance: Double, _ name: String) {
-    require(abs(value - expected) <= tolerance, "\(name): got \(value), expected \(expected) ± \(tolerance)")
-}
-
-enum Synthetic {
+nonisolated enum Synthetic {
     static let size = (width: 320, height: 200)
 
     static func frame(gray: UInt8, at uptime: TimeInterval) -> CMSampleBuffer {
@@ -81,7 +65,7 @@ enum Synthetic {
     }
 }
 
-struct Movie {
+nonisolated struct Movie {
     var duration: Double
     var videoEnd: Double
     var audioEnd: Double
@@ -108,7 +92,8 @@ struct Movie {
         if let audio {
             let output = AVAssetReaderTrackOutput(track: audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
-                AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false
+                AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+                AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1
             ])
             reader.add(output)
             audioOutput = output
@@ -132,7 +117,7 @@ struct Movie {
     func gray(at time: Double) -> Int? { frames.last { $0.time <= time }?.gray }
 }
 
-struct Scenario: Sendable {
+nonisolated struct Scenario: Sendable {
     var name: String
     var length: Double
     /// Seconds from the start, and the gray level the screen turns to.
@@ -174,11 +159,10 @@ struct Scenario: Sendable {
         require(result.error == nil, "\(name): \(String(describing: result.error))")
         require(result.fileIsUsable, "\(name): the recording was judged unusable")
         check(result, try await Movie.read(url))
-        print("PASS: \(name)")
     }
 }
 
-func checkLedger() {
+@Test("the pause ledger maps the capture clock onto the movie") func pauseLedger() {
     var ledger = RecordingPauseLedger()
     ledger.pause(at: 10); ledger.pause(at: 11); ledger.resume(at: 14); ledger.resume(at: 15)
     ledger.pause(at: 20)
@@ -189,13 +173,11 @@ func checkLedger() {
     requireClose(ledger.movieTime(for: 90, sessionStart: 5), 11, 1e-9, "inside an open pause")
     requireClose(ledger.movieTime(for: 16, sessionStart: 12), 2, 1e-9, "first frame during a pause")
     requireClose(ledger.movieTime(for: 4, sessionStart: 5), -1, 1e-9, "before the first frame")
-    print("PASS: pause ledger")
 }
 
-@main
-struct Check {
-    static func main() async throws {
-        checkLedger()
+/// The production movie writer, in real time, with made-up samples.
+struct MovieWriterTests {
+    @Test("still screens, pauses, sound and steady motion") func recordings() async throws {
         let scenarios = [
             // The screen never changes after the first frame.
             Scenario(name: "still screen", length: 3, frames: [(0, 80)]) { result, movie in

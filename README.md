@@ -458,7 +458,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild build \
   -destination "platform=macOS"
 ```
 
-There is no test target. A successful Xcode build is the automated verification gate.
+Run the tests with `scripts/test.sh`. They run without windows and in a home folder of their own, away from your captures.
 
 To run a development copy alongside an installed release, build the **Screendrop Dev** scheme. It produces `Screendrop Dev.app` with its own bundle ID, permissions, and MCP socket.
 

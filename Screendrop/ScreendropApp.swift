@@ -18,6 +18,9 @@ enum ScreendropMain {
         if AgentRelay.isRequested {
             AgentRelay.run()
         }
+        #if DEBUG
+        if TestHost.isRequested { TestHost.run() }
+        #endif
         // Before anything writes a preference this launch.
         ScreendropPreferences.settleOnboardingForExistingInstall()
         ScreendropApp.main()

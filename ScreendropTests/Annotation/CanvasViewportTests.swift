@@ -1,16 +1,14 @@
 import CoreGraphics
+import Testing
+@testable import Screendrop
 
-// Compile the actual camera used by the editor, without launching the app:
-// xcrun swiftc -module-cache-path /tmp/screendrop-viewport-module-cache \
-//   Screendrop/AnnotationCanvasViewport.swift scripts/check-editor-viewport.swift \
-//   -o /tmp/screendrop-viewport-check && /tmp/screendrop-viewport-check
-@main
-struct EditorViewportChecks {
+/// The editor's camera: gestures, cumulative input, limits, anchors, scrolling and resizing.
+struct CanvasViewportTests {
     static var checks = 0
 
     static func near(_ actual: CGFloat, _ expected: CGFloat, _ message: String) {
         checks += 1
-        precondition(actual.isFinite && abs(actual - expected) < 0.00001,
+        require(actual.isFinite && abs(actual - expected) < 0.00001,
                      "\(message): expected \(expected), got \(actual)")
     }
 
@@ -32,20 +30,20 @@ struct EditorViewportChecks {
         if frame.width <= viewport.width {
             near(frame.midX, viewport.width / 2, "Fitting width stays centered")
         } else {
-            precondition(frame.minX <= 0.00001 && frame.maxX >= viewport.width - 0.00001,
+            require(frame.minX <= 0.00001 && frame.maxX >= viewport.width - 0.00001,
                          "Horizontal panning exposed workspace past an image edge")
             checks += 1
         }
         if frame.height <= viewport.height {
             near(frame.midY, viewport.height / 2, "Fitting height stays centered")
         } else {
-            precondition(frame.minY <= 0.00001 && frame.maxY >= viewport.height - 0.00001,
+            require(frame.minY <= 0.00001 && frame.maxY >= viewport.height - 0.00001,
                          "Vertical panning exposed workspace past an image edge")
             checks += 1
         }
     }
 
-    static func main() {
+    @Test("the canvas camera holds still where it must") static func camera() {
         let layout = AnnotationCanvasViewport.Layout(
             canvasSize: CGSize(width: 2000, height: 1000),
             viewportSize: CGSize(width: 1068, height: 656),
@@ -60,7 +58,7 @@ struct EditorViewportChecks {
         // response turned a small -0.90 -> -0.95 movement into a 50% size drop.
         let early = AnnotationCanvasViewport.pinchFactor(for: -0.90)
         let late = AnnotationCanvasViewport.pinchFactor(for: -0.95)
-        precondition(late / early > 0.97, "Late inward pinch suddenly accelerates")
+        require(late / early > 0.97, "Late inward pinch suddenly accelerates")
         for magnitude: CGFloat in [0, 0.01, 0.2, 0.9, 0.99, 1, 2] {
             let outward = AnnotationCanvasViewport.pinchFactor(for: magnitude)
             let inward = AnnotationCanvasViewport.pinchFactor(for: -magnitude)
@@ -74,7 +72,7 @@ struct EditorViewportChecks {
         for index in 0...110 {
             let rawMagnification = -CGFloat(index) / 100
             inwardCamera.magnify(to: AnnotationCanvasViewport.pinchFactor(for: rawMagnification))
-            precondition(inwardCamera.scale <= previousScale && inwardCamera.scale / previousScale > 0.989,
+            require(inwardCamera.scale <= previousScale && inwardCamera.scale / previousScale > 0.989,
                          "Inward pinch must shrink gradually, including across -1")
             previousScale = inwardCamera.scale
         }
@@ -94,11 +92,11 @@ struct EditorViewportChecks {
         camera.magnify(to: 1)
         sameFrame(camera.frame, initialFrame, "Identity event must not shrink")
         camera.configure(layout)
-        precondition(camera.isPinching, "A redraw must not reset recognition")
+        require(camera.isPinching, "A redraw must not reset recognition")
         for factor: CGFloat in [1.001, 1.01, 1.05, 1.2, 1.5, 2, 3, 4] {
             let oldScale = camera.scale
             camera.magnify(to: factor)
-            precondition(camera.scale >= oldScale, "An outward pinch shrank the image")
+            require(camera.scale >= oldScale, "An outward pinch shrank the image")
             assertEdges(camera)
             // A SwiftUI rendering pass runs layout configuration on a copy.
             var rendered = camera
@@ -143,7 +141,7 @@ struct EditorViewportChecks {
                 subject.magnify(to: 1)
                 sameFrame(subject.frame, fittedFrame, "Out-of-range Fit begin")
                 subject.magnify(to: 1.02)
-                precondition(subject.scale >= fittedScale, "Out-of-range Fit shrank on pinch in")
+                require(subject.scale >= fittedScale, "Out-of-range Fit shrank on pinch in")
                 subject.endPinch()
             }
         }
@@ -182,7 +180,7 @@ struct EditorViewportChecks {
         camera.beginPinch(at: anchor)
         camera.magnify(to: 20)
         near(camera.scale, 5, "1000% upper zoom limit at 2x display scale")
-        precondition(camera.zoomPercent == 1000 && !camera.canZoomIn)
+        require(camera.zoomPercent == 1000 && !camera.canZoomIn)
         camera.magnify(to: 18)
         near(camera.scale, 4.5, "Immediate reversal at upper limit")
         camera.endPinch()
@@ -197,11 +195,11 @@ struct EditorViewportChecks {
                 edgeLayout.displayScale = backing
                 var subject = AnnotationCanvasViewport()
                 subject.configure(edgeLayout)
-                precondition(subject.zoomPercent <= 1000, "Fit exceeds maximum zoom")
+                require(subject.zoomPercent <= 1000, "Fit exceeds maximum zoom")
                 subject.zoom(to: 1000 / (100 * backing))
-                precondition(subject.zoomPercent == 1000, "1000% cannot be reached")
+                require(subject.zoomPercent == 1000, "1000% cannot be reached")
                 subject.zoom(by: 1.25)
-                precondition(subject.zoomPercent == 1000, "Menu zoom exceeds maximum")
+                require(subject.zoomPercent == 1000, "Menu zoom exceeds maximum")
                 for delta in [CGSize(width: 100000, height: 100000),
                               CGSize(width: -100000, height: -100000),
                               CGSize(width: 100000, height: -100000),
@@ -234,11 +232,10 @@ struct EditorViewportChecks {
         camera.fit()
         resized.fitInsets = CGSize(width: 60, height: 54)
         camera.configure(resized)
-        precondition(camera.frame.minX >= 60 && camera.frame.minY >= 54, "Crop handle clearance")
+        require(camera.frame.minX >= 60 && camera.frame.minY >= 54, "Crop handle clearance")
         camera.beginPinch(at: resized.center)
         camera.fit()
-        precondition(!camera.isPinching && camera.isFitting, "Fit must end gesture ownership")
+        require(!camera.isPinching && camera.isFitting, "Fit must end gesture ownership")
 
-        print("Editor camera checks passed (\(checks) assertions): gesture start/end, cumulative input, repeat pinch, fit limits, stable anchor, reversal, scroll arbitration, resize, crop.")
     }
 }

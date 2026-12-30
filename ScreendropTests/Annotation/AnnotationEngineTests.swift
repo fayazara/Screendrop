@@ -1,22 +1,13 @@
-// Drives the annotation engine, the canvas view and the compositor without the
-// app: what the canvas and the live blurred scene show and what an export
-// contains must agree through any run of edits, and undo must only hold steps
-// that changed something. Takes a few seconds.
-//
-// DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer scripts/check-annotation-engine.sh
-
 import AppKit
 import IOSurface
+import Testing
 import UniformTypeIdentifiers
+@testable import Screendrop
 
-func require(_ condition: Bool, _ message: @autoclosure () -> String) {
-    guard !condition else { return }
-    FileHandle.standardError.write(Data("FAILED: \(message())\n".utf8))
-    exit(1)
-}
-
-@main
-struct AnnotationEngineCheck {
+/// The annotation engine, the canvas view and the compositor: what the canvas and the live blurred
+/// scene show and what an export contains must agree through any run of edits, and undo must only
+/// hold steps that changed something.
+@Suite(.serialized) struct AnnotationEngineTests {
     static let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
     static func bitmap(_ width: Int, _ height: Int) -> CGContext {
@@ -98,7 +89,7 @@ struct AnnotationEngineCheck {
         return editor
     }
 
-    static func checkBoundArrow() {
+    @Test("attached arrows export where the canvas shows them") static func checkBoundArrow() {
         let editor = makeEditor()
         editor.tool = .filledRectangle
         press(editor, from: Vec(500, 200), to: Vec(700, 400))
@@ -123,10 +114,9 @@ struct AnnotationEngineCheck {
         require(d.max == 0, "an attached arrow exports differently from the canvas (\(d))")
         let detached = difference(live, export(image, shapes: editor.shapes))
         require(detached.max > 20, "leaving the attachments out should show, or this checks nothing")
-        print("PASS: attached arrows export where the canvas shows them")
     }
 
-    static func checkRedactions() {
+    @Test("redactions agree when shifted, downscaled and over the edge") static func checkRedactions() {
         let image = screenshot(800, 600)
         for kind in [RedactionKind.blur, .pixelate] {
             let shape = redaction(kind, CGRect(x: 120, y: 90, width: 300, height: 200))
@@ -157,10 +147,9 @@ struct AnnotationEngineCheck {
             let edge = difference(inside, over)
             require(edge.max <= 2, "\(kind) stretches when it hangs over the edge (\(edge))")
         }
-        print("PASS: redactions agree when shifted, downscaled, and over the edge")
     }
 
-    static func checkUndo() {
+    @Test("undo steps, redo kept across clicks, slider drags") static func checkUndo() {
         let editor = makeEditor()
         editor.tool = .filledRectangle
         press(editor, from: Vec(100, 100), to: Vec(200, 200))
@@ -194,11 +183,10 @@ struct AnnotationEngineCheck {
         editor.tool = .arrow
         press(editor, from: Vec(10, 10), to: Vec(11, 11))
         require(editor.shapes.isEmpty && !editor.canUndo, "a discarded arrow must not leave an undo step")
-        print("PASS: undo steps, redo kept across clicks, slider drags")
     }
 
     /// Save As over a file that exists: replaced when it works, kept when it doesn't.
-    static func checkSaveOver() {
+    @Test("saving over a file replaces it, and a failed save keeps it") static func checkSaveOver() {
         let folder = FileManager.default.temporaryDirectory.appending(path: "screendrop-check-\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -217,11 +205,10 @@ struct AnnotationEngineCheck {
         require(NSBitmapImageRep(data: try! Data(contentsOf: saved))?.pixelsWide == 320, "saving over a file should replace it")
         let left = try! FileManager.default.contentsOfDirectory(atPath: folder.path)
         require(left.count == 2, "saving left files behind (\(left))")
-        print("PASS: saving over a file replaces it, and a failed save keeps it")
     }
 
     /// A crop kept beside the original exports what a picture cut beforehand does.
-    static func checkCrop() {
+    @Test("crops export as a cut picture does, and are saved") static func checkCrop() {
         let folder = FileManager.default.temporaryDirectory.appending(path: "screendrop-check-\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -281,12 +268,11 @@ struct AnnotationEngineCheck {
         require(saved(.init(style: .solid, tint: .dark, isEnabled: true)) == .light, "a solid border turns into dark glass")
         require(saved(.init(style: .glass, tint: .dark, isEnabled: true)) == .dark, "a dark glass border lost its tint")
         require(saved(.init(style: .glass, tint: .custom)) == .custom, "a custom tint is lost")
-        print("PASS: crops export as a cut picture does, and are saved")
     }
 
     // MARK: - Shadow
 
-    static func checkShadow() {
+    @Test("quick shadows match full ones") static func checkShadow() {
         var worst = 0
         for (size, card, blur) in [
             (CGSize(width: 1400, height: 1000), CGRect(x: 160, y: 140, width: 1080, height: 720), 140.0),
@@ -309,7 +295,6 @@ struct AnnotationEngineCheck {
             require(d.max <= 5 && d.mean < 1, "the quick shadow differs from the full one (\(d))")
             worst = max(worst, d.max)
         }
-        print("PASS: quick shadows match full ones (at most \(worst) of 255 levels)")
     }
 
     // MARK: - Live scene
@@ -368,7 +353,7 @@ struct AnnotationEngineCheck {
 
     /// One renderer keeps its parts through many changes; a stale part shows
     /// as a difference from an export made from scratch.
-    static func checkLiveScene() async {
+    @Test("the live scene shows what an export contains, through 400 changes") static func checkLiveScene() async {
         var random = Seeded(state: 7)
         let image = screenshot(450, 300)
         let renderer = AnnotationLiveSceneRenderer()
@@ -437,7 +422,6 @@ struct AnnotationEngineCheck {
         }
         settings.camera.rollDegrees = 12
         await compare("turning a frosted card", 450)
-        print("PASS: the live scene shows what an export contains, through 400 changes (at most \(worst.max) levels, mean \(worst.mean))")
     }
 
     // MARK: - Canvas view
@@ -491,7 +475,7 @@ struct AnnotationEngineCheck {
         return (view, window)
     }
 
-    static func checkCanvas() {
+    @Test("the canvas redraws all that random edits touch") static func checkCanvas() {
         var random = Seeded(state: 11)
         let image = screenshot(800, 600)
         let size = CGSize(width: 800, height: 600)
@@ -562,32 +546,6 @@ struct AnnotationEngineCheck {
         require(splits > steps / 4, "drags should get a pane of their own (\(splits) of \(steps))")
         kept.releaseResources()
         keptWindow.close()
-        print("PASS: the canvas redraws all that \(steps) random edits touch (\(splits) in a pane of their own)")
     }
 
-    static func main() async {
-        _ = NSApplication.shared
-        checkBoundArrow()
-        checkRedactions()
-        checkUndo()
-        checkInteraction()
-        writePictures()
-        checkSaveOver()
-        checkCrop()
-        checkShadow()
-        await checkLiveScene()
-        checkCanvas()
-    }
-}
-
-/// The same sequence on every run, so a failure can be looked into.
-struct Seeded: RandomNumberGenerator {
-    var state: UInt64
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
 }

@@ -6,7 +6,7 @@
 //  screenshot editor's real canvas. Launch the binary with
 //  `-annotationInputCheck <image>`: it hosts the canvas out of sight and sends
 //  it clicks and drags through the window, flat, cropped, blurred and tilted.
-//  What the engine does with them is checked by check-annotation-engine.sh.
+//  What the engine does with them is checked by AnnotationInteractionTests.
 //
 
 #if DEBUG

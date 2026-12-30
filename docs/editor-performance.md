@@ -29,39 +29,15 @@ When the system reports memory pressure, `MemoryPressureMonitor` empties the wal
 - Loading media and restoring saved audio check cancellation/teardown after suspension points, so late work cannot recreate a closed player's resources.
 - Thumbnail task cancellation reaches `AVAssetImageGenerator`; released stores ignore late completions. Core Image caches are cleared after screenshot rendering and canvas teardown.
 
-## Standalone checks
+## Tests
 
-These checks use synthetic data and do not launch Screendrop. Run from the repository root with Xcode selected:
+`scripts/test.sh` runs these with the rest of the suite; name a suite to run it alone.
 
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc \
-  -O -swift-version 6 -strict-concurrency=complete -default-isolation MainActor \
-  -module-cache-path /tmp/screendrop-metal-module-cache -parse-as-library \
-  Screendrop/BoundedCGImageCache.swift Screendrop/AnnoRedactionPreviewCache.swift \
-  Screendrop/StudioScreenLayerCache.swift scripts/check-editor-resources.swift \
-  -o /tmp/screendrop-editor-resources-check
-/tmp/screendrop-editor-resources-check
-```
+- `EditorResourceTests`: budgets, eviction, overlapping consumers, last-close release, stale decode rejection, redaction invalidation, and exact screen-layer copying with moving overlays and different row strides.
+- `EditorCancellationTests`: normal OCR still recognizes an email, cancellation returns no regions, and thumbnails disappear on release without returning after late completions.
+- `AnnotationEngineTests`: an export equals the canvas, redactions sample the right pixels when the image is offset or scaled, an edit makes one undo step, the quick shadow matches the full one, the live blurred scene matches an export through hundreds of changes, and the canvas repaints everything random edits touch. `EditFileTransactionTests`: a failed save keeps the file it was replacing.
+- `MovieWriterTests`: `RecordingMovieWriter`'s timing with made-up frames: steady motion, a still screen, changes and pauses on a still screen, and stopping while paused.
 
-This checks budgets, eviction, overlapping consumers, last-close release, stale decode rejection, redaction invalidation, and exact screen-layer copying with moving overlays and different row strides.
-
-First run the [export harness](export-performance.md#standalone-check) with `--encode-only` to create the synthetic thumbnail movie. Then, with access to the Mac's Vision/media services:
-
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc \
-  -O -swift-version 6 -strict-concurrency=complete -default-isolation MainActor \
-  -module-cache-path /tmp/screendrop-metal-module-cache -parse-as-library \
-  Screendrop/SmartRedactionRecognizer.swift Screendrop/RecordingTimelineThumbnails.swift \
-  scripts/check-editor-cancellation.swift -o /tmp/screendrop-editor-cancellation-check
-/tmp/screendrop-editor-cancellation-check
-```
-
-This checks that normal OCR still recognizes an email, cancellation returns no regions, and thumbnails disappear on release without returning after late completions. Full app validation still needs repeated editor open/close cycles and representative exports under Instruments, including closing during OCR or media loading and keeping two editors open together.
-
-## Annotation engine and recording writer checks
-
-`scripts/check-annotation-engine.sh` (run from the repo root) builds the real engine and renderer, and checks that an export equals the canvas, that redactions sample the right pixels when the image is offset or scaled, that an edit makes one undo step, that a failed save keeps the file it was replacing, that the quick shadow matches the full one, that the live blurred scene matches an export through hundreds of changes, and that the canvas repaints everything random edits touch.
+Full app validation still needs repeated editor open/close cycles and representative exports under Instruments, including closing during OCR or media loading and keeping two editors open together.
 
 `Screendrop Dev -editorLifetimeCheck <image> [-editorLifetimeCheckProject <copy of a .screendroprec>]` (Debug) opens and closes both editors' canvases out of sight and fails if a model or view outlives its window.
-
-`scripts/check-recording-writer.swift` drives `RecordingMovieWriter` with made-up frames and checks its timing: steady motion, a still screen, changes and pauses on a still screen, and stopping while paused. The compile command is at the top of the file.

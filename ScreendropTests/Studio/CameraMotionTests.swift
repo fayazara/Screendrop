@@ -1,21 +1,27 @@
-// Run: python3 scripts/check-studio-camera-motion.py
-// Compiles the production geometry and motion types without launching Screendrop.
-import Foundation
 import CoreGraphics
+import Foundation
+import Testing
+@testable import Screendrop
 
-@main
-struct MotionChecks {
-    static var count = 0
+/// Zooms, camera layouts and the frame they draw in, across canvases, crops and layouts.
+struct CameraMotionTests {
+    /// Margins no wider than a camera layout's own, so a zoom always has room to grow into.
+    static let style: RecordingStudioStyle = {
+        var style = RecordingStudioStyle()
+        style.padding = 0.04
+        style.cornerRadius = 0.03
+        style.border.isEnabled = false
+        return style
+    }()
     static func check(_ value: Bool, _ message: String) {
-        count += 1
-        precondition(value, message)
+        require(value, message)
     }
     static func near(_ actual: CGFloat, _ expected: CGFloat, _ message: String, tolerance: CGFloat = 0.02) {
         check(actual.isFinite && abs(actual - expected) <= tolerance, "\(message): \(actual) vs \(expected)")
     }
     static func base(canvas: CGSize, crop: CGRect, mode: RecordingStudioLayout.ContentMode,
                      sourceAspect: CGFloat = 16 / 9) -> RecordingStudioLayout {
-        RecordingStudioLayout.make(canvasSize: canvas, style: RecordingStudioStyle(), contentAspect: sourceAspect,
+        RecordingStudioLayout.make(canvasSize: canvas, style: style, contentAspect: sourceAspect,
                                   contentMode: mode, contentCropRect: crop)
     }
     static func track(canvas: CGSize, crop: CGRect = RecordingVideoCropGeometry.unit,
@@ -24,13 +30,13 @@ struct MotionChecks {
                       cues: [ZoomCue], capture: PointerCaptureFile = PointerCaptureFile(),
                       clips: RecordingClipTimeline = .legacyTrim(start: nil, end: nil, sourceDuration: 10),
                       layoutCues: [RecordingCameraLayoutCue] = [], sourceAspect: CGFloat = 16 / 9) -> RecordingStudioMotionTimeline {
-        RecordingStudioMotionTimeline.build(canvasSize: canvas, style: RecordingStudioStyle(), usesUniformPadding: false,
+        RecordingStudioMotionTimeline.build(canvasSize: canvas, style: style, usesUniformPadding: false,
                                         contentAspect: sourceAspect, contentMode: mode, contentCropRect: crop,
                                         showsCamera: camera,
                                         layoutTimeline: .build(defaultLayout: layout, cues: layoutCues, clipTimeline: clips),
                                         cues: cues, capture: capture, clipTimeline: clips)
     }
-    static func edgeFramingChecks() {
+    @Test("zooms near an edge keep the edge in view") static func edgeFramingChecks() {
         let sourceAspect: CGFloat = 3456 / 2234
         let crops = [RecordingVideoCropGeometry.unit, CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)]
         let canvases = [CGSize(width: 3456, height: 2234), CGSize(width: 1080, height: 1920)]
@@ -89,9 +95,10 @@ struct MotionChecks {
 
     static func borderChecks(canvas: CGSize) {
         let thickness: CGFloat = 0.08
-        var style = RecordingStudioStyle()
+        var style = style
         style.padding = 0
-        style.minimumFrameInset = thickness / (1 + 2 * thickness)
+        style.border.isEnabled = true
+        style.border.thickness = thickness
         let original = RecordingStudioLayout.originalCanvasSize(
             sourceSize: canvas, style: style, contentCropRect: RecordingVideoCropGeometry.unit
         )
@@ -116,8 +123,7 @@ struct MotionChecks {
         }
     }
 
-    static func main() {
-        edgeFramingChecks()
+    @Test("camera motion across 48 configurations") static func motion() {
         let unit = RecordingVideoCropGeometry.unit
         let manualCrop = CGRect(x: 0.15, y: 0.1, width: 0.65, height: 0.7)
         let canvases = [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920), CGSize(width: 1080, height: 1080)]
@@ -138,7 +144,7 @@ struct MotionChecks {
                         for fit in [RecordingCameraLayout.ScreenFit.fit, .fill] {
                             let cameraLayout = RecordingCameraLayout(kind: .split, side: side, screenFit: fit)
                             let resting = base(canvas: canvas, crop: crop, mode: mode)
-                            let resolver = RecordingCameraLayoutResolver(base: resting, style: RecordingStudioStyle(), showsCamera: true)
+                            let resolver = RecordingCameraLayoutResolver(base: resting, style: style, showsCamera: true)
                             let frame = resolver.frame(for: cameraLayout)
                             let applied = resting.applying(frame)
                             if fit == .fit {
@@ -229,6 +235,5 @@ struct MotionChecks {
         let snap = track(canvas: canvas, layout: split,
                          cues: [ZoomCue(start: 2, end: 4, zoom: 1.8, anchorMode: .pinnedAnchor, skipsEasing: true)])
         near(snap.viewport(at: 2)!.magnification, 1.8, "Skip easing remains authoritative", tolerance: 0.001)
-        print("Passed \(count) camera-motion geometry checks across 48 configurations, plus edge-menu, timing, and visibility checks.")
     }
 }

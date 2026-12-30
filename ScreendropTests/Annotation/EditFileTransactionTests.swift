@@ -1,12 +1,10 @@
 import Foundation
+import Testing
+@testable import Screendrop
 
-// Exercises the production file transaction without launching Screendrop.
-// xcrun swiftc -module-cache-path /tmp/screendrop-save-module-cache \
-//   Screendrop/ScreenshotEditFileTransaction.swift scripts/check-screenshot-save.swift \
-//   -o /tmp/screendrop-save-check && /tmp/screendrop-save-check
-@main
-struct ScreenshotSaveChecks {
-    static func main() throws {
+/// Saving a screenshot's edits replaces several files at once, or none of them.
+struct EditFileTransactionTests {
+    @Test("commit, rollback, cleanup and removal") static func transaction() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("screendrop-save-check-\(UUID())")
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -18,17 +16,17 @@ struct ScreenshotSaveChecks {
         }
         func expect(_ url: URL, _ contents: String) throws {
             let actual = try String(contentsOf: url, encoding: .utf8)
-            precondition(actual == contents, "Incorrect contents for \(url.lastPathComponent)")
+            require(actual == contents, "Incorrect contents for \(url.lastPathComponent)")
         }
         func expectFailure(_ operation: () throws -> Void) {
             do {
                 try operation()
-                preconditionFailure("Expected transaction failure")
+                require(false, "Expected transaction failure")
             } catch {}
         }
         func expectNoStagingFiles() throws {
             let files = try manager.contentsOfDirectory(atPath: root.path)
-            precondition(!files.contains(where: { $0.hasPrefix(".screendrop-save-") }))
+            require(!files.contains(where: { $0.hasPrefix(".screendrop-save-") }))
         }
 
         let display = try file("display.png", "original pixels")
@@ -65,7 +63,7 @@ struct ScreenshotSaveChecks {
                 (render, newBase), (newDocument, invalidDestination)
             ])
         }
-        precondition(!manager.fileExists(atPath: newBase.path))
+        require(!manager.fileExists(atPath: newBase.path))
         try expectNoStagingFiles()
 
         // Staging failure must leave every existing file alone.
@@ -81,9 +79,8 @@ struct ScreenshotSaveChecks {
         // Clear annotations: restore original pixels and remove editable files.
         try ScreenshotEditFileTransaction.apply(replacements: [(base, display)], removing: [base, document])
         try expect(display, "original pixels")
-        precondition(!manager.fileExists(atPath: base.path))
-        precondition(!manager.fileExists(atPath: document.path))
+        require(!manager.fileExists(atPath: base.path))
+        require(!manager.fileExists(atPath: document.path))
         try expectNoStagingFiles()
-        print("Screenshot save checks passed: commit, rollback, new-file cleanup, staging failure, and annotation removal.")
     }
 }

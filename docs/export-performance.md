@@ -158,13 +158,4 @@ Compare zooms and pans, small text, rounded edges, crops/reframing, camera place
 
 ## Frame-rate and blur option checks
 
-This standalone harness uses the production settings decoder and timing/sampling policy. It checks legacy settings, all four option combinations, cached-settings equality, the unchanged 60 fps shutter samples on analytical fixtures, and blur-off's single sample. It also writes and decodes synthetic H.264 and HEVC movies to verify frame counts, timestamps, nominal frame rates, and one-second playback duration. It does not launch Screendrop, exercise the complete Studio composition, or claim end-to-end export performance.
-
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc \
-  -O -swift-version 6 -strict-concurrency=complete -default-isolation MainActor \
-  -module-cache-path /tmp/screendrop-metal-module-cache -parse-as-library \
-  Screendrop/VideoCompressionModels.swift Screendrop/RecordingExportTiming.swift \
-  scripts/check-recording-export-options.swift -o /tmp/screendrop-export-options-check
-/tmp/screendrop-export-options-check
-```
+`ExportTimingTests` (`scripts/test.sh ExportTimingTests`) uses the production settings decoder and timing/sampling policy. It checks legacy settings, all four option combinations, cached-settings equality, the unchanged 60 fps shutter samples on analytical fixtures, and blur-off's single sample. It also writes and decodes synthetic H.264 and HEVC movies to verify frame counts, timestamps, nominal frame rates, and one-second playback duration. It does not exercise the complete Studio composition or claim end-to-end export performance.

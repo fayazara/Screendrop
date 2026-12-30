@@ -1,9 +1,10 @@
 import AppKit
 import CoreVideo
+import Testing
+@testable import Screendrop
 
-// Compiles the production caches directly; see docs/editor-performance.md.
-@main
-struct EditorResourceChecks {
+/// The editors' caches of decoded pictures: limits, reuse and letting go.
+struct EditorResourceTests {
     static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
@@ -15,7 +16,7 @@ struct EditorResourceChecks {
         return context.makeImage()!
     }
 
-    static func checkImageBudget() {
+    @Test("byte and count limits, last-close release, late decodes") static func checkImageBudget() {
         let sample = image()
         let cost = sample.bytesPerRow * sample.height
         let cache = BoundedCGImageCache(byteLimit: cost * 2, countLimit: 3)
@@ -24,35 +25,34 @@ struct EditorResourceChecks {
         let generation = cache.generation
         cache.insert(sample, for: "a", generation: generation)
         cache.insert(sample, for: "b", generation: generation)
-        precondition(cache.image(for: "a") === sample)
+        require(cache.image(for: "a") === sample)
         cache.insert(sample, for: "c", generation: generation)
-        precondition(cache.image(for: "b") == nil, "Least recently used image must be evicted")
-        precondition(cache.retainedBytes == cost * 2)
+        require(cache.image(for: "b") == nil, "Least recently used image must be evicted")
+        require(cache.retainedBytes == cost * 2)
         cache.insert(image(64), for: "oversize", generation: generation)
-        precondition(cache.image(for: "oversize") == nil && cache.retainedBytes == cost * 2)
+        require(cache.image(for: "oversize") == nil && cache.retainedBytes == cost * 2)
         withExtendedLifetime(first) {}
         first = nil
-        precondition(cache.image(for: "a") != nil, "Closing one consumer must preserve another's cache")
+        require(cache.image(for: "a") != nil, "Closing one consumer must preserve another's cache")
         withExtendedLifetime(second) {}
         second = nil
-        precondition(cache.retainedBytes == 0, "Last consumer must release decoded images")
+        require(cache.retainedBytes == 0, "Last consumer must release decoded images")
         let reopened = cache.beginUse()
         cache.insert(sample, for: "late", generation: generation)
-        precondition(cache.image(for: "late") == nil, "Old decode must not repopulate a reopened cache")
+        require(cache.image(for: "late") == nil, "Old decode must not repopulate a reopened cache")
         cache.insert(sample, for: "fresh", generation: cache.generation)
-        precondition(cache.image(for: "fresh") != nil)
+        require(cache.image(for: "fresh") != nil)
         withExtendedLifetime(reopened) {}
 
         let countCache = BoundedCGImageCache(byteLimit: cost * 10, countLimit: 1)
         let lease = countCache.beginUse()
         countCache.insert(sample, for: "one", generation: countCache.generation)
         countCache.insert(sample, for: "two", generation: countCache.generation)
-        precondition(countCache.image(for: "one") == nil && countCache.retainedBytes == cost)
+        require(countCache.image(for: "one") == nil && countCache.retainedBytes == cost)
         withExtendedLifetime(lease) {}
-        print("PASS: hard byte/count limits, LRU, multiple consumers, last-close release, stale decode rejection")
     }
 
-    static func checkRedactions() {
+    @Test("redaction previews are reused and invalidated") static func checkRedactions() {
         let cache = AnnoRedactionPreviewCache()
         let source = image(64)
         let processed = image()
@@ -66,28 +66,27 @@ struct EditorResourceChecks {
                 return processed
             }
         }
-        precondition(draw() === processed)
-        for _ in 0..<100 { precondition(draw() === processed) }
-        precondition(renders == 1, "Selection-only redraws must reuse exact processed pixels")
+        require(draw() === processed)
+        for _ in 0..<100 { require(draw() === processed) }
+        require(renders == 1, "Selection-only redraws must reuse exact processed pixels")
         _ = draw(density: 0.6)
         _ = draw(kind: "pixelate")
         _ = draw(rect: bounds.offsetBy(dx: 1, dy: 0))
-        precondition(renders == 4)
+        require(renders == 4)
         cache.configure(source: source, imageFrame: frame.offsetBy(dx: 1, dy: 0))
         _ = draw()
         cache.configure(source: image(64), imageFrame: frame)
         _ = draw()
-        precondition(renders == 6, "Source and sampling geometry changes must invalidate results")
+        require(renders == 6, "Source and sampling geometry changes must invalidate results")
         cache.releaseResources()
         cache.configure(source: source, imageFrame: frame)
         _ = draw()
-        precondition(renders == 7)
-        print("PASS: redaction reuse and invalidation for density, kind, bounds, source, resize, and close")
+        require(renders == 7)
     }
 
     static func buffer(width: Int = 17, height: Int = 11, alignment: Int = 64) -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
-        precondition(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+        require(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
                                        [kCVPixelBufferBytesPerRowAlignmentKey: alignment] as CFDictionary,
                                        &buffer) == kCVReturnSuccess)
         return buffer!
@@ -125,7 +124,7 @@ struct EditorResourceChecks {
         return result
     }
 
-    static func checkScreenLayer() {
+    @Test("the screen layer is reused byte for byte") static func checkScreenLayer() {
         let cache = StudioScreenLayerCache()
         let source = buffer()
         let rendered = buffer()
@@ -138,31 +137,25 @@ struct EditorResourceChecks {
         cache.capture(source: source, rect: rect, fromLocked: rendered)
         CVPixelBufferUnlockBaseAddress(rendered, .readOnly)
         paint(rendered, overlayX: 3)
-        precondition(bytes(rendered) != clean)
+        require(bytes(rendered) != clean)
         for frame in 0..<60 {
-            precondition(cache.restore(source: source, rect: rect, into: output))
-            precondition(bytes(output) == clean, "Previous overlays must not enter the screen cache")
+            require(cache.restore(source: source, rect: rect, into: output))
+            require(bytes(output) == clean, "Previous overlays must not enter the screen cache")
             paint(output, overlayX: frame % 17)
             paint(reference)
             paint(reference, overlayX: frame % 17)
-            precondition(bytes(output) == bytes(reference), "Reuse plus moving overlay must match full redraw byte for byte")
+            require(bytes(output) == bytes(reference), "Reuse plus moving overlay must match full redraw byte for byte")
         }
-        precondition(!cache.restore(source: buffer(), rect: rect, into: output), "New decoded frame must miss")
-        precondition(!cache.restore(source: source, rect: rect.offsetBy(dx: 0.001, dy: 0), into: output))
-        precondition(!cache.restore(source: source, rect: rect, into: buffer(width: 18)))
+        require(!cache.restore(source: buffer(), rect: rect, into: output), "New decoded frame must miss")
+        require(!cache.restore(source: source, rect: rect.offsetBy(dx: 0.001, dy: 0), into: output))
+        require(!cache.restore(source: source, rect: rect, into: buffer(width: 18)))
         cache.invalidate()
-        precondition(!cache.restore(source: source, rect: rect, into: output))
+        require(!cache.restore(source: source, rect: rect, into: output))
         let oversized = buffer(width: 4097, height: 4096)
         CVPixelBufferLockBaseAddress(oversized, .readOnly)
         cache.capture(source: source, rect: rect, fromLocked: oversized)
         CVPixelBufferUnlockBaseAddress(oversized, .readOnly)
-        precondition(!cache.restore(source: source, rect: rect, into: oversized), "Layer over 64 MiB must not be cached")
-        print("PASS: byte-identical screen reuse, independent row strides, moving overlay isolation, misses, 64 MiB cap")
+        require(!cache.restore(source: source, rect: rect, into: oversized), "Layer over 64 MiB must not be cached")
     }
 
-    static func main() {
-        checkImageBudget()
-        checkRedactions()
-        checkScreenLayer()
-    }
 }

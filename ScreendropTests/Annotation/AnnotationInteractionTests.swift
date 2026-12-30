@@ -1,9 +1,7 @@
-// The annotation editor's hands: presses, drags, double clicks, keys and typing, sent as real
-// events through the view that takes them. Part of check-annotation-engine.sh.
-
 import AppKit
+import Testing
+@testable import Screendrop
 
-/// Takes itself for the window in use, which it can't be out of sight.
 final class KeyWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var canBecomeKey: Bool { true }
@@ -118,7 +116,7 @@ final class Hands {
 }
 
 @MainActor
-extension AnnotationEngineCheck {
+extension AnnotationEngineTests {
     static func same(_ a: Double, _ b: Double, _ within: Double = 0.01) -> Bool { abs(a - b) <= within }
 
     static func geo(_ w: Double, _ h: Double, filled: Bool = false) -> AnnoShapeKind {
@@ -138,20 +136,9 @@ extension AnnotationEngineCheck {
         return .text(props)
     }
 
-    static func checkInteraction() {
-        checkClicks()
-        checkTyping()
-        checkResizing()
-        checkMoving()
-        checkArrowHands()
-        checkCommands()
-        checkCaret()
-        checkRandomHands()
-    }
-
     // MARK: Clicks
 
-    static func checkClicks() {
+    @Test("clicks, Shift, the brush and new shapes") static func checkClicks() {
         let hands = Hands()
         let editor = hands.editor
         let box = hands.add(geo(200, 100), 100, 100)
@@ -210,12 +197,11 @@ extension AnnotationEngineCheck {
         editor.undo(); editor.undo()
         require(editor.shapes.isEmpty && !editor.canUndo, "each callout is one step")
         hands.close()
-        print("PASS: clicks, Shift, the brush and new shapes")
     }
 
     // MARK: Typing
 
-    static func checkTyping() {
+    @Test("double clicks, typing, alignment and undoing it") static func checkTyping() {
         let hands = Hands()
         let editor = hands.editor
         let id = hands.add(text("Hello"), 100, 100)
@@ -313,12 +299,11 @@ extension AnnotationEngineCheck {
         hands.input.textOverlay!.insertNewline(nil)
         require(editor.editingTextId == nil, "Return closes a number")
         hands.close()
-        print("PASS: double clicks, typing, alignment and undoing it")
     }
 
     // MARK: Resizing
 
-    static func checkResizing() {
+    @Test("resizing holds the far side still, flips, wraps text and gives up") static func checkResizing() {
         let hands = Hands()
         let editor = hands.editor
         let id = hands.add(geo(200, 100), 100, 100)
@@ -399,12 +384,11 @@ extension AnnotationEngineCheck {
         require(hands.box(a) == Box(400, 100, 100, 100) || same(hands.box(a).x, 566.67 - 166.67, 1), "mirrored group (\(hands.box(a)))")
         require(same(hands.box(b).x, 300, 0.5) && same(hands.box(a).maxX, 500, 0.5), "a mirrored group swaps sides (\(hands.box(a)), \(hands.box(b)))")
         hands.close()
-        print("PASS: resizing holds the far side still, flips, wraps text and gives up")
     }
 
     // MARK: Moving
 
-    static func checkMoving() {
+    @Test("moving, guides, copies, limits") static func checkMoving() {
         let hands = Hands()
         let editor = hands.editor
         let a = hands.add(geo(100, 60, filled: true), 100, 100)
@@ -444,12 +428,11 @@ extension AnnotationEngineCheck {
         hands.drag(Vec(650, 134), Vec(403, 134))
         require(same(hands.box(third).x, 350) && editor.snapGuides.isEmpty, "equal gaps should hold (\(hands.box(third)))")
         hands.close()
-        print("PASS: moving, guides, copies, limits")
     }
 
     // MARK: Arrows
 
-    static func checkArrowHands() {
+    @Test("arrows attach, let go without moving, bend and straighten") static func checkArrowHands() {
         let hands = Hands()
         let editor = hands.editor
         func picture() -> CGContext {
@@ -521,12 +504,11 @@ extension AnnotationEngineCheck {
         hands.drag(Vec(20, 20), Vec(400, 300))
         require(editor.document.bindings.isEmpty, "an arrow into a hollow box points at what is in it")
         hands.close()
-        print("PASS: arrows attach, let go without moving, bend and straighten")
     }
 
     // MARK: Commands
 
-    static func checkCommands() {
+    @Test("order, nudging, copies and Escape") static func checkCommands() {
         let hands = Hands()
         let editor = hands.editor
         let board = NSPasteboard(name: .init("screendrop-check-\(UUID().uuidString)"))
@@ -563,14 +545,13 @@ extension AnnotationEngineCheck {
         require(editor.selectedIds.count == 4, "select all")
         require(editor.escape() && editor.selectedIds.isEmpty && !editor.escape(), "Escape clears the selection, then has nothing left")
         hands.close()
-        print("PASS: order, nudging, copies and Escape")
     }
 
     // MARK: Caret
 
     /// The text view lays its glyphs out where the canvas draws them, at any zoom and angle.
     /// Emoji are what the engine keeps the place of, so they stand in for the rest.
-    static func checkCaret() {
+    @Test("the caret sits in the drawn text at any zoom") static func checkCaret() {
         var worst = 0.0, compared = 0
         for zoom in [0.23, 0.5, 1, 1.37, 3.1] as [CGFloat] {
             let hands = Hands(zoom: zoom)
@@ -612,14 +593,13 @@ extension AnnotationEngineCheck {
         }
         require(compared > 500, "no system caret to compare with")
         require(worst < 0.1, "the caret is \(worst) points off the text")
-        print("PASS: the caret sits in the drawn text at any zoom (within \(worst) points)")
     }
 
     // MARK: At random
 
     /// Whatever is done, undo takes back exactly it, Escape leaves nothing of it, and nothing ends
     /// up outside the picture or nowhere at all.
-    static func checkRandomHands() {
+    @Test("random drags undo, redo and give up cleanly") static func checkRandomHands() {
         var random = Seeded(state: 5)
         let hands = Hands()
         let editor = hands.editor
@@ -668,12 +648,13 @@ extension AnnotationEngineCheck {
             }
         }
         hands.close()
-        print("PASS: \(drags) random drags undo, redo and give up cleanly")
     }
 
     // MARK: Pictures
 
     /// `SCREENDROP_CHECK_PICTURES=<folder>` writes what the editor looks like in use, to look at.
+    @Test("pictures of the editor in use",
+          .enabled(if: ProcessInfo.processInfo.environment["SCREENDROP_CHECK_PICTURES"] != nil))
     static func writePictures() {
         guard let folder = ProcessInfo.processInfo.environment["SCREENDROP_CHECK_PICTURES"] else { return }
         func save(_ hands: Hands, _ name: String) {
