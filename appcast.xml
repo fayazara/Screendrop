@@ -27,6 +27,29 @@
     -->
 
     <item>
+      <title>Version 0.50.0</title>
+      <sparkle:version>60</sparkle:version>
+      <sparkle:shortVersionString>0.50.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.4</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 30 Dec 2026 14:24:50 +0000</pubDate>
+      <description><![CDATA[
+        <h2>What's New in 0.50.0</h2>
+        <ul>
+          <li>Preview on Social Media: see how your screenshot or video will look posted on X, LinkedIn and YouTube before you share it. Open it from the toolbar in the screenshot editor or Studio</li>
+          <li>Switch between the desktop site and the phone app, and between light and dark pages. Use ← and → to step through the sites</li>
+          <li>The preview tells you when a site will crop your picture or add black bars around it</li>
+          <li>For videos, the preview shows the frame under the playhead. Edit, come back to the preview, and it updates</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/fayazara/screendrop/releases/download/v0.50.0/Screendrop.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="KSQ7UmjmnAtTGBQdd4aw8eMLsg+fyHURk5bh7YlZx8QglOrBVX8yEu/P2m0YjgGeUwvekQ6vMPlvlx4NtykpCQ=="
+        length="15430866"
+      />
+    </item>
+
+    <item>
       <title>Version 0.49.1</title>
       <sparkle:version>59</sparkle:version>
       <sparkle:shortVersionString>0.49.1</sparkle:shortVersionString>
