@@ -2840,7 +2840,9 @@ final class RecordingStudioModel {
         let heightLimitedWidth = canvas.width > 0 ? 0.5 * canvas.height * decoded.aspect / canvas.width : 0.4
         overlay.width = min(0.4, heightLimitedWidth)
         overlayImageRevision &+= 1
-        applyImages(imageOverlays + [overlay], actionName: "Add Image")
+        performInUndoGroup {
+            applyImages(imageOverlays + [overlay], actionName: "Add Image")
+        }
         selectImage(id: overlay.id)
         return clipTimeline.editorTime(forSourceTime: range.upperBound) ?? time + RecordingImageOverlay.defaultDuration
     }
@@ -2874,7 +2876,9 @@ final class RecordingStudioModel {
             fileDuration: fileDuration
         )
         clip.trimEnd = min(fileDuration, max(RecordingAudioClip.minimumDuration, duration - start))
-        applyAudioClips(audioClips + [clip], actionName: "Add Audio")
+        performInUndoGroup {
+            applyAudioClips(audioClips + [clip], actionName: "Add Audio")
+        }
         selectAudioClip(id: clip.id)
         return clip.end
     }
@@ -3580,24 +3584,42 @@ final class RecordingStudioModel {
     /// socket never get one, so without an explicit group every agent edit
     /// would pile into a single step that undoes them all at once.
     func performAgentEdit(_ edit: () throws -> Void) rethrows {
-        flushPendingEdits()
+        // Flush any pending coalesced edit in its own explicit group first so
+        // it does not open an implicit event group that swallows the agent edit.
+        if hasPendingUndoableEdits {
+            performInUndoGroup { flushPendingEdits() }
+        } else {
+            flushPendingEdits()
+        }
+        try performInUndoGroup(edit)
+    }
+
+    /// True when a coalesced edit waiting on its pause would actually register
+    /// an undo step, so flushing it in its own group never leaves an empty one.
+    private var hasPendingUndoableEdits: Bool {
+        (textEditSnapshot.map { $0 != textOverlays } ?? false)
+            || (redactionEditSnapshot.map { $0 != redactions } ?? false)
+            || (imageEditSnapshot.map { $0 != imageOverlays } ?? false)
+            || (audioEditSnapshot.map { $0 != StudioAudioConform.resolvingLanes(audioClips, last: selectedAudioClipID) } ?? false)
+            || (clipSoundSnapshot.map { $0 != clipTimeline } ?? false)
+            || (soundtrackOffsetSnapshot.map { previous in
+                replacementAudioSync.map { abs($0.offset - previous) > 0.000_1 } ?? false
+            } ?? false)
+    }
+
+    /// Runs `edit` inside an explicit undo group so edits that arrive outside
+    /// a UI event become one undo step without opening or manually closing an
+    /// event-managed group.
+    private func performInUndoGroup<T>(_ edit: () throws -> T) rethrows -> T {
         let manager = editUndoManager
-        closeOpenUndoGroups()
+        let wasGroupingByEvent = manager.groupsByEvent
         manager.groupsByEvent = false
         manager.beginUndoGrouping()
         defer {
             manager.endUndoGrouping()
-            manager.groupsByEvent = true
+            manager.groupsByEvent = wasGroupingByEvent
         }
-        try edit()
-    }
-
-    /// Ends a group left open by an edit that arrived outside a UI event,
-    /// such as a media import an agent awaited.
-    func closeOpenUndoGroups() {
-        while editUndoManager.groupingLevel > 0 {
-            editUndoManager.endUndoGrouping()
-        }
+        return try edit()
     }
 
     /// Applies a whole document an agent produced as one undo step, so the

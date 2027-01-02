@@ -1,5 +1,9 @@
+import AVFoundation
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Screendrop
 
 /// The tools agents edit with, called as the server calls them.
@@ -160,6 +164,158 @@ import Testing
             #expect(clips(answer).hasPrefix("0-2 2-4@2 4-6"))
             withKnownIssue("setSpeed rebuilds the clips it touches without their volume and mute") {
                 #expect(model.clipTimeline.segments.allSatisfy { $0.isMuted })
+            }
+        }
+    }
+
+    private func writeSound(to url: URL) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000)!
+        buffer.frameLength = 48_000
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    }
+
+    private func writePNG(to url: URL) throws {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let image = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    private func drainMainRunLoop() {
+        let deadline = Date().addingTimeInterval(0.05)
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: deadline)
+        }
+    }
+
+    @Test func addMediaAcrossTicksCreatesSeparateUndoSteps() async throws {
+        try await Fixture.folder { folder in
+            let first = folder.appending(path: "one.wav")
+            let second = folder.appending(path: "two.wav")
+            let image = folder.appending(path: "still.png")
+            try writeSound(to: first)
+            try writeSound(to: second)
+            try writePNG(to: image)
+
+            try await recording { id, _ in
+                for (path, time) in [(first.path, 0.0), (image.path, 1.0), (second.path, 2.0)] {
+                    try await call("add_media", [
+                        "recording": .string(id), "path": .string(path), "time": .number(time), "clock": "edited",
+                    ])
+                    drainMainRunLoop()
+                }
+                let model = try await AgentProjects.shared.model(for: id)
+                #expect(model.audioClips.count == 2 && model.imageOverlays.count == 1)
+
+                try await call("undo", ["recording": .string(id)])
+                #expect(model.audioClips.count == 1 && model.imageOverlays.count == 1)
+                try await call("undo", ["recording": .string(id)])
+                #expect(model.audioClips.count == 1 && model.imageOverlays.isEmpty)
+                try await call("undo", ["recording": .string(id)])
+                #expect(model.audioClips.isEmpty && model.imageOverlays.isEmpty && !model.canUndo)
+
+                try await call("redo", ["recording": .string(id), "steps": 3])
+                #expect(model.audioClips.count == 2 && model.imageOverlays.count == 1 && !model.canRedo)
+                drainMainRunLoop()
+            }
+        }
+    }
+
+    @Test func addMediaAfterUIEditInSameTurn() async throws {
+        try await Fixture.folder { folder in
+            let sound = folder.appending(path: "one.wav")
+            try writeSound(to: sound)
+
+            try await recording { id, _ in
+                let model = try await AgentProjects.shared.model(for: id)
+                // Opens an implicit event-managed undo group while groupsByEvent is true.
+                model.toggleMarker()
+                try await call("add_media", [
+                    "recording": .string(id), "path": .string(sound.path), "time": 0, "clock": "edited",
+                ])
+                drainMainRunLoop()
+                #expect(model.markers.count == 1 && model.audioClips.count == 1)
+                // The await inside add_media does not drain the main run loop, so
+                // performInUndoGroup intentionally nests inside toggleMarker()'s open
+                // event group rather than closing it manually (which crashes NSUndoManager).
+                // One undo therefore cleanly reverts both edits with no exception.
+                model.undo()
+                #expect(model.audioClips.isEmpty && model.markers.isEmpty && !model.canUndo)
+                drainMainRunLoop()
+            }
+        }
+    }
+
+    @Test func performAgentEditAfterPendingEdit() async throws {
+        try await recording { id, _ in
+            let model = try await AgentProjects.shared.model(for: id)
+            model.performAgentEdit { model.addText(fromEditorTime: 1, toEditorTime: 2) }
+            drainMainRunLoop()
+            var overlay = try #require(model.textOverlays.first)
+            let originalText = overlay.text
+            overlay.text = "Updated"
+            // Schedules a coalesced edit whose flushPendingEdits() registers undo while groupsByEvent is true.
+            model.editText(overlay, actionName: "Edit Text")
+            try await call("cut", ["recording": .string(id), "clock": "source", "ranges": [["start": 3, "end": 4]]])
+            drainMainRunLoop()
+            #expect(model.textOverlays.first?.text == "Updated")
+            #expect(abs(model.duration - 5) < 0.05)
+
+            model.undo()
+            drainMainRunLoop()
+            #expect(abs(model.duration - 6) < 0.05)
+            #expect(model.textOverlays.first?.text == "Updated")
+
+            model.undo()
+            drainMainRunLoop()
+            #expect(model.textOverlays.first?.text == originalText)
+
+            // A no-op pending edit must not leave an empty undo step before the agent edit.
+            model.beginTextEdit()
+            try await call("cut", ["recording": .string(id), "clock": "source", "ranges": [["start": 3, "end": 4]]])
+            drainMainRunLoop()
+            #expect(abs(model.duration - 5) < 0.05)
+            model.undo()
+            #expect(abs(model.duration - 6) < 0.05 && model.textOverlays.count == 1)
+            model.undo()
+            #expect(model.textOverlays.isEmpty && !model.canUndo)
+            drainMainRunLoop()
+        }
+    }
+
+    @Test func undoRedoAfterUIEditInSameTurn() async throws {
+        try await recording { id, _ in
+            let model = try await AgentProjects.shared.model(for: id)
+            // Opens an implicit event-managed undo group while groupsByEvent is true.
+            model.toggleMarker()
+            let undone = try await call("undo", ["recording": .string(id)])
+            drainMainRunLoop()
+            #expect(undone["undone"]?.intValue == 1 && undone["canRedo"]?.boolValue == true)
+            #expect(model.markers.isEmpty)
+            let redone = try await call("redo", ["recording": .string(id)])
+            drainMainRunLoop()
+            #expect(redone["redone"]?.intValue == 1 && model.markers.count == 1)
+        }
+    }
+
+    @Test func addMediaInvalidFileLeavesNoUndoStep() async throws {
+        try await Fixture.folder { folder in
+            let bad = folder.appending(path: "corrupt.png")
+            try Data().write(to: bad)
+
+            try await recording { id, _ in
+                let model = try await AgentProjects.shared.model(for: id)
+                await #expect(throws: AgentToolError.self) {
+                    try await call("add_media", [
+                        "recording": .string(id), "path": .string(bad.path), "time": 0, "clock": "edited",
+                    ])
+                }
+                drainMainRunLoop()
+                #expect(!model.canUndo && model.imageOverlays.isEmpty && model.audioClips.isEmpty)
             }
         }
     }
