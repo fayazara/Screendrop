@@ -114,7 +114,6 @@ enum RecordingExportBenchmark {
         }
         if let audioPath = UserDefaults.standard.string(forKey: "studioEngineCheckAudio") {
             _ = await model.importMediaFile(URL(fileURLWithPath: audioPath), atEditorTime: 1)
-            model.closeOpenUndoGroups()
             show("import audio at 1")
             if let id = model.audioClips.last?.id {
                 step("link audio") { model.setAudioClipLinked(true, id: id) }

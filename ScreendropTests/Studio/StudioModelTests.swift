@@ -148,7 +148,6 @@ import Testing
 
             try await Fixture.studio { model, session in
                 #expect(await model.importMediaFile(sound, atEditorTime: 1))
-                model.closeOpenUndoGroups()
                 let clip = try #require(model.audioClips.first)
                 #expect(clip.start == 1 && abs(clip.duration - 2) < 0.05 && !clip.isLinked)
                 try FileManager.default.removeItem(at: sound)

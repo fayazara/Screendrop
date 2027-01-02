@@ -2840,7 +2840,9 @@ final class RecordingStudioModel {
         let heightLimitedWidth = canvas.width > 0 ? 0.5 * canvas.height * decoded.aspect / canvas.width : 0.4
         overlay.width = min(0.4, heightLimitedWidth)
         overlayImageRevision &+= 1
-        applyImages(imageOverlays + [overlay], actionName: "Add Image")
+        performInUndoGroup {
+            applyImages(imageOverlays + [overlay], actionName: "Add Image")
+        }
         selectImage(id: overlay.id)
         return clipTimeline.editorTime(forSourceTime: range.upperBound) ?? time + RecordingImageOverlay.defaultDuration
     }
@@ -2874,7 +2876,9 @@ final class RecordingStudioModel {
             fileDuration: fileDuration
         )
         clip.trimEnd = min(fileDuration, max(RecordingAudioClip.minimumDuration, duration - start))
-        applyAudioClips(audioClips + [clip], actionName: "Add Audio")
+        performInUndoGroup {
+            applyAudioClips(audioClips + [clip], actionName: "Add Audio")
+        }
         selectAudioClip(id: clip.id)
         return clip.end
     }
@@ -3581,23 +3585,22 @@ final class RecordingStudioModel {
     /// would pile into a single step that undoes them all at once.
     func performAgentEdit(_ edit: () throws -> Void) rethrows {
         flushPendingEdits()
+        try performInUndoGroup(edit)
+    }
+
+    /// Runs `edit` inside an explicit undo group so edits that arrive outside
+    /// a UI event become one undo step without opening or manually closing an
+    /// event-managed group.
+    private func performInUndoGroup<T>(_ edit: () throws -> T) rethrows -> T {
         let manager = editUndoManager
-        closeOpenUndoGroups()
+        let wasGroupingByEvent = manager.groupsByEvent
         manager.groupsByEvent = false
         manager.beginUndoGrouping()
         defer {
             manager.endUndoGrouping()
-            manager.groupsByEvent = true
+            manager.groupsByEvent = wasGroupingByEvent
         }
-        try edit()
-    }
-
-    /// Ends a group left open by an edit that arrived outside a UI event,
-    /// such as a media import an agent awaited.
-    func closeOpenUndoGroups() {
-        while editUndoManager.groupingLevel > 0 {
-            editUndoManager.endUndoGrouping()
-        }
+        return try edit()
     }
 
     /// Applies a whole document an agent produced as one undo step, so the

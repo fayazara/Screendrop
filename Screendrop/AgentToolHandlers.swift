@@ -539,7 +539,6 @@ extension AgentTools {
         guard await model.importMediaFile(URL(fileURLWithPath: path), atEditorTime: editedTime) else {
             throw AgentToolError.message("Couldn't add \((path as NSString).lastPathComponent). Images, GIFs and audio files can be added.")
         }
-        model.closeOpenUndoGroups()
         model.flushDraft()
         if let image = model.imageOverlays.first(where: { !imageIDs.contains($0.id) }) {
             return [json(["kind": "image", "item": try JSONValue(encoding: image)])]
@@ -566,7 +565,6 @@ extension AgentTools {
         let model = try await AgentProjects.shared.model(for: arguments.recording())
         let steps = max(1, arguments.raw["steps"]?.intValue ?? 1)
         var done = 0
-        model.closeOpenUndoGroups()
         while done < steps, redo ? model.canRedo : model.canUndo {
             redo ? model.redo() : model.undo()
             done += 1
