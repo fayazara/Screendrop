@@ -183,7 +183,8 @@ final class RecordingStudioModel {
                 rebuildCameraLayoutTimeline()
             } else if unchangedCamera != style.camera || oldValue.padding != style.padding
                 || oldValue.cornerRadius != style.cornerRadius
-                || oldValue.minimumFrameInset != style.minimumFrameInset {
+                || oldValue.minimumFrameInset != style.minimumFrameInset
+                || oldValue.border.shownBrowser?.metrics != style.border.shownBrowser?.metrics {
                 // These arrive once per pointer move while a field is
                 // scrubbed; rebuilding in place each time stalls the window.
                 scheduleMotionTimelineRebuild()

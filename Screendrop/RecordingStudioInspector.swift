@@ -174,17 +174,27 @@ struct StudioInspector: View {
         let border = model.style.border
         return InspectorSection(
             "Border",
-            isOn: $model.style.border.isEnabled,
+            isOn: Binding(
+                get: { model.style.border.isEnabled },
+                set: { isEnabled in
+                    var border = model.style.border
+                    border.isEnabled = isEnabled
+                    model.style.setBorder(border)
+                }
+            ),
             toggleTitle: "Enable border",
             accessory: {
                 if border.isEnabled, border != AnnotationScreenshotBorderSettings(style: .glass, isEnabled: true) {
                     InspectorResetButton(help: "Reset border") {
-                        model.style.border = .init(style: .glass, isEnabled: true)
+                        model.style.setBorder(.init(style: .glass, isEnabled: true))
                     }
                 }
             }
         ) {
-            AnnotationScreenshotBorderInspector(settings: $model.style.border, onEditorAction: {})
+            AnnotationScreenshotBorderInspector(
+                settings: Binding(get: { model.style.border }, set: { model.style.setBorder($0) }),
+                onEditorAction: {}
+            )
         }
     }
 

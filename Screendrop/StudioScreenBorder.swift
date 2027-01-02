@@ -10,7 +10,7 @@ nonisolated struct StudioScreenBorder {
     let bounds: CGRect
 
     init?(settings: AnnotationScreenshotBorderSettings, rect: CGRect, radius: CGFloat) {
-        guard settings.isVisible, !rect.isEmpty else { return nil }
+        guard settings.isVisible, settings.style != .browser, !rect.isEmpty else { return nil }
         self.settings = settings
         width = min(settings.thickness, 0.08) * min(rect.width, rect.height)
         bounds = rect.insetBy(dx: -width, dy: -width)

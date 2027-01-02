@@ -352,7 +352,10 @@ struct StudioStylePreview: View {
                     }
                 }
                 .frame(width: card.width, height: card.height)
-                .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius * short, style: .continuous))
+                .clipShape(StudioScreenShape(layout: base.applying(frame)))
+                .background(alignment: .bottom) {
+                    StudioBrowserFrameView(border: style.border, layout: base.applying(frame))
+                }
                 .shadow(
                     color: .black.opacity(style.background == .none ? 0 : 0.5 * style.shadow),
                     radius: short * 0.05 * style.shadow,
@@ -361,7 +364,7 @@ struct StudioStylePreview: View {
                 .opacity(frame.screenOpacity)
                 .offset(x: card.minX, y: card.minY)
 
-                if style.border.isVisible {
+                if style.border.isVisible, style.border.style != .browser {
                     // Keep thumbnails lightweight by using the swatch underneath.
                     StudioScreenBorderView(settings: style.border, layout: base.applying(frame), background: .none)
                         .opacity(frame.screenOpacity)

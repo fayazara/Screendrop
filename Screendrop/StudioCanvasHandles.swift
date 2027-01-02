@@ -48,7 +48,7 @@ struct StudioFrameHandles: View {
 
     var body: some View {
         let layout = RecordingStudioLayout.studioCanvas(for: model, size: canvasSize)
-        let card = layout.cardRect
+        let card = layout.windowRect
         let radius = layout.cardCornerRadius
         let side = max(min(canvasSize.width, canvasSize.height), 1)
         ZStack(alignment: .topLeading) {
@@ -193,11 +193,7 @@ struct StudioZoomTargetOverlay: View {
 
         ZStack(alignment: .topLeading) {
             Path { path in
-                path.addRoundedRect(
-                    in: card,
-                    cornerSize: CGSize(width: layout.cardCornerRadius, height: layout.cardCornerRadius),
-                    style: .continuous
-                )
+                path.addPath(Path(layout.screenPath(in: card)))
                 path.addRect(rect)
             }
             .fill(Color.black.opacity(0.42), style: FillStyle(eoFill: true))

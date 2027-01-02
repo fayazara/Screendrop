@@ -38,6 +38,8 @@ struct AnnotationFrameHandles: View {
 
     private var card: CGRect { geometry.cardRect }
     private var image: CGRect { geometry.imageRect }
+    /// What the corners belong to: the browser's window, when there is one.
+    private var corners: CGRect { geometry.hasFrame && geometry.borderWidth == 0 ? card : image }
 
     /// The side the grip is on. An edge held against the canvas has no
     /// padding to change.
@@ -156,8 +158,8 @@ struct AnnotationFrameHandles: View {
                 }
             }
             .position(
-                x: corner.x < 0 ? image.minX + inset : image.maxX - inset,
-                y: corner.y < 0 ? image.minY + inset : image.maxY - inset
+                x: corner.x < 0 ? corners.minX + inset : corners.maxX - inset,
+                y: corner.y < 0 ? corners.minY + inset : corners.maxY - inset
             )
     }
 

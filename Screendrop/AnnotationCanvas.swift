@@ -466,7 +466,26 @@ struct AnnotationCanvas: View {
         let settings = model.backgroundSettings
         let castsShadow = settings.isEnabled || settings.camera.hasEffect
 
-        if settings.border.isVisible, geometry.borderWidth > 0 {
+        if let browser = settings.border.shownBrowser {
+            let cardCornerRadii = swiftUICornerRadii(geometry.cardCornerRadii)
+            ZStack {
+                AnnotationCardShadowBackdrop(
+                    cornerRadii: cardCornerRadii,
+                    size: geometry.cardRect.size,
+                    strength: castsShadow ? settings.shadow : 0,
+                    style: settings.shadowStyle
+                )
+                BrowserFrameView(
+                    settings: browser,
+                    content: geometry.imageRect.size,
+                    top: geometry.cardRect.height - geometry.imageRect.height,
+                    cornerRadii: cardCornerRadii
+                )
+                .equatable()
+            }
+            .frame(width: geometry.cardRect.width, height: geometry.cardRect.height)
+            .position(x: geometry.cardRect.midX, y: geometry.cardRect.midY)
+        } else if settings.border.isVisible, geometry.borderWidth > 0 {
             let cardCornerRadii = swiftUICornerRadii(geometry.cardCornerRadii)
             ZStack {
                 AnnotationCardShadowBackdrop(

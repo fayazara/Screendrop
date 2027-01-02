@@ -124,15 +124,19 @@ nonisolated enum AnnotationBackgroundRenderer {
                 height: max(1, ceil(layout.canvasSize.height))
             )
             let borderWidth = settings.border.pixelThickness(for: contentSize)
+            let browserTop = settings.border.pixelTop(for: contentSize)
             let imageRect = AnnotationBackgroundRenderer.pixelAlignedImageRect(
                 AnnotationBackgroundRenderer.flipped(layout.imageRect, canvasHeight: canvasRect.height),
                 contentSize: contentSize,
                 canvasSize: canvasRect.size,
-                minimumInset: borderWidth
+                minimumInset: borderWidth,
+                top: browserTop
             )
+            var cardRect = imageRect.insetBy(dx: -borderWidth, dy: -borderWidth)
+            cardRect.size.height += browserTop
             let geometry = AnnotationScreenshotFrameGeometry(
                 imageRect: imageRect,
-                cardRect: imageRect.insetBy(dx: -borderWidth, dy: -borderWidth),
+                cardRect: cardRect,
                 settings: settings
             )
             self.canvasRect = canvasRect
@@ -147,7 +151,7 @@ nonisolated enum AnnotationBackgroundRenderer {
 
             var bounds = canvasRect
             if projection != nil {
-                let caster = settings.border.isVisible && geometry.borderWidth > 0
+                let caster = geometry.hasFrame
                     ? geometry.cardRect
                     : geometry.imageRect
                 if let shadow = settings.shadowStyle.layer(
@@ -286,7 +290,20 @@ nonisolated enum AnnotationBackgroundRenderer {
         castsShadow: Bool,
         context: CGContext
     ) {
-        if settings.border.isVisible, geometry.borderWidth > 0 {
+        if let browser = settings.border.shownBrowser {
+            if castsShadow {
+                drawShadow(
+                    path: geometry.cardPath,
+                    strength: settings.shadow,
+                    style: settings.shadowStyle,
+                    context: context
+                )
+            }
+            BrowserFrameRenderer.draw(
+                browser, window: geometry.cardRect, content: geometry.imageRect.size,
+                path: geometry.cardPath, isYUp: true, in: context
+            )
+        } else if settings.border.isVisible, geometry.borderWidth > 0 {
             let border = settings.border
             let opacity = border.fillOpacity * min(max(border.frameColor.alpha, 0), 1)
 
@@ -604,7 +621,8 @@ nonisolated enum AnnotationBackgroundRenderer {
         _ rect: CGRect,
         contentSize: CGSize,
         canvasSize: CGSize,
-        minimumInset: CGFloat
+        minimumInset: CGFloat,
+        top: CGFloat
     ) -> CGRect {
         let width = min(contentSize.width, canvasSize.width)
         let height = min(contentSize.height, canvasSize.height)
@@ -612,7 +630,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         let minX = min(inset, max(0, canvasSize.width - width))
         let minY = min(inset, max(0, canvasSize.height - height))
         let maxX = max(minX, canvasSize.width - width - inset)
-        let maxY = max(minY, canvasSize.height - height - inset)
+        let maxY = max(minY, canvasSize.height - height - inset - top)
         let x = min(max(minX, rect.minX.rounded()), maxX)
         let y = min(max(minY, rect.minY.rounded()), maxY)
 

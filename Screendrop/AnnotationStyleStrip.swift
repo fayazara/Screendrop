@@ -516,13 +516,17 @@ struct AnnotationStylePreview: View {
             let hasFill = settings.style != .none
             let inset = hasFill ? settings.padding * short : short * 0.08
             let available = CGSize(width: max(1, size.width - inset * 2), height: max(1, size.height - inset * 2))
-            let aspect = max(0.1, contentAspect)
+            let browser = settings.border.shownBrowser
+            let top = browser?.metrics.topFraction(aspect: max(0.1, contentAspect)) ?? 0
+            // The browser and the screenshot are fitted as one.
+            let aspect = max(0.1, contentAspect) / (1 + top)
             let card = available.width / available.height > aspect
                 ? CGSize(width: available.height * aspect, height: available.height)
                 : CGSize(width: available.width, height: available.width / aspect)
             let cardShort = min(card.width, card.height)
             let radius = hasFill ? settings.cornerRadius * cardShort : 0
-            let border = settings.border.isVisible ? max(1, settings.border.thickness * cardShort) : 0
+            let content = CGSize(width: card.width, height: card.height / (1 + top))
+            let border = settings.border.isVisible && browser == nil ? max(1, settings.border.thickness * cardShort) : 0
 
             ZStack {
                 if hasFill {
@@ -540,8 +544,23 @@ struct AnnotationStylePreview: View {
                         Color(white: 0.16)
                     }
                 }
-                .frame(width: card.width, height: card.height)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .frame(width: content.width, height: content.height)
+                .clipShape(UnevenRoundedRectangle(
+                    cornerRadii: .init(
+                        topLeading: browser == nil ? radius : 0, bottomLeading: radius,
+                        bottomTrailing: radius, topTrailing: browser == nil ? radius : 0
+                    ),
+                    style: .continuous
+                ))
+                .padding(.top, card.height - content.height)
+                .background {
+                    if let browser {
+                        BrowserFrameView(
+                            settings: browser, content: content, top: card.height - content.height,
+                            cornerRadii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+                        )
+                    }
+                }
                 .padding(border)
                 .background(
                     RoundedRectangle(cornerRadius: radius + border, style: .continuous)

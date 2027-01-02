@@ -34,9 +34,10 @@ nonisolated struct AnnotationBackgroundLayout {
         let alignment = settings.effectiveCanvasAlignment
         let shortestEdge = min(contentSize.width, contentSize.height)
         let borderThickness = settings.border.pixelThickness(for: contentSize)
+        let browserTop = settings.border.pixelTop(for: contentSize)
         let cardSize = CGSize(
             width: contentSize.width + borderThickness * 2,
-            height: contentSize.height + borderThickness * 2
+            height: contentSize.height + borderThickness * 2 + browserTop
         )
         let normalizedPadding: CGFloat
         if settings.isEnabled {
@@ -77,7 +78,9 @@ nonisolated struct AnnotationBackgroundLayout {
             y: availableRect.minY + max(0, availableRect.height - cardSize.height) * alignment.yFactor
         )
         let cardRect = CGRect(origin: origin, size: cardSize)
-        let imageRect = cardRect.insetBy(dx: borderThickness, dy: borderThickness)
+        var imageRect = cardRect.insetBy(dx: borderThickness, dy: borderThickness)
+        imageRect.origin.y += browserTop
+        imageRect.size.height -= browserTop
 
         return AnnotationBackgroundLayout(
             canvasSize: canvasSize,

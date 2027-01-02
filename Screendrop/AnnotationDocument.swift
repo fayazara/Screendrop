@@ -151,6 +151,8 @@ nonisolated struct StoredScreenshotBorder: Codable, Equatable {
     var color: CodableSwatch
     var thickness: Double
     var opacity: Double
+    /// Nil while it says nothing but the defaults.
+    var browser: BrowserFrameSettings?
 
     init(_ settings: AnnotationScreenshotBorderSettings) {
         style = settings.style
@@ -160,6 +162,7 @@ nonisolated struct StoredScreenshotBorder: Codable, Equatable {
         color = CodableSwatch(swatch: settings.color)
         thickness = Double(settings.thickness)
         opacity = Double(settings.opacity)
+        browser = settings.style == .browser || settings.browser != BrowserFrameSettings() ? settings.browser : nil
     }
 
     init(from decoder: Decoder) throws {
@@ -170,6 +173,7 @@ nonisolated struct StoredScreenshotBorder: Codable, Equatable {
         color = try container.decode(CodableSwatch.self, forKey: .color)
         thickness = try container.decode(Double.self, forKey: .thickness)
         opacity = try container.decode(Double.self, forKey: .opacity)
+        browser = try container.decodeIfPresent(BrowserFrameSettings.self, forKey: .browser)
         tint = Self.tint(
             try container.decodeIfPresent(AnnotationScreenshotBorderSettings.Tint.self, forKey: .tint) ?? .dark,
             isShown: isEnabled && style == .glass
@@ -192,7 +196,8 @@ nonisolated struct StoredScreenshotBorder: Codable, Equatable {
             isEnabled: isEnabled,
             color: color.annotationSwatch,
             thickness: CGFloat(thickness),
-            opacity: CGFloat(opacity)
+            opacity: CGFloat(opacity),
+            browser: browser ?? BrowserFrameSettings()
         )
     }
 }

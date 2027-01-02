@@ -6,7 +6,7 @@
 import CoreGraphics
 
 /// Shared preview/export geometry for the rounded screenshot and its optional
-/// outer border. Keeping both paths together prevents the border from drifting
+/// outer border, or the browser window it is shown in. Keeping both paths together prevents the border from drifting
 /// away from the screenshot's per-corner alignment treatment.
 nonisolated struct AnnotationScreenshotFrameGeometry {
     let imageRect: CGRect
@@ -14,6 +14,9 @@ nonisolated struct AnnotationScreenshotFrameGeometry {
     let imageCornerRadii: PerCornerRadii
     let cardCornerRadii: PerCornerRadii
     let borderWidth: CGFloat
+    /// Whether anything is drawn around the screenshot: then the card, and not
+    /// the screenshot, is what casts the shadow.
+    let hasFrame: Bool
 
     init(
         imageRect: CGRect,
@@ -25,17 +28,20 @@ nonisolated struct AnnotationScreenshotFrameGeometry {
 
         let horizontalInset = max(0, (cardRect.width - imageRect.width) / 2)
         let verticalInset = max(0, (cardRect.height - imageRect.height) / 2)
-        borderWidth = settings.border.isVisible
+        let isBrowser = settings.border.shownBrowser != nil
+        borderWidth = settings.border.isVisible && !isBrowser
             ? min(horizontalInset, verticalInset)
             : 0
+        hasFrame = isBrowser || borderWidth > 0
 
         let baseImageRadius = settings.requiresCanvasLayout
             ? max(0, settings.cornerRadius) * min(imageRect.width, imageRect.height)
             : 0
         let multipliers = settings.effectiveCanvasAlignment.cornerRadiusMultipliers
         imageCornerRadii = PerCornerRadii(
-            topLeft: baseImageRadius * multipliers.topLeft,
-            topRight: baseImageRadius * multipliers.topRight,
+            // Under a browser's bar the page starts square.
+            topLeft: isBrowser ? 0 : baseImageRadius * multipliers.topLeft,
+            topRight: isBrowser ? 0 : baseImageRadius * multipliers.topRight,
             bottomLeft: baseImageRadius * multipliers.bottomLeft,
             bottomRight: baseImageRadius * multipliers.bottomRight
         )

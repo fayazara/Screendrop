@@ -533,7 +533,7 @@ struct StudioCanvas: View {
             togglePlayback()
             return
         }
-        let card = RecordingStudioLayout.studioCanvas(for: model, size: canvasSize).cardRect
+        let card = RecordingStudioLayout.studioCanvas(for: model, size: canvasSize).windowRect
         let tool: StudioTool = card.contains(point) ? .frame : .backdrop
         workspace.pick(tool, in: model)
     }
@@ -917,14 +917,16 @@ struct StudioCanvasComposition: View {
                 y: (0.5 - state.anchor.y) * state.magnification * layout.contentFillSize.height
             )
             .frame(width: layout.cardRect.width, height: layout.cardRect.height)
-            .clipShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius, style: .continuous))
+            .clipShape(StudioScreenShape(layout: layout))
+            // Under the shadow's modifier, so the window casts one as a whole.
+            .background(alignment: .bottom) { StudioBrowserFrameView(border: model.style.border, layout: layout) }
             .shadow(
                 color: .black.opacity((model.previewBackground ?? model.style.background) == .none ? 0 : 0.55 * model.style.shadow),
                 radius: min(canvasSize.width, canvasSize.height) * 0.045 * model.style.shadow,
                 y: min(canvasSize.width, canvasSize.height) * 0.016 * model.style.shadow
             )
             .overlay {
-                if model.style.border.isVisible {
+                if model.style.border.isVisible, model.style.border.style != .browser {
                     StudioScreenBorderView(
                         settings: model.style.border, layout: layout,
                         background: model.previewBackground ?? model.style.background
@@ -947,7 +949,7 @@ struct StudioCanvasComposition: View {
                         contentSize: layout.contentFillSize,
                         cursorScale: model.style.cursorScale,
                         showsClickEffect: model.showsPressEffects,
-                        cardCornerRadius: layout.cardCornerRadius
+                        clip: StudioScreenShape(layout: layout)
                     )
                 }
             }
@@ -998,17 +1000,44 @@ struct StudioCanvasComposition: View {
     }
 }
 
+/// What the screen's pixels are clipped to: rounded, or square at the top
+/// where a browser's bar meets it.
+struct StudioScreenShape: Shape {
+    let layout: RecordingStudioLayout
+
+    nonisolated func path(in rect: CGRect) -> Path { Path(layout.screenPath(in: rect)) }
+}
+
+/// The browser around the screen, standing on the screen's bottom edge.
+struct StudioBrowserFrameView: View {
+    let border: AnnotationScreenshotBorderSettings
+    let layout: RecordingStudioLayout
+
+    var body: some View {
+        if let browser = border.shownBrowser {
+            let radius = layout.cardCornerRadius
+            BrowserFrameView(
+                settings: browser,
+                content: layout.cardRect.size,
+                top: layout.windowRect.height - layout.cardRect.height,
+                cornerRadii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+            )
+            .equatable()
+        }
+    }
+}
+
 /// Recorded pointer artwork, placed through the same viewport transform the
 /// video card uses (see RecordingPointerTimeline for why it is reconstructed).
 /// The card's rounded shape when the pointer must be clipped to it, and
 /// otherwise room enough for it to hang well past every edge.
 private struct StudioCursorClip: Shape {
     let clips: Bool
-    let cornerRadius: CGFloat
+    let screen: StudioScreenShape
 
     func path(in rect: CGRect) -> Path {
         clips
-            ? RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect)
+            ? screen.path(in: rect)
             : Path(rect.insetBy(dx: -max(rect.width, rect.height), dy: -max(rect.width, rect.height)))
     }
 }
@@ -1023,7 +1052,7 @@ private struct StudioCursorOverlay: View {
     var contentSize: CGSize?
     let cursorScale: CGFloat
     let showsClickEffect: Bool
-    var cardCornerRadius: CGFloat = 0
+    let clip: StudioScreenShape
 
     var body: some View {
         let content = contentSize ?? cardSize
@@ -1031,10 +1060,9 @@ private struct StudioCursorOverlay: View {
             x: cardSize.width / 2 + content.width * state.magnification * (pointer.location.x - state.anchor.x),
             y: cardSize.height / 2 + content.height * state.magnification * (pointer.location.y - state.anchor.y)
         )
-        let card = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
         // Overflows the card while the tip is on the screen; a zoom that
         // leaves the tip outside clips it to the card like the pixels.
-        let tipIsOnCard = card.path(in: CGRect(origin: .zero, size: cardSize)).contains(tip)
+        let tipIsOnCard = clip.path(in: CGRect(origin: .zero, size: cardSize)).contains(tip)
 
         ZStack(alignment: .topLeading) {
             if showsClickEffect, let press = pointer.press {
@@ -1111,7 +1139,7 @@ private struct StudioCursorOverlay: View {
             }
         }
         .frame(width: cardSize.width, height: cardSize.height)
-        .clipShape(StudioCursorClip(clips: !tipIsOnCard, cornerRadius: cardCornerRadius))
+        .clipShape(StudioCursorClip(clips: !tipIsOnCard, screen: clip))
         .allowsHitTesting(false)
     }
 }

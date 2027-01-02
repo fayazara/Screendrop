@@ -9,6 +9,7 @@
 
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 /// The talking-head camera composited with the recording.
 nonisolated struct RecordingCameraBubbleSettings: Equatable {
@@ -498,6 +499,7 @@ nonisolated struct StoredRecordingStudioStyle: Codable, Equatable {
 
 nonisolated struct RecordingStudioStyle: Equatable {
     static let defaultCursorScale: CGFloat = 1.7
+    static let defaultCornerRadius: CGFloat = 0.02
 
     static var defaultBackground: AnnotationBackgroundStyle {
         guard let gradient = AnnotationBackgroundGradient.presets.last else { return .none }
@@ -508,15 +510,21 @@ nonisolated struct RecordingStudioStyle: Equatable {
     /// Card inset as a fraction of the canvas's smaller dimension.
     var padding: CGFloat = 0.06
     /// Card corner radius as a fraction of the canvas's smaller dimension.
-    var cornerRadius: CGFloat = 0.02
+    var cornerRadius: CGFloat = RecordingStudioStyle.defaultCornerRadius
     var border = AnnotationScreenshotBorderSettings(style: .glass)
 
     // A border sits in the existing padding. Reserve just enough space
     // for the ring at zero padding, including on Original's growing canvas.
+    // A browser has no ring; its bar is part of the layout.
     nonisolated var minimumFrameInset: CGFloat {
-        guard border.isVisible else { return 0 }
+        guard border.isVisible, border.style != .browser else { return 0 }
         let thickness = min(border.thickness, 0.08)
         return thickness / (1 + 2 * thickness)
+    }
+    /// Changes the border, and the corners with it where they go together.
+    mutating func setBorder(_ new: AnnotationScreenshotBorderSettings) {
+        cornerRadius = new.cornerRadius(from: border, current: cornerRadius, usual: Self.defaultCornerRadius)
+        border = new
     }
     /// Shadow strength 0...1.
     var shadow: CGFloat = 0.45
@@ -621,16 +629,18 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
         let crop = RecordingVideoCropGeometry.isCropped(contentCropRect)
             ? RecordingVideoCropGeometry.normalized(contentCropRect)
             : RecordingVideoCropGeometry.unit
-        let visibleSize = CGSize(
+        var visibleSize = CGSize(
             width: sourceSize.width * crop.width,
             height: sourceSize.height * crop.height
         )
+        if let browser = style.border.shownBrowser { visibleSize.height += browser.metrics.top(for: visibleSize) }
         let padding = min(max(style.padding, style.minimumFrameInset), 0.475)
         let inset = min(visibleSize.width, visibleSize.height) * padding / (1 - 2 * padding)
         return CGSize(width: visibleSize.width + 2 * inset, height: visibleSize.height + 2 * inset)
     }
 
     let canvasSize: CGSize
+    /// The screen itself, without a border or browser around it.
     let cardRect: CGRect
     let cardCornerRadius: CGFloat
     let bubbleRect: CGRect
@@ -651,6 +661,28 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
     var cameraCutout: CGFloat = 0
     /// See RecordingCameraLayoutFrame.cameraFloats.
     var cameraFloats: CGFloat = 1
+    /// The browser the screen is shown in, if any.
+    var browser: BrowserFrameMetrics?
+
+    /// The screen with the browser's bar over it: what has the corners and
+    /// casts the shadow. The screen itself when there is no browser.
+    var windowRect: CGRect {
+        guard let browser else { return cardRect }
+        let top = browser.top(for: cardRect.size)
+        return CGRect(x: cardRect.minX, y: cardRect.minY - top, width: cardRect.width, height: cardRect.height + top)
+    }
+
+    /// What the screen's pixels are clipped to. Under a browser's bar they
+    /// start square. `isYUp` when `rect` is in flipped coordinates.
+    func screenPath(in rect: CGRect, isYUp: Bool = false) -> CGPath {
+        guard browser != nil else { return ContinuousCorners.path(rect, radius: cardCornerRadius) }
+        // The window's own curve, which a shorter shape could draw tighter.
+        let radius = min(cardCornerRadius, min(rect.width, rect.height) / 2)
+        return Path(roundedRect: rect, cornerRadii: RectangleCornerRadii(
+            topLeading: isYUp ? radius : 0, bottomLeading: isYUp ? 0 : radius,
+            bottomTrailing: isYUp ? 0 : radius, topTrailing: isYUp ? radius : 0
+        ), style: .continuous).cgPath
+    }
 
     /// How the framed camera is lifted off what's under it, as fractions of
     /// the canvas's short side (alphas before the camera's own opacity).
@@ -707,6 +739,7 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
         // Fixed presets retain their existing scale-based layout. Original's
         // canvas already includes the border, so inset each edge equally.
         let cardScale = max(0.05, 1 - 2 * inset / minDimension)
+        let browser = style.border.shownBrowser?.metrics
         var cardSize = usesUniformPadding ? CGSize(
             width: canvasSize.width - 2 * inset,
             height: canvasSize.height - 2 * inset
@@ -724,26 +757,41 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
             || crop.width < 0.999
             || crop.height < 0.999
         let sourceAspect = contentAspect ?? (canvasSize.height > 0 ? canvasSize.width / canvasSize.height : 1)
-        let cardAspect: CGFloat? = if hasContentCrop {
+        var cardAspect: CGFloat? = if hasContentCrop {
             sourceAspect * crop.width / crop.height
         } else if case .fit = contentMode {
             contentAspect
         } else {
             nil
         }
+        // The screen keeps its shape under a browser's bar, and gets smaller.
+        if browser != nil, cardAspect == nil, cardSize.height > 0 { cardAspect = cardSize.width / cardSize.height }
         if let cardAspect, cardAspect > 0, !usesUniformPadding {
             // Fixed presets keep their canvas; Original already follows the crop.
-            let fitHeight = min(cardSize.height, cardSize.width / cardAspect)
+            let fitHeight = min(
+                cardSize.height / (1 + (browser?.topFraction(aspect: cardAspect) ?? 0)), cardSize.width / cardAspect
+            )
             cardSize = CGSize(
                 width: (cardAspect * fitHeight).rounded(),
                 height: fitHeight.rounded()
             )
         }
+        // The window is centered, not the screen in it.
+        var top: CGFloat = 0
+        if let browser {
+            if usesUniformPadding {
+                let window = CGRect(origin: .zero, size: cardSize)
+                top = browser.contentRect(inWindow: window).minY
+                cardSize.height -= top
+            } else {
+                top = browser.top(for: cardSize)
+            }
+        }
         let cardRect = CGRect(
             x: usesUniformPadding ? (canvasSize.width - cardSize.width) / 2
                 : ((canvasSize.width - cardSize.width) / 2).rounded(),
-            y: usesUniformPadding ? (canvasSize.height - cardSize.height) / 2
-                : ((canvasSize.height - cardSize.height) / 2).rounded(),
+            y: usesUniformPadding ? (canvasSize.height - cardSize.height + top) / 2
+                : ((canvasSize.height - cardSize.height + top) / 2).rounded(),
             width: cardSize.width,
             height: cardSize.height
         )
@@ -777,7 +825,8 @@ nonisolated struct RecordingStudioLayout: Sendable, Equatable {
             bubbleCornerRadius: 0,
             contentFillSize: contentFillSize,
             contentCropRect: crop,
-            cameraOpacity: 0
+            cameraOpacity: 0,
+            browser: browser
         )
     }
 

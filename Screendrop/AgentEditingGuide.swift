@@ -53,8 +53,13 @@ enum AgentEditingGuide {
         style: background, padding, cornerRadius, border, shadow, cursorScale, hidesCursor, cursorStyle, \
         cursorTilt, invertsCursor, hidesIdleCursor, hidesCursorWhileTyping, cameraIsVisible, cameraRoundness, cameraLayout, cameraShrinksDuringZoom, \
         cameraZoomShrinkAmount, cameraFaceLight, cameraSkinSmoothing.
-        style.border frames the screen: isEnabled, style (solid|glass), color (swatch), tint (dark|light|custom), \
+        style.border frames the screen: isEnabled, style (solid|glass|browser), color (swatch), tint (dark|light|custom), \
         thickness (0.002-0.08 of the shorter screen edge), opacity and glass blur (0-1).
+        style.border.browser, for the browser style, is the window the screen is shown in: \
+        browser (\(values(BrowserFrameSettings.Browser.self))), appearance (light|dark), title (the open tab), address, \
+        otherTabs (up to \(BrowserFrameSettings.maximumOtherTabs) titles), showsTabs (Safari's tab bar, hidden by default; set it to true to show title and otherTabs in Safari), size (0.6-1.8, 1 is usual), \
+        icon (base64 PNG, or omit). Thickness, color, tint and opacity don't apply to it. \
+        Set style.cornerRadius to 0.02 to match the real windows.
         Toggles: zoomEnabled, showsClickEffects, showsKeystrokes, showsSingleKeys, showsSpeedBadge, showsSubtitles, \
         subtitleWordHighlight. Subtitle look: subtitleVerticalPosition (0.1-0.95), subtitleFontScale (0.6-1.8).
         Output: exportAspect, exportAspectMode, videoCropRect (normalized crop of the recording), \

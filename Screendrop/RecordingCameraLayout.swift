@@ -459,7 +459,9 @@ nonisolated struct RecordingCameraLayoutResolver: Sendable {
                 cameraOpacity: 1
             )
         case .split:
-            let split = splitRects(for: layout)
+            var split = splitRects(for: layout)
+            // The browser's bar comes out of the screen's share.
+            if let browser = base.browser { split.screen = browser.contentRect(inWindow: split.screen) }
             let resting = RecordingCameraLayoutFrame(
                 screenRect: split.screen,
                 screenOpacity: 1,
@@ -584,7 +586,8 @@ nonisolated struct RecordingCameraLayoutResolver: Sendable {
             width: base.contentFillSize.width * base.contentCropRect.width,
             height: base.contentFillSize.height * base.contentCropRect.height
         )
-        let aspect = visibleSize.height > 0 ? max(0.1, visibleSize.width / visibleSize.height) : 16 / 9
+        let screenAspect = visibleSize.height > 0 ? max(0.1, visibleSize.width / visibleSize.height) : 16 / 9
+        let aspect = screenAspect / (1 + (base.browser?.topFraction(aspect: screenAspect) ?? 0))
         let ratio = CGFloat(layout.splitRatio)
         let cameraFirst = layout.side == .leading
         let fills = layout.screenFit == .fill
@@ -662,7 +665,8 @@ nonisolated extension RecordingStudioLayout {
             screenOpacity: frame.screenOpacity,
             cameraOpacity: frame.cameraOpacity,
             cameraCutout: Self.melt(frame.cameraCutout),
-            cameraFloats: min(max(frame.cameraFloats, 0), 1)
+            cameraFloats: min(max(frame.cameraFloats, 0), 1),
+            browser: browser
         )
     }
 

@@ -1588,7 +1588,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             // exactly one output frame - no per-call time tracking needed.
             if settled != nil {
                 context.saveGState()
-                context.addPath(roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius))
+                context.addPath(layout.screenPath(in: flipped(layout.cardRect), isYUp: true))
                 context.clip()
                 for (sample, drawRect) in sampleRects.enumerated() {
                     // Drawing sample i at alpha 1/(i+1) keeps the buffer equal to
@@ -1610,6 +1610,13 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
                settings: style.border, rect: flipped(layout.cardRect), radius: layout.cardCornerRadius
            ) {
             ring.draw(in: context, top: ring.bounds.maxY, frost: frostedBackdrop, opacity: screenOpacity)
+        }
+        if settled == nil, !reusedScreen, screenOpacity > 0.001, let browser = style.border.shownBrowser {
+            BrowserFrameRenderer.draw(
+                browser, window: flipped(layout.windowRect), content: layout.cardRect.size,
+                path: roundedPath(for: layout.windowRect, radius: layout.cardCornerRadius),
+                isYUp: true, opacity: screenOpacity, in: context
+            )
         }
 
         if shouldCacheScreen, !reusedScreen, renderedScreen {
@@ -1768,7 +1775,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         shadowContext.scaleBy(x: 1 / scale, y: 1 / scale)
         // Shadows ignore the CTM, so their blur and offset are scaled by hand.
         Self.castShadow(
-            of: roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius),
+            of: roundedPath(for: layout.windowRect, radius: layout.cardCornerRadius),
             in: shadowContext,
             offset: CGSize(width: 0, height: -blur * 0.35 / scale),
             blur: blur / scale,
@@ -1806,7 +1813,8 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             screenFrame: screenFrame,
             sampleRects: sampleRects,
             card: StudioMetalScreenRenderer.MorphCard(
-                rect: layout.cardRect, cornerRadius: layout.cardCornerRadius,
+                // A browser's bar is drawn over the top of its window afterwards.
+                rect: layout.windowRect, cornerRadius: layout.cardCornerRadius,
                 opacity: layout.screenOpacity, shadow: cardShadow(for: layout)
             ),
             into: destination
@@ -1856,7 +1864,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             let sample = frameLayout(at: time).layout
             context.saveGState()
             context.setAlpha(1 / CGFloat(times.count))
-            context.addPath(roundedPath(for: sample.cardRect, radius: sample.cardCornerRadius))
+            context.addPath(sample.screenPath(in: flipped(sample.cardRect), isYUp: true))
             context.clip()
             context.draw(screenImage, in: flipped(sample.frameRect(for: viewportFrame(at: time))))
             context.restoreGState()
@@ -2073,7 +2081,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         if resources.metalRenderer == nil {
             resources.metalRenderer = StudioMetalScreenRenderer(
                 canvasSize: canvasSize, backdrop: resources.backdrop,
-                cardPath: roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius), colorSpace: colorSpace
+                cardPath: layout.screenPath(in: flipped(layout.cardRect), isYUp: true), colorSpace: colorSpace
             )
         }
         let submitStart = CFAbsoluteTimeGetCurrent()
@@ -2306,7 +2314,7 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         let card = flipped(layout.cardRect)
         let radius = min(layout.cardCornerRadius, min(card.width, card.height) / 2)
         let paddedBounds = bounds.insetBy(dx: -2, dy: -2)
-        let cardPath = roundedPath(for: layout.cardRect, radius: layout.cardCornerRadius)
+        let cardPath = layout.screenPath(in: card, isYUp: true)
         let needsClip = !cardPath.contains(tip)
             && !card.insetBy(dx: radius, dy: 0).contains(paddedBounds)
             && !card.insetBy(dx: 0, dy: radius).contains(paddedBounds)
@@ -2802,11 +2810,9 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
         if let layout, style.shadow > 0.01, style.background != .none {
             let minDimension = min(canvasSize.width, canvasSize.height)
             let blur = minDimension * 0.045 * style.shadow
+            let window = layout.windowRect
             let cardRect = CGRect(
-                x: layout.cardRect.minX,
-                y: canvasSize.height - layout.cardRect.maxY,
-                width: layout.cardRect.width,
-                height: layout.cardRect.height
+                x: window.minX, y: canvasSize.height - window.maxY, width: window.width, height: window.height
             )
             let path = ContinuousCorners.path(cardRect, radius: layout.cardCornerRadius)
 
@@ -2824,6 +2830,14 @@ nonisolated private final class StudioFrameCompositor: @unchecked Sendable {
             rect.origin.y = canvasSize.height - rect.maxY
             if let ring = StudioScreenBorder(settings: style.border, rect: rect, radius: layout.cardCornerRadius) {
                 ring.draw(in: context, top: ring.bounds.maxY, frost: frost)
+            }
+            if let browser = style.border.shownBrowser {
+                var window = layout.windowRect
+                window.origin.y = canvasSize.height - window.maxY
+                BrowserFrameRenderer.draw(
+                    browser, window: window, content: layout.cardRect.size,
+                    path: ContinuousCorners.path(window, radius: layout.cardCornerRadius), isYUp: true, in: context
+                )
             }
         }
 

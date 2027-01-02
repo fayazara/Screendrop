@@ -87,7 +87,15 @@ struct AnnotationEditorInspector: View {
                 InspectorSection(
                     "Border",
                     summary: AnnotationInspectorSummary.border(model.backgroundSettings.border),
-                    isOn: featureBinding(\.border.isEnabled),
+                    isOn: Binding(
+                        get: { model.backgroundSettings.border.isEnabled },
+                        set: { isEnabled in
+                            onEditorAction()
+                            var border = model.backgroundSettings.border
+                            border.isEnabled = isEnabled
+                            model.backgroundSettings.setBorder(border)
+                        }
+                    ),
                     toggleTitle: "Enable border",
                     accessory: {
                         if model.backgroundSettings.border != AnnotationScreenshotBorderSettings(),
@@ -95,7 +103,7 @@ struct AnnotationEditorInspector: View {
                             sectionResetButton("Reset border") {
                                 var border = AnnotationScreenshotBorderSettings()
                                 border.isEnabled = true
-                                model.backgroundSettings.border = border
+                                model.backgroundSettings.setBorder(border)
                             }
                         }
                     }
@@ -103,7 +111,7 @@ struct AnnotationEditorInspector: View {
                     AnnotationScreenshotBorderInspector(
                         settings: Binding(
                             get: { model.backgroundSettings.border },
-                            set: { model.backgroundSettings.border = $0 }
+                            set: { model.backgroundSettings.setBorder($0) }
                         ),
                         onEditorAction: onEditorAction
                     )
@@ -457,6 +465,7 @@ struct AnnotationEditorInspector: View {
 private enum AnnotationInspectorSummary {
     static func border(_ settings: AnnotationScreenshotBorderSettings) -> String? {
         guard settings.isEnabled else { return nil }
+        if let browser = settings.shownBrowser { return browser.browser.title }
         let thickness = InspectorValueFormat.percent(fractionDigits: 1).displayString(for: settings.thickness)
         let title = settings.style == .glass ? "Glass" : settings.color.title
         return "\(title) · \(thickness)"

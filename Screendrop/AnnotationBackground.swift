@@ -48,6 +48,12 @@ nonisolated struct AnnotationBackgroundSettings: Equatable {
         camera.hasEffect || !usesCanvasLayout ? .center : alignment
     }
 
+    /// Changes the border, and the corners with it where they go together.
+    mutating func setBorder(_ new: AnnotationScreenshotBorderSettings) {
+        cornerRadius = new.cornerRadius(from: border, current: cornerRadius, usual: Self().cornerRadius)
+        border = new
+    }
+
     var hasRenderableContent: Bool {
         isEnabled
             || camera.hasEffect
@@ -58,7 +64,7 @@ nonisolated struct AnnotationBackgroundSettings: Equatable {
 }
 
 nonisolated struct AnnotationScreenshotBorderSettings: Equatable {
-    enum Style: String, CaseIterable, Codable { case solid, glass }
+    enum Style: String, CaseIterable, Codable { case solid, glass, browser }
     enum Tint: String, CaseIterable, Codable { case dark, light, custom }
 
     var style: Style = .solid
@@ -93,14 +99,22 @@ nonisolated struct AnnotationScreenshotBorderSettings: Equatable {
     /// presets keep the same visual weight across different capture sizes.
     var thickness: CGFloat = 0.012
     var opacity: CGFloat = 1
+    /// What the browser style shows. Kept while another style is picked.
+    var browser = BrowserFrameSettings()
 
     var isVisible: Bool {
-        isEnabled && thickness > 0.0001 && opacity > 0.0001
+        isEnabled && (style == .browser || thickness > 0.0001 && opacity > 0.0001)
     }
 
+    /// The ring's width. A browser has none: it only takes room above.
     func pixelThickness(for imageSize: CGSize) -> CGFloat {
-        guard isVisible, imageSize.width > 0, imageSize.height > 0 else { return 0 }
+        guard isVisible, style != .browser, imageSize.width > 0, imageSize.height > 0 else { return 0 }
         return max(0, thickness) * min(imageSize.width, imageSize.height)
+    }
+
+    /// The browser's bar over an image, in whole pixels so the image stays on them.
+    func pixelTop(for imageSize: CGSize) -> CGFloat {
+        shownBrowser?.metrics.top(for: imageSize).rounded() ?? 0
     }
 }
 

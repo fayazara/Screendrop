@@ -475,11 +475,7 @@ struct ClassicStudioZoomTargetOverlay: View {
 
         ZStack(alignment: .topLeading) {
             Path { path in
-                path.addRoundedRect(
-                    in: card,
-                    cornerSize: CGSize(width: layout.cardCornerRadius, height: layout.cardCornerRadius),
-                    style: .continuous
-                )
+                path.addPath(Path(layout.screenPath(in: card)))
                 path.addRect(rect)
             }
             .fill(Color.black.opacity(0.38), style: FillStyle(eoFill: true))
