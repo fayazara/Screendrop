@@ -186,7 +186,10 @@ import UniformTypeIdentifiers
     }
 
     private func drainMainRunLoop() {
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        let deadline = Date().addingTimeInterval(0.05)
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: deadline)
+        }
     }
 
     @Test func addMediaAcrossTicksCreatesSeparateUndoSteps() async throws {
@@ -236,8 +239,12 @@ import UniformTypeIdentifiers
                 ])
                 drainMainRunLoop()
                 #expect(model.markers.count == 1 && model.audioClips.count == 1)
+                // The await inside add_media does not drain the main run loop, so
+                // performInUndoGroup intentionally nests inside toggleMarker()'s open
+                // event group rather than closing it manually (which crashes NSUndoManager).
+                // One undo therefore cleanly reverts both edits with no exception.
                 model.undo()
-                #expect(model.audioClips.isEmpty)
+                #expect(model.audioClips.isEmpty && model.markers.isEmpty && !model.canUndo)
                 drainMainRunLoop()
             }
         }
@@ -246,9 +253,10 @@ import UniformTypeIdentifiers
     @Test func performAgentEditAfterPendingEdit() async throws {
         try await recording { id, _ in
             let model = try await AgentProjects.shared.model(for: id)
-            model.addText(fromEditorTime: 1, toEditorTime: 2)
+            model.performAgentEdit { model.addText(fromEditorTime: 1, toEditorTime: 2) }
             drainMainRunLoop()
             var overlay = try #require(model.textOverlays.first)
+            let originalText = overlay.text
             overlay.text = "Updated"
             // Schedules a coalesced edit whose flushPendingEdits() registers undo while groupsByEvent is true.
             model.editText(overlay, actionName: "Edit Text")
@@ -256,6 +264,26 @@ import UniformTypeIdentifiers
             drainMainRunLoop()
             #expect(model.textOverlays.first?.text == "Updated")
             #expect(abs(model.duration - 5) < 0.05)
+
+            model.undo()
+            drainMainRunLoop()
+            #expect(abs(model.duration - 6) < 0.05)
+            #expect(model.textOverlays.first?.text == "Updated")
+
+            model.undo()
+            drainMainRunLoop()
+            #expect(model.textOverlays.first?.text == originalText)
+
+            // A no-op pending edit must not leave an empty undo step before the agent edit.
+            model.beginTextEdit()
+            try await call("cut", ["recording": .string(id), "clock": "source", "ranges": [["start": 3, "end": 4]]])
+            drainMainRunLoop()
+            #expect(abs(model.duration - 5) < 0.05)
+            model.undo()
+            #expect(abs(model.duration - 6) < 0.05 && model.textOverlays.count == 1)
+            model.undo()
+            #expect(model.textOverlays.isEmpty && !model.canUndo)
+            drainMainRunLoop()
         }
     }
 

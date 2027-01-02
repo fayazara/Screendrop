@@ -3584,8 +3584,27 @@ final class RecordingStudioModel {
     /// socket never get one, so without an explicit group every agent edit
     /// would pile into a single step that undoes them all at once.
     func performAgentEdit(_ edit: () throws -> Void) rethrows {
-        flushPendingEdits()
+        // Flush any pending coalesced edit in its own explicit group first so
+        // it does not open an implicit event group that swallows the agent edit.
+        if hasPendingUndoableEdits {
+            performInUndoGroup { flushPendingEdits() }
+        } else {
+            flushPendingEdits()
+        }
         try performInUndoGroup(edit)
+    }
+
+    /// True when a coalesced edit waiting on its pause would actually register
+    /// an undo step, so flushing it in its own group never leaves an empty one.
+    private var hasPendingUndoableEdits: Bool {
+        (textEditSnapshot.map { $0 != textOverlays } ?? false)
+            || (redactionEditSnapshot.map { $0 != redactions } ?? false)
+            || (imageEditSnapshot.map { $0 != imageOverlays } ?? false)
+            || (audioEditSnapshot.map { $0 != StudioAudioConform.resolvingLanes(audioClips, last: selectedAudioClipID) } ?? false)
+            || (clipSoundSnapshot.map { $0 != clipTimeline } ?? false)
+            || (soundtrackOffsetSnapshot.map { previous in
+                replacementAudioSync.map { abs($0.offset - previous) > 0.000_1 } ?? false
+            } ?? false)
     }
 
     /// Runs `edit` inside an explicit undo group so edits that arrive outside
